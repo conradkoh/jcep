@@ -18,6 +18,8 @@ const HARDCODED_CANDIDATES = [
   { id: 'cand-035', fullName: 'Lavie Tan', birthYear: 2008 },
   { id: 'cand-036', fullName: 'Sean Quek', birthYear: 2008 },
   { id: 'cand-037', fullName: 'Jonathan Ho', birthYear: 2008 },
+  { id: 'cand-038', fullName: 'Anne Tay', birthYear: 2008 },
+  { id: 'cand-039', fullName: 'Shi En', birthYear: 2008 },
   // Born 2007
   { id: 'cand-026', fullName: 'Elisabelle Lim', birthYear: 2007 },
   { id: 'cand-027', fullName: 'Eugenia Heng', birthYear: 2007 },
