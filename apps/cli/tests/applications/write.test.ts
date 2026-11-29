@@ -301,6 +301,58 @@ describe('applications archive: failures', () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr.at(-1)).toBe('Error: Unexpected internal error.');
   });
+
+  const UNCERTAIN_ARCHIVE =
+    'Error: Could not confirm the change on production. It may or may not have been applied. Check with: pnpm jcep applications show jd7fag745s4vf4jhbsxcapk2r58k5a3x';
+
+  it('does not claim nothing changed when the archive response is lost', async () => {
+    const result = await runApps(['applications', 'archive', ACTIVE_2026_ID, '--prod', '--yes'], {
+      credentials: createCredentialStore(),
+      backend: backendWith(applicationsState(sampleApplications()), {
+        failures: { archiveApplication: 'unreachable' },
+      }),
+    });
+    expect(result.exitCode).toBe(5);
+    expect(result.stderr.at(-1)).toBe(UNCERTAIN_ARCHIVE);
+    expect(result.stderr.at(-1)).not.toContain('Try again');
+    expect(result.stderr.at(-1)).not.toContain('Nothing changed');
+    expectNoSecrets(result, [SESSION_ID]);
+  });
+
+  it('puts the uncertain outcome in the JSON envelope for unarchive on dev', async () => {
+    const message =
+      'Could not confirm the change on dev. It may or may not have been applied. Check with: pnpm jcep applications show n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6 --dev';
+    const result = await runApps(
+      ['applications', 'unarchive', ARCHIVED_2025_ID, '--dev', '--yes', '--json'],
+      {
+        credentials: createDevCredentialStore(),
+        backend: backendWith(applicationsState([{ ...ARCHIVED_2025 }]), {
+          failures: { unarchiveApplication: 'unreachable' },
+        }),
+      }
+    );
+    expect(result.exitCode).toBe(5);
+    expect(oneJsonLine(result)).toMatchObject({
+      ok: false,
+      target: 'dev',
+      command: 'applications.unarchive',
+      error: { code: 'TARGET_UNAVAILABLE', message },
+    });
+    expectNoSecrets(result, [SESSION_ID]);
+  });
+
+  it('keeps the read copy when the pre-check cannot reach the target', async () => {
+    const result = await runApps(['applications', 'archive', ACTIVE_2026_ID, '--prod', '--yes'], {
+      credentials: createCredentialStore(),
+      backend: backendWith(applicationsState(sampleApplications()), {
+        failures: { getApplication: 'unreachable' },
+      }),
+    });
+    expect(result.exitCode).toBe(5);
+    expect(result.stderr.at(-1)).toBe(
+      'Error: Could not reach production. Try again when the network is available.'
+    );
+  });
 });
 
 describe('applications unarchive', () => {

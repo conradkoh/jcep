@@ -93,8 +93,10 @@ export function loginSavedIdentityFailed(targetLabel: TargetLabel, devFlag: stri
   return `Error: Login saved for ${targetLabel}, but the account check failed. Run: pnpm jcep auth whoami${devFlag}`;
 }
 
-export function loginSaveFailed(targetLabel: TargetLabel): string {
-  return `Error: Could not save the login for ${targetLabel} on this machine. The server session cannot be used from here. Ask the project owner to revoke it.`;
+export function loginSaveFailed(targetLabel: TargetLabel, serverSessionRevoked: boolean): string {
+  return serverSessionRevoked
+    ? `Error: Could not save the login for ${targetLabel} on this machine. The server session was signed out, so no login is stored.`
+    : `Error: Could not save the login for ${targetLabel} on this machine. The server session may still be active. Ask the project owner to revoke it.`;
 }
 
 export function logoutSuccess(targetLabel: TargetLabel): string {

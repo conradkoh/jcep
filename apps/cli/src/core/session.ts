@@ -74,8 +74,10 @@ async function stateOrFailure(ctx: CommandContext, sessionId: string): Promise<A
 }
 
 /**
- * Removes a credential the server has already rejected, with compare-and-delete so a concurrent
- * login's fresh credential is never deleted. Shared with login's after-save identity check.
+ * Removes a credential the server has already rejected. The compare-and-delete is best-effort, not
+ * atomic: the file is read, then unlinked in a separate step. If a concurrent login replaces the
+ * file in that window, its fresh credential is deleted and the user must log in again. A mismatched
+ * `onlyIfSessionId` never deletes. Shared with login's after-save identity check.
  */
 export async function staleSessionFailure(
   ctx: CommandContext,

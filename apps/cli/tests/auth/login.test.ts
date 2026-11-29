@@ -401,9 +401,22 @@ describe('auth login: backend and save failures', () => {
     });
 
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.at(-1)).toBe(loginSaveFailed('production'));
+    expect(result.stderr.at(-1)).toBe(loginSaveFailed('production', true));
     expect(result.backendCalls.map((call) => call.method)).toEqual(['verifyLoginCode', 'logout']);
     expect(result.credentials.files.has('prod')).toBe(false);
+  });
+
+  it('only tells the user to ask for revocation when the best-effort logout failed', async () => {
+    const credentials = createFakeCredentialStore();
+    credentials.failWrite = new CredentialStoreError('io');
+    const result = await runAuth(['auth', 'login', '--code', LOGIN_CODE], {
+      credentials,
+      backend: backendWith(freshState(), { failures: { logout: 'unreachable' } }),
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.at(-1)).toBe(loginSaveFailed('production', false));
+    expect(result.backendCalls.map((call) => call.method)).toEqual(['verifyLoginCode', 'logout']);
   });
 });
 

@@ -109,10 +109,10 @@ function tableLines(applications: readonly ApplicationRow[]): string[] {
 function rowCells(application: ApplicationRow): TableCell {
   return {
     id: sanitizeInline(application._id),
-    submitted: formatLocalDate(application.submittedAt),
+    submitted: formatUtcDate(application.submittedAt),
     name: fitColumn(sanitizeInline(application.fullName), LIST_NAME_WIDTH),
-    first: application.ageGroupChoice1,
-    second: application.ageGroupChoice2 ?? '-',
+    first: sanitizeInline(application.ageGroupChoice1),
+    second: sanitizeInline(application.ageGroupChoice2 ?? '-'),
   };
 }
 
@@ -146,11 +146,11 @@ export function renderDetail(record: ApplicationRecord): string[] {
   singleValue(lines, 'Status', archivedStatus(record));
   singleValue(lines, 'Full name', sanitizeInline(record.fullName));
   singleValue(lines, 'Contact number', sanitizeInline(record.contactNumber));
-  singleValue(lines, 'Submitted', formatLocalDateTime(record.submittedAt));
+  singleValue(lines, 'Submitted', formatUtcDateTime(record.submittedAt));
   singleValue(lines, 'Submission year', String(record.submissionYear));
-  singleValue(lines, 'First choice', record.ageGroupChoice1);
+  singleValue(lines, 'First choice', sanitizeInline(record.ageGroupChoice1));
   multiValue(lines, 'Reason', record.reasonForChoice1);
-  singleValue(lines, 'Second choice', orAbsent(record.ageGroupChoice2));
+  singleValue(lines, 'Second choice', sanitizeInline(orAbsent(record.ageGroupChoice2)));
   multiValue(lines, 'Reason', record.reasonForChoice2);
   singleValue(lines, 'Motto and pledge', mottoLabel(record));
   singleValue(lines, 'Archived at', archivedAtLabel(record));
@@ -171,7 +171,7 @@ function mottoLabel(record: ApplicationRecord): string {
 }
 
 function archivedAtLabel(record: ApplicationRecord): string {
-  return record.archivedAt === null ? SHOW_ABSENT : formatLocalDateTime(record.archivedAt);
+  return record.archivedAt === null ? SHOW_ABSENT : formatUtcDateTime(record.archivedAt);
 }
 
 function archivedByLabel(record: ApplicationRecord): string {
@@ -213,14 +213,15 @@ function summaryRow(year: number, count: number): string {
   return `${String(year).padEnd(6)}  ${String(count).padStart(5)}`;
 }
 
-function formatLocalDate(timestamp: number): string {
+/** UTC so a row can never contradict the server's UTC `submissionYear`. */
+function formatUtcDate(timestamp: number): string {
   const date = new Date(timestamp);
-  return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
+  return `${date.getUTCFullYear()}-${twoDigits(date.getUTCMonth() + 1)}-${twoDigits(date.getUTCDate())}`;
 }
 
-function formatLocalDateTime(timestamp: number): string {
+function formatUtcDateTime(timestamp: number): string {
   const date = new Date(timestamp);
-  return `${formatLocalDate(timestamp)} ${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
+  return `${formatUtcDate(timestamp)} ${twoDigits(date.getUTCHours())}:${twoDigits(date.getUTCMinutes())}`;
 }
 
 function twoDigits(value: number): string {

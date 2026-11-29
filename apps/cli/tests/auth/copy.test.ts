@@ -82,8 +82,11 @@ describe('auth copy', () => {
     expect(loginSavedIdentityFailed('dev', ' --dev')).toBe(
       'Error: Login saved for dev, but the account check failed. Run: pnpm jcep auth whoami --dev'
     );
-    expect(loginSaveFailed('production')).toBe(
-      'Error: Could not save the login for production on this machine. The server session cannot be used from here. Ask the project owner to revoke it.'
+    expect(loginSaveFailed('production', true)).toBe(
+      'Error: Could not save the login for production on this machine. The server session was signed out, so no login is stored.'
+    );
+    expect(loginSaveFailed('production', false)).toBe(
+      'Error: Could not save the login for production on this machine. The server session may still be active. Ask the project owner to revoke it.'
     );
     expect(logoutSuccess('production')).toBe('Logged out of production.');
     expect(logoutNone('dev')).toBe('Not logged in to dev.');

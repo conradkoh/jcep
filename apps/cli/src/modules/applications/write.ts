@@ -4,6 +4,7 @@ import {
   writeCancelled,
   writeConfirmationLines,
   writeNoop,
+  writeOutcomeUnknown,
   writeProgress,
   writePromptInput,
   writeResult,
@@ -15,6 +16,7 @@ import { CliFailure } from '../../core/failure';
 import type { CommandContext, CommandInput, CommandResult, CommandSpec } from '../../core/registry';
 import { classifyBackendFailure, requireSession } from '../../core/session';
 import type { ActiveSession } from '../../core/session';
+import { BackendError } from '../../ports/JcepBackend';
 import type { ApplicationRecord } from '../../ports/JcepBackend';
 
 export const archiveCommand = createWriteCommand('archive');
@@ -119,6 +121,7 @@ async function confirmWrite(
   return answer === 'y' || answer === 'yes';
 }
 
+// fallow-ignore-next-line complexity
 async function mutate(
   ctx: CommandContext,
   session: ActiveSession,
@@ -132,6 +135,12 @@ async function mutate(
       await ctx.backend.unarchiveApplication(session.sessionId, applicationId);
     }
   } catch (error) {
+    if (error instanceof BackendError && error.kind === 'unreachable') {
+      throw new CliFailure(
+        'TARGET_UNAVAILABLE',
+        writeOutcomeUnknown(ctx.targetLabel, applicationId, ctx.devFlag)
+      );
+    }
     const decision = await classifyBackendFailure(ctx, session, error, {
       permission: APPLICATIONS_MANAGE_PERMISSION,
     });

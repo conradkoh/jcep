@@ -244,16 +244,18 @@ async function saveCredential(ctx: CommandContext, sessionId: string): Promise<v
       savedAt: ctx.clock.now(),
     });
   } catch {
-    await bestEffortLogout(ctx, sessionId);
-    throw new CliFailure('INTERNAL', loginSaveFailed(ctx.targetLabel));
+    const revoked = await bestEffortLogout(ctx, sessionId);
+    throw new CliFailure('INTERNAL', loginSaveFailed(ctx.targetLabel, revoked));
   }
 }
 
-async function bestEffortLogout(ctx: CommandContext, sessionId: string): Promise<void> {
+/** Returns true when the server session is gone, so the copy can say so. */
+async function bestEffortLogout(ctx: CommandContext, sessionId: string): Promise<boolean> {
   try {
     await ctx.backend.logout(sessionId);
+    return true;
   } catch {
-    // The server session is orphaned either way; the copy tells the user to ask for revocation.
+    return false;
   }
 }
 

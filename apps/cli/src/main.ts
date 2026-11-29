@@ -8,8 +8,8 @@ import { createDeploymentResolver } from './adapters/deploymentResolver';
 import { createFileCredentialStore, defaultCredentialsDir } from './adapters/fileCredentialStore';
 import { createNodeTerminal } from './adapters/nodeTerminal';
 import { systemClock } from './adapters/systemClock';
-import { run } from './core/run';
 import type { CliDeps } from './core/run';
+import { start } from './core/start';
 import { MODULES } from './modules/index';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -29,4 +29,4 @@ const deps: CliDeps = {
 };
 
 // `process.exitCode` rather than `process.exit()` so stdout flushes before the process ends.
-process.exitCode = await run(process.argv.slice(2), deps);
+process.exitCode = await start(process.argv.slice(2), deps);

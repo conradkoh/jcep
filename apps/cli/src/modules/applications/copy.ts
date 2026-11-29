@@ -90,6 +90,15 @@ export function writeCancelled(): string {
   return 'Cancelled. Nothing was changed.';
 }
 
+/** A mutation whose response was lost may have committed; the copy must not claim otherwise. */
+export function writeOutcomeUnknown(
+  targetLabel: TargetLabel,
+  applicationId: string,
+  devFlag: string
+): string {
+  return `Error: Could not confirm the change on ${targetLabel}. It may or may not have been applied. Check with: pnpm jcep applications show ${sanitizeInline(applicationId)}${devFlag}`;
+}
+
 export function writeResult(
   targetLabel: TargetLabel,
   action: WriteAction,

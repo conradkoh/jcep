@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline';
 
 import type { TerminalPort } from '../ports/TerminalPort';
 
-interface RawStdin {
+export interface RawStdin {
   isTTY?: boolean;
   setRawMode?(mode: boolean): void;
   setEncoding(encoding: BufferEncoding): unknown;
@@ -12,22 +12,39 @@ interface RawStdin {
   off(event: 'data', listener: (chunk: string) => void): unknown;
 }
 
+export interface TerminalWriter {
+  write(chunk: string): unknown;
+}
+
+export interface NodeTerminalOptions {
+  json: boolean;
+  /** Test seam: defaults to process.stdin. */
+  stdin?: RawStdin;
+  /** Test seam: defaults to process.stderr. */
+  stderr?: TerminalWriter;
+}
+
+const ESCAPE = '\u001b';
 const CTRL_C = '\u0003';
 const CTRL_D = '\u0004';
 const BACKSPACE = '\u007f';
 
-/** The real terminal. All output goes through process.stdout/stderr; never console.*. */
-export function createNodeTerminal(options: { json: boolean }): TerminalPort {
+type EscapeState = 'none' | 'escape' | 'csi' | 'ss3';
+
+/** The real terminal. All output goes through stdout/stderr; never console.*. */
+export function createNodeTerminal(options: NodeTerminalOptions): TerminalPort {
+  const stdin = options.stdin ?? (process.stdin as unknown as RawStdin);
+  const stderr = options.stderr ?? process.stderr;
   return {
-    isInteractive: process.stdin.isTTY === true && !options.json,
+    isInteractive: stdin.isTTY === true && !options.json,
     out: (line) => {
       process.stdout.write(`${line}\n`);
     },
     err: (line) => {
-      process.stderr.write(`${line}\n`);
+      stderr.write(`${line}\n`);
     },
     readVisible: (prompt) => readVisible(prompt),
-    readHidden: (prompt) => readHidden(prompt),
+    readHidden: (prompt) => readHidden(prompt, stdin, stderr),
   };
 }
 
@@ -66,15 +83,15 @@ function isControlCharacter(char: string): boolean {
 }
 
 /** Reads one line with echo off when stdin is a TTY; falls back to the visible reader otherwise. */
-function readHidden(prompt: string): Promise<string> {
-  const stdin = process.stdin as unknown as RawStdin;
+function readHidden(prompt: string, stdin: RawStdin, stderr: TerminalWriter): Promise<string> {
   const setRawMode = stdin.setRawMode?.bind(stdin);
   if (stdin.isTTY !== true || typeof setRawMode !== 'function') {
     return readVisible(prompt);
   }
   return new Promise((resolve) => {
-    process.stderr.write(prompt);
+    stderr.write(prompt);
     let buffer = '';
+    let escape: EscapeState = 'none';
     let settled = false;
     const finish = (value: string) => {
       if (settled) return;
@@ -82,11 +99,35 @@ function readHidden(prompt: string): Promise<string> {
       stdin.off('data', onData);
       setRawMode(false);
       stdin.pause();
-      process.stderr.write('\n');
+      stderr.write('\n');
       resolve(value);
     };
+    // fallow-ignore-next-line complexity
     const onData = (chunk: string) => {
       for (const char of chunk) {
+        if (escape === 'escape') {
+          if (char === '[') {
+            escape = 'csi';
+            continue;
+          }
+          if (char === 'O') {
+            escape = 'ss3';
+            continue;
+          }
+          // A lone Escape is dropped. Alt+key is dropped whole; control keys fall through.
+          escape = 'none';
+          if (!isControlCharacter(char)) continue;
+        } else if (escape === 'csi' || escape === 'ss3') {
+          if (!isControlCharacter(char)) {
+            if (isEscapeFinal(char)) escape = 'none';
+            continue;
+          }
+          escape = 'none';
+        }
+        if (char === ESCAPE) {
+          escape = 'escape';
+          continue;
+        }
         const key = applyKey(buffer, char);
         if (key.kind === 'edit') {
           buffer = key.buffer;
@@ -101,4 +142,10 @@ function readHidden(prompt: string): Promise<string> {
     stdin.resume();
     stdin.on('data', onData);
   });
+}
+
+/** CSI/SS3 final byte range; `[` is the introducer and is consumed before this runs. */
+function isEscapeFinal(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  return code >= 0x40 && code <= 0x7e;
 }

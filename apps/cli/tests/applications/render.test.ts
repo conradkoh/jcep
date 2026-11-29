@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { renderDetail, renderList, renderSummary } from '../../src/modules/applications/render';
 import type { ApplicationsListView } from '../../src/modules/applications/render';
-import type { ApplicationRow } from '../../src/ports/JcepBackend';
+import type { AgeGroup, ApplicationRow } from '../../src/ports/JcepBackend';
 import {
   ACTIVE_2025,
   ACTIVE_2026,
@@ -150,6 +150,51 @@ describe('renderList: empty views', () => {
     ],
   ])('prints exactly one empty line', (view, expected) => {
     expect(renderList(view)).toEqual([expected]);
+  });
+});
+
+describe('renderList and renderDetail: UTC dates and age-group codes', () => {
+  it('formats a year-boundary submission in UTC so it matches its year heading', () => {
+    const view: ApplicationsListView = {
+      target: 'production',
+      archived: false,
+      year: null,
+      totalCount: 1,
+      groups: [
+        {
+          submissionYear: 2025,
+          applications: [{ ...ACTIVE_2025_ROW, submittedAt: Date.UTC(2025, 11, 31, 16, 30) }],
+        },
+      ],
+    };
+    const lines = renderList(view);
+    expect(lines).toContain('2025 - 1 application');
+    expect(lines.some((line) => line.includes('2025-12-31'))).toBe(true);
+    expect(lines.some((line) => line.includes('2026-01-01'))).toBe(false);
+  });
+
+  it('keeps the show Submitted field consistent with Submission year in UTC', () => {
+    const lines = renderDetail({
+      ...ACTIVE_2025,
+      submittedAt: Date.UTC(2025, 11, 31, 16, 30),
+      submissionYear: 2025,
+    });
+    expect(lines).toContain('Submitted         2025-12-31 16:30');
+    expect(lines).toContain('Submission year   2025');
+  });
+
+  it('sanitises age-group codes before printing them', () => {
+    const hostile = { ...ACTIVE_2026, ageGroupChoice1: '\u001b[31mRK' as unknown as AgeGroup };
+    const view: ApplicationsListView = {
+      target: 'production',
+      archived: false,
+      year: null,
+      totalCount: 1,
+      groups: [{ submissionYear: 2026, applications: [hostile] }],
+    };
+    const joined = [...renderList(view), ...renderDetail(hostile)].join('\n');
+    expect(joined).not.toContain('\u001b');
+    expect(joined).toContain('RK');
   });
 });
 
