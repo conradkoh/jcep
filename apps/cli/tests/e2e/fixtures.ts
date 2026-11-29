@@ -1,8 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { sampleApplications } from '../support/applicationFixtures';
 import { createEmptyFakeState } from '../support/fakeBackend';
 import type { FakeIdentity, FakeServerState } from '../support/fakeBackend';
+
+export { ACTIVE_2025_ID, ACTIVE_2026_ID, ARCHIVED_2025_ID } from '../support/applicationFixtures';
 
 export const E2E_DEPLOYMENT_URL = 'https://fixture-deployment.convex.cloud';
 export const E2E_LOGIN_CODE = 'ABCD-EFGH';
@@ -20,6 +23,7 @@ export function e2eServerState(): FakeServerState {
   return {
     ...createEmptyFakeState(),
     codes: { [E2E_PLAIN_CODE]: { outcome: 'grant', identity: E2E_IDENTITY } },
+    applications: sampleApplications(),
   };
 }
 

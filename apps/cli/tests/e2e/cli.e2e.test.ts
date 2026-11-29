@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  ACTIVE_2026_ID,
   credentialFile,
   E2E_DEPLOYMENT_URL,
+  E2E_IDENTITY,
   E2E_LOGIN_CODE,
   e2eServerState,
   writeCredentialFile,
@@ -62,8 +64,20 @@ function runJcep(args: readonly string[]): Promise<SpawnResult> {
   });
 }
 
-function readServerState(): Record<string, unknown> {
-  return JSON.parse(readFileSync(serverStatePath, 'utf8')) as Record<string, unknown>;
+function readServerState(): ServerStateFile {
+  return JSON.parse(readFileSync(serverStatePath, 'utf8')) as ServerStateFile;
+}
+
+interface ServerStateFile {
+  applications: { _id: string; archivedAt: number | null; archivedBy: string | null }[];
+  sessions: Record<string, unknown>;
+  codes: Record<string, unknown>;
+}
+
+function jsonLine(stdout: string): Record<string, unknown> {
+  const lines = stdout.trimEnd().split('\n');
+  expect(lines).toHaveLength(1);
+  return JSON.parse(lines[0]) as Record<string, unknown>;
 }
 
 describe('jcep cli e2e: discovery', () => {
@@ -184,5 +198,201 @@ describe('jcep cli e2e: failures', () => {
     const state = readServerState();
     expect(state.sessions).toEqual({});
     expect(Object.keys(state.codes as Record<string, unknown>)).toEqual(['ABCDEFGH']);
+  });
+});
+
+const APPLICATIONS_LIST = [
+  'Active applications: 3',
+  '',
+  '2026 - 2 applications',
+  'ID                                SUBMITTED   NAME                      1ST  2ND',
+  'jd7fag745s4vf4jhbsxcapk2r58k5a3x  2026-11-29  Jane Tan                  RK   DR',
+  'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  2026-11-27  Jonathan Alexander Ta...  RK   -',
+  '',
+  '2025 - 1 application',
+  'ID                                SUBMITTED   NAME                      1ST  2ND',
+  'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  2025-11-02  Tan Ah Kow                ER   -',
+];
+
+const APPLICATION_DETAIL = [
+  'Application ID    jd7fag745s4vf4jhbsxcapk2r58k5a3x',
+  'Status            Active',
+  'Full name         Jane Tan',
+  'Contact number    +65 9123 4567',
+  'Submitted         2026-11-29 14:05',
+  'Submission year   2026',
+  'First choice      RK',
+  'Reason            Wants to serve younger boys',
+  'Second choice     DR',
+  'Reason            -',
+  'Motto and pledge  Acknowledged',
+  'Archived at       -',
+  'Archived by       -',
+];
+
+const SUMMARY = [
+  'Total applications (active and archived): 4',
+  '',
+  'YEAR    COUNT',
+  '2026        2',
+  '2025        2',
+];
+
+async function login(): Promise<void> {
+  expect((await runJcep(['auth', 'login', '--code', E2E_LOGIN_CODE])).code).toBe(0);
+}
+
+describe('jcep cli e2e: applications', () => {
+  it('lists applications grouped by year', async () => {
+    await login();
+    const result = await runJcep(['applications', 'list']);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('Target: production\n');
+    expect(result.stdout).toBe(`${APPLICATIONS_LIST.join('\n')}\n`);
+  });
+
+  it('lists applications as one JSON line without contact details or reasons', async () => {
+    await login();
+    const result = await runJcep(['applications', 'list', '--json']);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    const envelope = jsonLine(result.stdout);
+    const data = envelope.data as {
+      view: string;
+      totalCount: number;
+      groups: {
+        submissionYear: number;
+        count: number;
+        applications: Record<string, unknown>[];
+      }[];
+    };
+    expect(envelope).toMatchObject({ ok: true, target: 'prod', command: 'applications.list' });
+    expect(data.view).toBe('active');
+    expect(data.totalCount).toBe(3);
+    expect(data.groups.map((group) => [group.submissionYear, group.count])).toEqual([
+      [2026, 2],
+      [2025, 1],
+    ]);
+    expect(Object.keys(data.groups[0].applications[0]).sort()).toEqual([
+      'ageGroupChoice1',
+      'ageGroupChoice2',
+      'applicationId',
+      'archivedAt',
+      'fullName',
+      'submissionYear',
+      'submittedAt',
+    ]);
+    expect(result.stdout).not.toContain('+65 9123 4567');
+    expect(result.stdout).not.toContain('Wants to serve younger boys');
+  });
+
+  it('shows one application', async () => {
+    await login();
+    const result = await runJcep(['applications', 'show', ACTIVE_2026_ID]);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('Target: production\n');
+    expect(result.stdout).toBe(`${APPLICATION_DETAIL.join('\n')}\n`);
+  });
+
+  it('summarises applications by year', async () => {
+    await login();
+    const result = await runJcep(['applications', 'summary']);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe(`${SUMMARY.join('\n')}\n`);
+  });
+
+  it('archives an application, persists it, and reports the second run as unchanged', async () => {
+    await login();
+    const first = await runJcep([
+      'applications',
+      'archive',
+      ACTIVE_2026_ID,
+      '--prod',
+      '--yes',
+      '--json',
+    ]);
+
+    expect(first.code).toBe(0);
+    expect(first.stderr).toBe('');
+    expect(jsonLine(first.stdout)).toEqual({
+      ok: true,
+      target: 'prod',
+      command: 'applications.archive',
+      data: { applicationId: ACTIVE_2026_ID, archived: true, changed: true },
+    });
+    const stored = readServerState().applications.find(
+      (application) => application._id === ACTIVE_2026_ID
+    );
+    expect(typeof stored?.archivedAt).toBe('number');
+    expect(stored?.archivedBy).toBe(E2E_IDENTITY.userId);
+    const archivedAt = stored?.archivedAt;
+
+    const second = await runJcep([
+      'applications',
+      'archive',
+      ACTIVE_2026_ID,
+      '--prod',
+      '--yes',
+      '--json',
+    ]);
+
+    expect(second.code).toBe(0);
+    expect(second.stderr).toBe('');
+    expect(jsonLine(second.stdout)).toMatchObject({
+      data: { applicationId: ACTIVE_2026_ID, archived: true, changed: false },
+    });
+    const unchanged = readServerState().applications.find(
+      (application) => application._id === ACTIVE_2026_ID
+    );
+    expect(unchanged?.archivedAt).toBe(archivedAt);
+  });
+
+  it('unarchives an archived application', async () => {
+    await login();
+    expect(
+      (await runJcep(['applications', 'archive', ACTIVE_2026_ID, '--prod', '--yes', '--json'])).code
+    ).toBe(0);
+
+    const result = await runJcep([
+      'applications',
+      'unarchive',
+      ACTIVE_2026_ID,
+      '--prod',
+      '--yes',
+      '--json',
+    ]);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(jsonLine(result.stdout)).toEqual({
+      ok: true,
+      target: 'prod',
+      command: 'applications.unarchive',
+      data: { applicationId: ACTIVE_2026_ID, archived: false, changed: true },
+    });
+    const stored = readServerState().applications.find(
+      (application) => application._id === ACTIVE_2026_ID
+    );
+    expect(stored?.archivedAt).toBeNull();
+  });
+
+  it('refuses a write without a target and leaves the server state untouched', async () => {
+    await login();
+    const before = readFileSync(serverStatePath, 'utf8');
+    const result = await runJcep(['applications', 'archive', ACTIVE_2026_ID, '--json']);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toBe('');
+    expect(jsonLine(result.stdout)).toMatchObject({
+      ok: false,
+      target: null,
+      command: 'applications.archive',
+      error: { code: 'USAGE_TARGET_REQUIRED' },
+    });
+    expect(readFileSync(serverStatePath, 'utf8')).toBe(before);
   });
 });
