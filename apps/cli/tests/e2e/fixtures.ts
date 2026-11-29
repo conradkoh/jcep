@@ -1,0 +1,53 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { createEmptyFakeState } from '../support/fakeBackend';
+import type { FakeIdentity, FakeServerState } from '../support/fakeBackend';
+
+export const E2E_DEPLOYMENT_URL = 'https://fixture-deployment.convex.cloud';
+export const E2E_LOGIN_CODE = 'ABCD-EFGH';
+export const E2E_PLAIN_CODE = 'ABCDEFGH';
+
+export const E2E_IDENTITY: FakeIdentity = {
+  userId: 'users_e2e_operator',
+  name: 'Jane Tan',
+  accessLevel: 'user',
+  authMethod: 'login_code',
+  permissions: ['applications:manage'],
+};
+
+export function e2eServerState(): FakeServerState {
+  return {
+    ...createEmptyFakeState(),
+    codes: { [E2E_PLAIN_CODE]: { outcome: 'grant', identity: E2E_IDENTITY } },
+  };
+}
+
+export function writeServerState(path: string, state: FakeServerState): void {
+  writeFileSync(path, JSON.stringify(state, null, 2));
+}
+
+export function credentialFile(configHome: string, target: 'prod' | 'dev'): string {
+  return join(configHome, 'jcep', 'credentials', `${target}.json`);
+}
+
+export function writeCredentialFile(options: {
+  configHome: string;
+  target: 'prod' | 'dev';
+  sessionId: string;
+  deploymentUrl?: string;
+  savedAt?: number;
+}): string {
+  const dir = join(options.configHome, 'jcep', 'credentials');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = credentialFile(options.configHome, options.target);
+  const payload = {
+    version: 1,
+    target: options.target,
+    deploymentUrl: options.deploymentUrl ?? E2E_DEPLOYMENT_URL,
+    sessionId: options.sessionId,
+    savedAt: options.savedAt ?? 1_700_000_000_000,
+  };
+  writeFileSync(file, `${JSON.stringify(payload)}\n`, { mode: 0o600 });
+  return file;
+}
