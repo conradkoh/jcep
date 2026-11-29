@@ -99,10 +99,10 @@ export type BackendFailureDecision = CliFailure | 'still_authenticated';
 type Recheck = { kind: 'state'; state: AuthState } | { kind: 'failure'; failure: CliFailure };
 
 /**
- * Policy for a data-call failure after requireSession. The applications module (plan P4) is the
- * first consumer; it lands with that module.
+ * Policy for a data-call failure after requireSession: unreachable and forbidden map directly,
+ * anything else re-checks the session and either becomes a stale-login failure or reports that the
+ * caller should decide (`still_authenticated`).
  */
-// fallow-ignore-next-line unused-export
 export async function classifyBackendFailure(
   ctx: CommandContext,
   session: ActiveSession,
