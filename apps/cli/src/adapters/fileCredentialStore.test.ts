@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -99,8 +99,8 @@ describe('createFileCredentialStore: removal', () => {
     await store.write('prod', CREDENTIAL);
     await store.remove('prod');
     expect(await store.read('prod')).toBeNull();
+    await expect(stat(file)).rejects.toThrow();
     await expect(store.remove('prod')).resolves.toBeUndefined();
-    expect(file).toBeDefined();
   });
 
   it('keeps the file when onlyIfSessionId does not match and removes it when it does', async () => {
@@ -110,6 +110,46 @@ describe('createFileCredentialStore: removal', () => {
     expect(await store.read('prod')).toEqual(CREDENTIAL);
     await store.remove('prod', { onlyIfSessionId: 'sess-1' });
     expect(await store.read('prod')).toBeNull();
+  });
+});
+
+describe('createFileCredentialStore: removal and filesystem branches', () => {
+  it('removes a corrupt file when onlyIfSessionId is given', async () => {
+    const { dir, file, store } = await makeStore();
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(file, 'not json', { mode: 0o600 });
+    await store.remove('prod', { onlyIfSessionId: 'sess-1' });
+    expect(await store.read('prod')).toBeNull();
+  });
+
+  it('removes an insecure file when onlyIfSessionId is given', async () => {
+    const { dir, file, store } = await makeStore();
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(file, JSON.stringify({ version: 1, target: 'prod', ...CREDENTIAL }), {
+      mode: 0o600,
+    });
+    await chmod(file, 0o644);
+    await store.remove('prod', { onlyIfSessionId: 'sess-1' });
+    expect(await store.read('prod')).toBeNull();
+  });
+
+  it('cleans up the temporary file when the final rename fails', async () => {
+    const { dir, file, store } = await makeStore();
+    await mkdir(file, { recursive: true });
+    await expectReason(store.write('prod', CREDENTIAL), 'io');
+    expect((await readdir(dir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('reads and writes through a symlinked credential directory', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'jcep-credentials-'));
+    const real = join(tmp, 'real');
+    const link = join(tmp, 'link');
+    await mkdir(real, { recursive: true, mode: 0o700 });
+    await symlink(real, link, 'dir');
+    const store = createFileCredentialStore({ dir: link });
+    await store.write('prod', CREDENTIAL);
+    expect(await store.read('prod')).toEqual(CREDENTIAL);
+    expect((await stat(join(real, 'prod.json'))).mode & 0o777).toBe(0o600);
   });
 });
 
