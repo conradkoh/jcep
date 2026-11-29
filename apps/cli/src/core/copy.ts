@@ -82,3 +82,49 @@ export const ROOT_HELP_GLOBAL_OPTIONS: readonly string[] = [
 export const ROOT_HELP_FOOTER: readonly string[] = [
   'Run "pnpm jcep <module> --help" for a module\'s commands.',
 ];
+
+/** Why a stored login cannot be used, phrased for the `auth.not_logged_in` line. */
+export type NotLoggedInReason =
+  | 'no_stored_login'
+  | 'session_not_found'
+  | 'session_deauthorized'
+  | 'user_not_found'
+  | 'stored_login_unusable'
+  | 'stored_login_other_deployment';
+
+const NOT_LOGGED_IN_PHRASE: Record<NotLoggedInReason, string> = {
+  no_stored_login: 'no stored login',
+  session_not_found: 'session not found',
+  session_deauthorized: 'session was signed out',
+  user_not_found: 'account no longer exists',
+  stored_login_unusable: 'stored login file is unreadable',
+  stored_login_other_deployment: 'stored login is for a different deployment',
+};
+
+export function notLoggedInPhrase(reason: NotLoggedInReason): string {
+  return NOT_LOGGED_IN_PHRASE[reason];
+}
+
+export function authNotLoggedIn(
+  targetLabel: TargetLabel,
+  reason: NotLoggedInReason,
+  devFlag: string
+): string {
+  return `Error: Not logged in to ${targetLabel} (${notLoggedInPhrase(reason)}). Run: pnpm jcep auth login${devFlag}`;
+}
+
+export function authRemoved(targetLabel: TargetLabel): string {
+  return `Removed the stored login for ${targetLabel} on this machine.`;
+}
+
+export function authUnreachableKept(targetLabel: TargetLabel): string {
+  return `Error: Could not reach ${targetLabel}. Your stored login was kept. Try again when the network is available.`;
+}
+
+export function forbidden(targetLabel: TargetLabel, permission: string, devFlag: string): string {
+  return `Error: Forbidden on ${targetLabel}: missing permission ${sanitizeInline(permission)}. Run: pnpm jcep auth whoami${devFlag}`;
+}
+
+export function unavailable(targetLabel: TargetLabel): string {
+  return `Error: Could not reach ${targetLabel}. Try again when the network is available.`;
+}

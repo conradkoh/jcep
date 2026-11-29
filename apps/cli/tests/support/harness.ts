@@ -1,7 +1,9 @@
 import { createFakeClock } from './fakeClock';
+import type { FakeClock } from './fakeClock';
 import { createFakeCredentialStore } from './fakeCredentialStore';
-import type { CredentialCall } from './fakeCredentialStore';
+import type { CredentialCall, FakeCredentialStore } from './fakeCredentialStore';
 import { createFakeTerminal } from './fakeTerminal';
+import type { FakeTerminalRead } from './fakeTerminal';
 import type { ModuleSpec } from '../../src/core/registry';
 import { run } from '../../src/core/run';
 import type { CliDeps } from '../../src/core/run';
@@ -13,6 +15,9 @@ export interface HarnessOptions {
   stdinIsTTY?: boolean;
   inputs?: readonly string[];
   resolveDeployment?: (target: Target) => DeploymentResolution;
+  backend?: JcepBackend;
+  credentials?: FakeCredentialStore;
+  clock?: FakeClock;
 }
 
 export interface BackendCall {
@@ -24,22 +29,13 @@ export interface HarnessResult {
   exitCode: ExitCode;
   stdout: string[];
   stderr: string[];
+  reads: FakeTerminalRead[];
   backendCalls: BackendCall[];
   createBackendCalls: Deployment[];
   credentialCalls: CredentialCall[];
+  credentials: FakeCredentialStore;
   resolveDeploymentCalls: Target[];
 }
-
-const BACKEND_METHODS = [
-  'getState',
-  'verifyLoginCode',
-  'logout',
-  'listApplications',
-  'getApplication',
-  'getApplicationsCountByYear',
-  'archiveApplication',
-  'unarchiveApplication',
-] as const;
 
 /** Runs the real dispatcher against fakes and returns everything a test asserts on. */
 export async function runCli(
@@ -47,21 +43,61 @@ export async function runCli(
   options: HarnessOptions = {}
 ): Promise<HarnessResult> {
   const modules = options.modules ?? [];
-  const clock = createFakeClock();
-  const credentials = createFakeCredentialStore();
+  const clock = options.clock ?? createFakeClock();
+  const credentials = options.credentials ?? createFakeCredentialStore();
+  const delegate = options.backend;
   const backendCalls: BackendCall[] = [];
   const createBackendCalls: Deployment[] = [];
   const resolveDeploymentCalls: Target[] = [];
 
-  const recordingBackend = Object.fromEntries(
-    BACKEND_METHODS.map((method) => [
-      method,
-      async (...args: unknown[]) => {
-        backendCalls.push({ method, args });
-        throw new Error(`unexpected backend call: ${method}`);
-      },
-    ])
-  ) as unknown as JcepBackend;
+  const record = <T>(method: string, args: unknown[], work: () => Promise<T>): Promise<T> => {
+    backendCalls.push({ method, args });
+    return Promise.resolve().then(work);
+  };
+  const unexpected = (method: string): Error => new Error(`unexpected backend call: ${method}`);
+
+  const backend: JcepBackend = {
+    getState: (sessionId) =>
+      record('getState', [sessionId], () => {
+        if (delegate === undefined) throw unexpected('getState');
+        return delegate.getState(sessionId);
+      }),
+    verifyLoginCode: (input) =>
+      record('verifyLoginCode', [input], () => {
+        if (delegate === undefined) throw unexpected('verifyLoginCode');
+        return delegate.verifyLoginCode(input);
+      }),
+    logout: (sessionId) =>
+      record('logout', [sessionId], () => {
+        if (delegate === undefined) throw unexpected('logout');
+        return delegate.logout(sessionId);
+      }),
+    listApplications: (sessionId, includeArchived) =>
+      record('listApplications', [sessionId, includeArchived], () => {
+        if (delegate === undefined) throw unexpected('listApplications');
+        return delegate.listApplications(sessionId, includeArchived);
+      }),
+    getApplication: (sessionId, applicationId) =>
+      record('getApplication', [sessionId, applicationId], () => {
+        if (delegate === undefined) throw unexpected('getApplication');
+        return delegate.getApplication(sessionId, applicationId);
+      }),
+    getApplicationsCountByYear: (sessionId) =>
+      record('getApplicationsCountByYear', [sessionId], () => {
+        if (delegate === undefined) throw unexpected('getApplicationsCountByYear');
+        return delegate.getApplicationsCountByYear(sessionId);
+      }),
+    archiveApplication: (sessionId, applicationId) =>
+      record('archiveApplication', [sessionId, applicationId], () => {
+        if (delegate === undefined) throw unexpected('archiveApplication');
+        return delegate.archiveApplication(sessionId, applicationId);
+      }),
+    unarchiveApplication: (sessionId, applicationId) =>
+      record('unarchiveApplication', [sessionId, applicationId], () => {
+        if (delegate === undefined) throw unexpected('unarchiveApplication');
+        return delegate.unarchiveApplication(sessionId, applicationId);
+      }),
+  };
 
   let terminal = createFakeTerminal({ stdinIsTTY: options.stdinIsTTY, inputs: options.inputs });
 
@@ -74,7 +110,7 @@ export async function runCli(
     },
     createBackend: (deployment) => {
       createBackendCalls.push(deployment);
-      return recordingBackend;
+      return backend;
     },
     credentials,
     createTerminal: ({ json }) => {
@@ -93,9 +129,11 @@ export async function runCli(
     exitCode,
     stdout: terminal.stdout,
     stderr: terminal.stderr,
+    reads: terminal.reads,
     backendCalls,
     createBackendCalls,
     credentialCalls: credentials.calls,
+    credentials,
     resolveDeploymentCalls,
   };
 }
