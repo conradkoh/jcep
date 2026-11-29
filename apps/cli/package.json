@@ -1,0 +1,22 @@
+{
+  "name": "@workspace/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Workspace-only operator CLI. Run from the repo root: pnpm jcep <module> <command>.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bash ../../scripts/kill-stale-vitest.sh \"$PWD\" && vitest run",
+    "test:watch": "bash ../../scripts/kill-stale-vitest.sh \"$PWD\" && vitest"
+  },
+  "dependencies": {
+    "@workspace/backend": "workspace:*",
+    "convex": "^1.42.2",
+    "convex-helpers": "^0.1.120"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}

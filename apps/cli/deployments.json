@@ -1,0 +1,4 @@
+{
+  "$comment": "Non-secret Convex deployment URL used by `pnpm jcep` for the production target. Shape: https://<deployment-name>.convex.cloud. Never put a deploy key, admin key, or token in this file. The dev target is read from services/backend/.env.local.",
+  "prod": { "convexUrl": null }
+}

@@ -1,0 +1,255 @@
+import {
+  usageFlagNeedsValue,
+  usageFlagNotForCommand,
+  usageMissingPositional,
+  usageUnexpectedArgument,
+  usageUnknownCommand,
+  usageUnknownModule,
+} from './copy';
+import { CliFailure } from './failure';
+import type { CommandInput, CommandSpec, ModuleSpec } from './registry';
+import type { CommandId } from './types';
+
+export interface InvocationGlobals {
+  dev: boolean;
+  prod: boolean;
+  json: boolean;
+  yes: boolean;
+}
+
+export type Invocation =
+  | { kind: 'help-root'; global: InvocationGlobals }
+  | { kind: 'help-module'; module: ModuleSpec; global: InvocationGlobals }
+  | {
+      kind: 'command';
+      module: ModuleSpec;
+      spec: CommandSpec;
+      commandId: CommandId;
+      input: CommandInput;
+      global: InvocationGlobals;
+    };
+
+type BooleanGlobal = keyof InvocationGlobals;
+
+const BOOLEAN_GLOBAL_FLAGS = new Map<string, BooleanGlobal>([
+  ['--dev', 'dev'],
+  ['--prod', 'prod'],
+  ['--json', 'json'],
+  ['--yes', 'yes'],
+]);
+const HELP_FLAGS = new Set(['-h', '--help']);
+
+/** Where the module and command tokens sit, plus what a flag or positional may refer to. */
+interface ScanContext {
+  module: ModuleSpec;
+  spec: CommandSpec;
+  commandId: CommandId;
+  moduleIndex: number;
+  commandIndex: number;
+}
+
+interface ScanResult {
+  flags: Map<string, string | true>;
+  positional: string | null;
+}
+
+/**
+ * Parses argv into an invocation or a usage failure. Pure: no I/O, no dependencies.
+ * A word is a token that does not start with `-` (or is exactly `-`). The first two words are the
+ * module and the command; every other token is a global, a flag, a flag value or a positional.
+ */
+// fallow-ignore-next-line complexity
+export function parseInvocation(
+  argv: readonly string[],
+  modules: readonly ModuleSpec[]
+): Invocation | CliFailure {
+  const { global, help } = readGlobals(argv);
+  const words = wordIndices(argv);
+  const moduleIndex = words[0] ?? -1;
+  const commandIndex = words[1] ?? -1;
+
+  if (moduleIndex === -1) return parseWithoutModule(argv, global, help);
+
+  const moduleToken = argv[moduleIndex];
+  const module = modules.find((candidate) => candidate.name === moduleToken);
+  if (module === undefined) {
+    return new CliFailure('USAGE_UNKNOWN_COMMAND', usageUnknownModule(moduleToken));
+  }
+  if (help || commandIndex === -1) return { kind: 'help-module', module, global };
+
+  const commandToken = argv[commandIndex];
+  const spec = module.commands.find((candidate) => candidate.name === commandToken);
+  if (spec === undefined) {
+    return new CliFailure('USAGE_UNKNOWN_COMMAND', usageUnknownCommand(module.name, commandToken));
+  }
+  const commandId = `${module.name}.${spec.name}` as CommandId;
+
+  const ctx: ScanContext = { module, spec, commandId, moduleIndex, commandIndex };
+  const scanned = scanTokens(argv, ctx);
+  if (scanned instanceof CliFailure) return scanned;
+  if (spec.positional !== undefined && scanned.positional === null) {
+    return new CliFailure(
+      'USAGE_INVALID_ARGUMENT',
+      usageMissingPositional(
+        module.name,
+        commandToken,
+        spec.positional.label,
+        spec.positional.usageName ?? spec.positional.name
+      )
+    );
+  }
+
+  return {
+    kind: 'command',
+    module,
+    spec,
+    commandId,
+    input: { positional: scanned.positional, flags: scanned.flags },
+    global,
+  };
+}
+
+/** Without a module token only help or the root listing is valid; any other token is refused. */
+function parseWithoutModule(
+  argv: readonly string[],
+  global: InvocationGlobals,
+  help: boolean
+): Invocation | CliFailure {
+  if (help) return { kind: 'help-root', global };
+  const hasUnexpected = argv.some(
+    (token) => !BOOLEAN_GLOBAL_FLAGS.has(token) && !HELP_FLAGS.has(token)
+  );
+  if (hasUnexpected) {
+    return new CliFailure('USAGE_INVALID_ARGUMENT', usageUnexpectedArgument('<module>', 'unknown'));
+  }
+  return { kind: 'help-root', global };
+}
+
+function readGlobals(argv: readonly string[]): { global: InvocationGlobals; help: boolean } {
+  const global: InvocationGlobals = { dev: false, prod: false, json: false, yes: false };
+  let help = false;
+  for (const token of argv) {
+    const key = BOOLEAN_GLOBAL_FLAGS.get(token);
+    if (key !== undefined) global[key] = true;
+    else if (HELP_FLAGS.has(token)) help = true;
+  }
+  return { global, help };
+}
+
+function wordIndices(argv: readonly string[]): number[] {
+  return argv.flatMap((token, index) => (isWord(token) ? [index] : []));
+}
+
+/** Walks every token except the module and command words; stops at the first refusal. */
+function scanTokens(argv: readonly string[], ctx: ScanContext): ScanResult | CliFailure {
+  const result: ScanResult = { flags: new Map(), positional: null };
+  let index = 0;
+  while (index < argv.length) {
+    const used = scanToken(argv, index, ctx, result);
+    if (used instanceof CliFailure) return used;
+    index += used;
+  }
+  return result;
+}
+
+/** Consumes the token at `index` and returns how many tokens it used. */
+// fallow-ignore-next-line complexity
+function scanToken(
+  argv: readonly string[],
+  index: number,
+  ctx: ScanContext,
+  result: ScanResult
+): number | CliFailure {
+  if (index === ctx.moduleIndex || index === ctx.commandIndex) return 1;
+  const token = argv[index];
+  if (!isFlagToken(token)) return takePositional(token, ctx, result);
+  if (BOOLEAN_GLOBAL_FLAGS.has(token) || HELP_FLAGS.has(token)) {
+    // Globals are applied by readGlobals. `--yes` is still refused on commands that never confirm.
+    return token === '--yes' && !ctx.spec.changesData ? notForCommand('--yes', ctx) : 1;
+  }
+  return takeFlag(argv, index, ctx, result);
+}
+
+function takePositional(token: string, ctx: ScanContext, result: ScanResult): number | CliFailure {
+  if (ctx.spec.positional === undefined || result.positional !== null) {
+    // The value is never echoed: it may be a secret or arbitrary input.
+    return new CliFailure(
+      'USAGE_INVALID_ARGUMENT',
+      usageUnexpectedArgument(ctx.module.name, ctx.commandId)
+    );
+  }
+  result.positional = token;
+  return 1;
+}
+
+// fallow-ignore-next-line complexity
+function takeFlag(
+  argv: readonly string[],
+  index: number,
+  ctx: ScanContext,
+  result: ScanResult
+): number | CliFailure {
+  const token = argv[index];
+  const separator = token.indexOf('=');
+  const name = separator === -1 ? token : token.slice(0, separator);
+  const inline = separator === -1 ? undefined : token.slice(separator + 1);
+
+  if (BOOLEAN_GLOBAL_FLAGS.has(name) || HELP_FLAGS.has(name)) {
+    return new CliFailure(
+      'USAGE_INVALID_ARGUMENT',
+      usageUnexpectedArgument(ctx.module.name, ctx.commandId)
+    );
+  }
+  if (index < ctx.commandIndex) return notForCommand(name, ctx);
+  const flagSpec = ctx.spec.flags?.find((candidate) => candidate.name === name);
+  if (flagSpec === undefined) return notForCommand(name, ctx);
+  if (flagSpec.value === undefined) {
+    result.flags.set(name, true);
+    return 1;
+  }
+  return takeValue(argv, index, name, inline, ctx, result);
+}
+
+/** A value flag takes `=value`, or the next token when that token is a plain value. */
+// fallow-ignore-next-line complexity
+function takeValue(
+  argv: readonly string[],
+  index: number,
+  name: string,
+  inline: string | undefined,
+  ctx: ScanContext,
+  result: ScanResult
+): number | CliFailure {
+  if (inline !== undefined) {
+    result.flags.set(name, inline);
+    return 1;
+  }
+  const nextIndex = index + 1;
+  const next = argv[nextIndex];
+  const nextIsValue =
+    next !== undefined &&
+    !next.startsWith('-') &&
+    nextIndex !== ctx.moduleIndex &&
+    nextIndex !== ctx.commandIndex;
+  if (!nextIsValue) {
+    return new CliFailure('USAGE_INVALID_ARGUMENT', usageFlagNeedsValue(name, ctx.module.name));
+  }
+  result.flags.set(name, next);
+  return 2;
+}
+
+function notForCommand(name: string, ctx: ScanContext): CliFailure {
+  return new CliFailure(
+    'USAGE_FLAG_NOT_FOR_COMMAND',
+    usageFlagNotForCommand(name, ctx.commandId, ctx.module.name)
+  );
+}
+
+/** A word is any token that is not a flag. A lone `-` is a word, as in common CLI convention. */
+function isWord(token: string): boolean {
+  return !token.startsWith('-') || token === '-';
+}
+
+function isFlagToken(token: string): boolean {
+  return token.startsWith('-') && token !== '-';
+}
