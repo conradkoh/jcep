@@ -19,17 +19,17 @@ describe('parseInvocation: root and module help', () => {
     expect(result).toMatchObject({ kind: 'help-root' });
   });
 
-  it('unknown module fails with the module copy, even with --help', () => {
+  it('unknown module fails with copy that never echoes the word, even with --help', () => {
+    const bare = parseInvocation(['nosuch'], modules);
+    expectFailure(bare, 'USAGE_UNKNOWN_COMMAND', 'Error: Unknown module. Run: pnpm jcep --help');
+    expect((bare as CliFailure).line).not.toContain('nosuch');
+    const withHelp = parseInvocation(['nosuch', '--help'], modules);
     expectFailure(
-      parseInvocation(['nosuch'], modules),
+      withHelp,
       'USAGE_UNKNOWN_COMMAND',
-      'Error: Unknown module "nosuch". Run: pnpm jcep --help'
+      'Error: Unknown module. Run: pnpm jcep --help'
     );
-    expectFailure(
-      parseInvocation(['nosuch', '--help'], modules),
-      'USAGE_UNKNOWN_COMMAND',
-      'Error: Unknown module "nosuch". Run: pnpm jcep --help'
-    );
+    expect((withHelp as CliFailure).line).not.toContain('nosuch');
   });
 
   it.each([[['widgets']], [['widgets', '--help']], [['widgets', 'read', '-h']]])(
@@ -40,12 +40,14 @@ describe('parseInvocation: root and module help', () => {
     }
   );
 
-  it('unknown command fails with the module-specific copy', () => {
+  it('unknown command fails with the module-specific copy and no echoed word', () => {
+    const result = parseInvocation(['widgets', 'nope'], modules);
     expectFailure(
-      parseInvocation(['widgets', 'nope'], modules),
+      result,
       'USAGE_UNKNOWN_COMMAND',
-      'Error: Unknown command "nope" for widgets. Run: pnpm jcep widgets --help'
+      'Error: Unknown command for "widgets". Run: pnpm jcep widgets --help'
     );
+    expect((result as CliFailure).line).not.toContain('nope');
   });
 });
 
@@ -96,12 +98,14 @@ describe('parseInvocation: commands and globals', () => {
     );
   });
 
-  it('an unknown flag names the flag and the command', () => {
+  it('an unknown flag names the command but never echoes the flag', () => {
+    const result = parseInvocation(['widgets', 'read', '--nope'], modules);
     expectFailure(
-      parseInvocation(['widgets', 'read', '--nope'], modules),
+      result,
       'USAGE_FLAG_NOT_FOR_COMMAND',
-      'Error: --nope does not apply to widgets.read. Run: pnpm jcep widgets --help'
+      'Error: Unknown option for "widgets.read". Run: pnpm jcep widgets --help'
     );
+    expect((result as CliFailure).line).not.toContain('nope');
   });
 
   it('--yes on a read command is rejected', () => {
@@ -112,17 +116,19 @@ describe('parseInvocation: commands and globals', () => {
     );
   });
 
-  it('a flag placed before the command token is rejected', () => {
-    expectFailure(
-      parseInvocation(['widgets', '--limit', 'read'], modules),
-      'USAGE_FLAG_NOT_FOR_COMMAND',
-      'Error: --limit does not apply to widgets.read. Run: pnpm jcep widgets --help'
-    );
-    expectFailure(
-      parseInvocation(['widgets', '--limit=3', 'read'], modules),
-      'USAGE_FLAG_NOT_FOR_COMMAND',
-      'Error: --limit does not apply to widgets.read. Run: pnpm jcep widgets --help'
-    );
+  it('a flag placed before the command token is rejected without echoing it', () => {
+    for (const argv of [
+      ['widgets', '--limit', 'read'],
+      ['widgets', '--limit=3', 'read'],
+    ]) {
+      const result = parseInvocation(argv, modules);
+      expectFailure(
+        result,
+        'USAGE_FLAG_NOT_FOR_COMMAND',
+        'Error: Unknown option for "widgets.read". Run: pnpm jcep widgets --help'
+      );
+      expect((result as CliFailure).line).not.toContain('--limit');
+    }
   });
 
   it('an extra positional is rejected without echoing it', () => {

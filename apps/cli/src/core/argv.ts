@@ -4,6 +4,7 @@ import {
   usageMissingPositional,
   usageUnexpectedArgument,
   usageUnknownCommand,
+  usageUnknownFlag,
   usageUnknownModule,
 } from './copy';
 import { CliFailure } from './failure';
@@ -73,14 +74,14 @@ export function parseInvocation(
   const moduleToken = argv[moduleIndex];
   const module = modules.find((candidate) => candidate.name === moduleToken);
   if (module === undefined) {
-    return new CliFailure('USAGE_UNKNOWN_COMMAND', usageUnknownModule(moduleToken));
+    return new CliFailure('USAGE_UNKNOWN_COMMAND', usageUnknownModule());
   }
   if (help || commandIndex === -1) return { kind: 'help-module', module, global };
 
   const commandToken = argv[commandIndex];
   const spec = module.commands.find((candidate) => candidate.name === commandToken);
   if (spec === undefined) {
-    return new CliFailure('USAGE_UNKNOWN_COMMAND', usageUnknownCommand(module.name, commandToken));
+    return new CliFailure('USAGE_UNKNOWN_COMMAND', usageUnknownCommand(module.name));
   }
   const commandId = `${module.name}.${spec.name}` as CommandId;
 
@@ -195,9 +196,9 @@ function takeFlag(
       usageUnexpectedArgument(ctx.module.name, ctx.commandId)
     );
   }
-  if (index < ctx.commandIndex) return notForCommand(name, ctx);
+  if (index < ctx.commandIndex) return unknownFlag(ctx);
   const flagSpec = ctx.spec.flags?.find((candidate) => candidate.name === name);
-  if (flagSpec === undefined) return notForCommand(name, ctx);
+  if (flagSpec === undefined) return unknownFlag(ctx);
   if (flagSpec.value === undefined) {
     result.flags.set(name, true);
     return 1;
@@ -237,6 +238,17 @@ function notForCommand(name: string, ctx: ScanContext): CliFailure {
   return new CliFailure(
     'USAGE_FLAG_NOT_FOR_COMMAND',
     usageFlagNotForCommand(name, ctx.commandId, ctx.module.name)
+  );
+}
+
+/**
+ * An option the command does not declare, or one placed before the command. The rejected token is
+ * never echoed: it may be a login code typed into the wrong slot.
+ */
+function unknownFlag(ctx: ScanContext): CliFailure {
+  return new CliFailure(
+    'USAGE_FLAG_NOT_FOR_COMMAND',
+    usageUnknownFlag(ctx.commandId, ctx.module.name)
   );
 }
 

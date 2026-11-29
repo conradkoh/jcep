@@ -45,7 +45,7 @@ describe('run: help and discovery', () => {
       command: 'unknown',
       error: {
         code: 'USAGE_UNKNOWN_COMMAND',
-        message: 'Unknown module "nosuch". Run: pnpm jcep --help',
+        message: 'Unknown module. Run: pnpm jcep --help',
       },
     });
     expect(result.stderr).toEqual([]);
@@ -237,5 +237,28 @@ describe('run: failures inside a command', () => {
     expect(together.stdout).toEqual(alone.stdout);
     expect(together.stderr).toEqual(alone.stderr);
     expect(together.exitCode).toBe(alone.exitCode);
+  });
+});
+
+describe('run: rejected argv is never echoed', () => {
+  const CODE = 'ABCD-EFGH';
+
+  it.each([
+    ['module slot', [CODE, '--json']],
+    ['command slot', ['widgets', CODE, '--json']],
+    ['flag slot', ['widgets', 'read', `--${CODE}`, '--json']],
+  ])('does not echo a login code placed in the %s', async (_label, argv) => {
+    const result = await runCli(argv, { modules });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toEqual([]);
+    expect(result.stdout).toHaveLength(1);
+    expect(result.stdout[0]).not.toContain(CODE);
+    expect(JSON.parse(result.stdout[0])).toMatchObject({ ok: false, target: null });
+  });
+
+  it('does not echo a rejected word in human mode either', async () => {
+    const result = await runCli(['widgets', 'read', `--${CODE}`], { modules });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr.join('\n')).not.toContain(CODE);
   });
 });

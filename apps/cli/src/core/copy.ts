@@ -1,7 +1,8 @@
 /**
- * The only file with global user-facing literals. Copy is verbatim from the UX deck.
- * Every interpolated untrusted value goes through `sanitizeInline`.
- * Module copy lives with its module; this file holds only what the dispatcher and help print.
+ * Global user-facing literals: dispatcher refusals, target banners and the auth lines shared by
+ * modules. Module sentences live in `modules/<name>/copy.ts`; help column headings and renderer
+ * labels may sit with the code that lays them out. Every interpolated untrusted value goes through
+ * `sanitizeInline`.
  */
 import { sanitizeInline } from './terminalSafe';
 import type { TargetLabel } from './types';
@@ -10,12 +11,16 @@ export function banner(targetLabel: TargetLabel): string {
   return `Target: ${targetLabel}`;
 }
 
-export function usageUnknownModule(input: string): string {
-  return `Error: Unknown module "${sanitizeInline(input)}". Run: pnpm jcep --help`;
+export function usageUnknownModule(): string {
+  return 'Error: Unknown module. Run: pnpm jcep --help';
 }
 
-export function usageUnknownCommand(moduleName: string, input: string): string {
-  return `Error: Unknown command "${sanitizeInline(input)}" for ${moduleName}. Run: pnpm jcep ${moduleName} --help`;
+export function usageUnknownCommand(moduleName: string): string {
+  return `Error: Unknown command for "${moduleName}". Run: pnpm jcep ${moduleName} --help`;
+}
+
+export function usageUnknownFlag(command: string, moduleName: string): string {
+  return `Error: Unknown option for "${command}". Run: pnpm jcep ${moduleName} --help`;
 }
 
 export function usageFlagNotForCommand(flag: string, command: string, moduleName: string): string {
