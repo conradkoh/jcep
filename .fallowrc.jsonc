@@ -31,8 +31,9 @@
     "react-day-picker",
     "@legendapp/state",
     "@base-ui/react",
-    // Workspace backend is imported only through generated Convex paths (`convex/_generated/**`),
-    // which fallow excludes from import resolution, so it sees the apps/cli import as unused.
+    // `@workspace/backend` is imported through subpaths: `convex/_generated/**` (excluded from
+    // fallow's import resolution) and `application/auth/permissions` from apps/cli. Fallow does not
+    // attribute those subpath imports to the dependency, so it reports the package unused.
     "@workspace/backend",
   ],
   "ignoreUnresolvedImports": [

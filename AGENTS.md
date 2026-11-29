@@ -8,6 +8,7 @@ A quick reference for working with the Next.js + Convex monorepo.
 
 - **apps/webapp** — Next.js frontend application
   - `src/application/` — App-specific frontend code (see [README](apps/webapp/src/application/README.md))
+- **apps/cli** — Workspace operator CLI (`pnpm jcep <module> <command>`); see [docs/workspace-cli.md](docs/workspace-cli.md).
 - **services/backend** — Convex backend
   - `application/` — App-specific backend code (see [README](services/backend/application/README.md))
 - **docs** — Project documentation
