@@ -174,6 +174,19 @@ turbo run typecheck --filter=backend
 turbo run test --filter=webapp --filter=backend
 ```
 
+## Workspace CLI
+
+`pnpm -s jcep <module> <command> [options]` is the workspace operator CLI. It talks to a real Convex deployment; it is not a test harness. Full reference: [docs/workspace-cli.md](docs/workspace-cli.md).
+
+- The jcep CLI reads production by default. Writes need `--prod` or `--dev`.
+- Use `--dev` when testing features.
+- Agents: run `pnpm -s jcep ... --json`. Plain `pnpm` prints its own status lines on stdout.
+- Agents pass `--yes` only when the task asked for that change.
+- Pass login codes with the prompt. `--code` is visible in shell history.
+- Production URL lives in `apps/cli/deployments.json`; dev uses `services/backend/.env.local`.
+
+`pnpm migrate` runs against the local dev server unless `CONVEX_DEPLOY_KEY` is set. The two defaults differ on purpose: migrations are a developer task that must not touch live data by accident, while the CLI is an operator tool whose reads target the live deployment.
+
 ---
 
 ## Project Structure
