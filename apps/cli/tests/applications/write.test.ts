@@ -149,6 +149,21 @@ describe('applications archive: confirmation', () => {
     expect(result.stderr.at(-1)).toBe('Cancelled. Nothing was changed.');
     expect(result.backendCalls.map((call) => call.method)).not.toContain('archiveApplication');
   });
+
+  it('does not prompt when the application is already archived', async () => {
+    const result = await runApps(['applications', 'archive', ARCHIVED_2025_ID, '--prod'], {
+      credentials: createCredentialStore(),
+      backend: backendWith(applicationsState([{ ...ARCHIVED_2025 }])),
+      stdinIsTTY: true,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.reads).toEqual([]);
+    expect(result.stdout).toEqual([
+      `Already archived: application ${ARCHIVED_2025_ID} (Siti binte Rahman) on production. Nothing changed.`,
+    ]);
+    expect(result.backendCalls.map((call) => call.method)).toEqual(['getState', 'getApplication']);
+  });
 });
 
 describe('applications archive: policy refusals', () => {

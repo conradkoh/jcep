@@ -71,13 +71,13 @@ function isNoOp(action: WriteAction, archived: boolean): boolean {
   return action === 'archive' ? archived : !archived;
 }
 
-/** `--yes` and JSON mode never prompt; everything else asks before the mutation. */
+/** `--yes` never prompts; everything else asks before the mutation. */
 async function shouldWrite(
   ctx: CommandContext,
   action: WriteAction,
   record: ApplicationRecord
 ): Promise<boolean> {
-  if (ctx.yes || !ctx.interactive) return true;
+  if (ctx.yes) return true;
   return confirmWrite(ctx, action, record);
 }
 

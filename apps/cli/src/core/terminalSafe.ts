@@ -41,8 +41,9 @@ export function wrapText(text: string, width: number): string[] {
   const lines: string[] = [];
   let line = '';
   for (const word of text.split(' ')) {
-    if (codePointLength(joinWords(line, word)) <= width) {
-      line = joinWords(line, word);
+    const candidate = joinWords(line, word);
+    if (codePointLength(candidate) <= width) {
+      line = candidate;
       continue;
     }
     if (line !== '') lines.push(line);

@@ -15,6 +15,7 @@ import {
   ACTIVE_2026_ID,
 } from '../support/applicationFixtures';
 import { expectNoSecrets, oneJsonLine } from '../support/assertions';
+import { createFakeCredentialStore } from '../support/fakeCredentialStore';
 
 const ACTIVE_DETAIL = [
   'Application ID    jd7fag745s4vf4jhbsxcapk2r58k5a3x',
@@ -204,6 +205,19 @@ describe('applications show: not found', () => {
 });
 
 describe('applications show: failures', () => {
+  it('refuses with no stored login and makes no backend call', async () => {
+    const result = await runApps(['applications', 'show', ACTIVE_2026_ID], {
+      credentials: createFakeCredentialStore(),
+    });
+
+    expect(result.exitCode).toBe(3);
+    expect(result.backendCalls).toEqual([]);
+    expect(result.stderr).toEqual([
+      'Target: production',
+      'Error: Not logged in to production (no stored login). Run: pnpm jcep auth login',
+    ]);
+  });
+
   it('maps a forbidden read to exit 4', async () => {
     const result = await runApps(['applications', 'show', ACTIVE_2026_ID], {
       credentials: createCredentialStore(),

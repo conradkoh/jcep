@@ -14,6 +14,7 @@ import type { JcepBackend } from '../../src/ports/JcepBackend';
 import {
   ACTIVE_2025_ID,
   ACTIVE_2026_ID,
+  ARCHIVED_2025_ID,
   LONG_NAME_2026_ID,
   sampleApplications,
 } from '../support/applicationFixtures';
@@ -196,6 +197,30 @@ describe('applications list: success', () => {
     expect(result.stdout).toContain(
       'n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6  2025-12-30  Siti binte Rahman         DR   AR'
     );
+  });
+
+  it('reports the archived view in the JSON output', async () => {
+    const backend = backendWith(applicationsState(sampleApplications()));
+    const result = await runApps(['applications', 'list', '--archived', '--json'], {
+      credentials: createCredentialStore(),
+      backend,
+    });
+
+    const envelope = oneJsonLine(result);
+    expect(envelope).toMatchObject({
+      ok: true,
+      target: 'prod',
+      command: 'applications.list',
+      data: { view: 'archived', year: null, totalCount: 1 },
+    });
+    const data = envelope.data as {
+      groups: { submissionYear: number; applications: { applicationId: string }[] }[];
+    };
+    expect(data.groups).toHaveLength(1);
+    expect(data.groups[0].submissionYear).toBe(2025);
+    expect(data.groups[0].applications.map((application) => application.applicationId)).toEqual([
+      ARCHIVED_2025_ID,
+    ]);
   });
 });
 

@@ -10,7 +10,6 @@ import { classifyBackendFailure, requireSession } from '../../core/session';
 import type { ApplicationRow } from '../../ports/JcepBackend';
 
 const YEAR_PATTERN = /^\d{4}$/;
-const PERMISSION = APPLICATIONS_MANAGE_PERMISSION;
 
 export const listCommand: CommandSpec = {
   name: 'list',
@@ -32,7 +31,7 @@ async function runList(ctx: CommandContext, input: CommandInput): Promise<Comman
       return await ctx.backend.listApplications(session.sessionId, archived);
     } catch (error) {
       const decision = await classifyBackendFailure(ctx, session, error, {
-        permission: PERMISSION,
+        permission: APPLICATIONS_MANAGE_PERMISSION,
       });
       throw decision === 'still_authenticated' ? new CliFailure('INTERNAL', internal()) : decision;
     }

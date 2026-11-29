@@ -10,6 +10,7 @@ import {
 } from './helpers';
 import { ACTIVE_2025, ACTIVE_2026, sampleApplications } from '../support/applicationFixtures';
 import { expectNoSecrets, oneJsonLine } from '../support/assertions';
+import { createFakeCredentialStore } from '../support/fakeCredentialStore';
 
 const SUMMARY = [
   'Total applications (active and archived): 4',
@@ -20,6 +21,19 @@ const SUMMARY = [
 ];
 
 describe('applications summary', () => {
+  it('refuses with no stored login and makes no backend call', async () => {
+    const result = await runApps(['applications', 'summary'], {
+      credentials: createFakeCredentialStore(),
+    });
+
+    expect(result.exitCode).toBe(3);
+    expect(result.backendCalls).toEqual([]);
+    expect(result.stderr).toEqual([
+      'Target: production',
+      'Error: Not logged in to production (no stored login). Run: pnpm jcep auth login',
+    ]);
+  });
+
   it('prints the total and per-year counts', async () => {
     const result = await runApps(['applications', 'summary'], {
       credentials: createCredentialStore(),
