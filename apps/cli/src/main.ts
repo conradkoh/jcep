@@ -1,28 +1,29 @@
 #!/usr/bin/env bun
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createConvexBackend } from './adapters/convexBackend';
+import { createDeploymentResolver } from './adapters/deploymentResolver';
+import { createFileCredentialStore, defaultCredentialsDir } from './adapters/fileCredentialStore';
 import { createNodeTerminal } from './adapters/nodeTerminal';
 import { systemClock } from './adapters/systemClock';
 import { run } from './core/run';
 import type { CliDeps } from './core/run';
 import { MODULES } from './modules/index';
 
-/**
- * Composition root. Stub wiring until the deployment resolver, credential store and backend
- * adapter land in the next commit; until then every target reports as not configured.
- */
+const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const REPO_ROOT = resolve(PACKAGE_ROOT, '../..');
+
+/** Composition root: the only place where concrete adapters are chosen. */
 const deps: CliDeps = {
   modules: MODULES,
-  resolveDeployment: () => ({
-    configured: false,
-    missing: 'prod.convexUrl in apps/cli/deployments.json',
+  resolveDeployment: createDeploymentResolver({
+    deploymentsFile: join(PACKAGE_ROOT, 'deployments.json'),
+    backendEnvFile: join(REPO_ROOT, 'services/backend/.env.local'),
   }),
-  createBackend: () => {
-    throw new Error('backend adapter is not wired yet');
-  },
-  credentials: {
-    read: async () => null,
-    write: async () => undefined,
-    remove: async () => undefined,
-  },
+  createBackend: (deployment) => createConvexBackend({ url: deployment.url }),
+  credentials: createFileCredentialStore({ dir: defaultCredentialsDir(process.env, homedir()) }),
   createTerminal: createNodeTerminal,
   clock: systemClock,
 };

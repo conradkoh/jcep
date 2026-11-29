@@ -31,6 +31,9 @@
     "react-day-picker",
     "@legendapp/state",
     "@base-ui/react",
+    // Workspace backend is imported only through generated Convex paths (`convex/_generated/**`),
+    // which fallow excludes from import resolution, so it sees the apps/cli import as unused.
+    "@workspace/backend",
   ],
   "ignoreUnresolvedImports": [
     "**/convex/_generated/**",
