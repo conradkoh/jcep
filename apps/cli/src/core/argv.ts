@@ -90,12 +90,7 @@ export function parseInvocation(
   if (spec.positional !== undefined && scanned.positional === null) {
     return new CliFailure(
       'USAGE_INVALID_ARGUMENT',
-      usageMissingPositional(
-        module.name,
-        commandToken,
-        spec.positional.label,
-        spec.positional.usageName ?? spec.positional.name
-      )
+      usageMissingPositional(module.name, commandToken, spec.positional.label, spec.positional.name)
     );
   }
 

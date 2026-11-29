@@ -186,8 +186,8 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     listApplications: async (sessionId, includeArchived) => {
       record('listApplications', [sessionId, includeArchived]);
       requireIdentity(sessionId);
-      const visible = state.applications.filter(
-        (application) => includeArchived || application.archivedAt === null
+      const visible = state.applications.filter((application) =>
+        includeArchived ? application.archivedAt !== null : application.archivedAt === null
       );
       const groupedByYear: Record<number, ApplicationRow[]> = {};
       for (const application of visible) {
