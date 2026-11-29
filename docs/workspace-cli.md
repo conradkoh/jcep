@@ -151,9 +151,10 @@ Error codes and `details`:
 
 - One credential per target at `${XDG_CONFIG_HOME:-~/.config}/jcep/credentials/<target>.json`, where `<target>` is `prod` or `dev`. A relative `XDG_CONFIG_HOME` is ignored so the location never depends on the current directory.
 - The directory is mode 0700 and the file is mode 0600. The path is outside the repository; never commit or copy the file. It contains a version, the target, the deployment URL, a session id, and the save time. It is a bearer credential, so treat it like a password.
-- `auth login` writes the file only after `verifyLoginCode` succeeds and the identity check passes, bound to the resolved deployment URL.
+- `auth login` writes the file as soon as `verifyLoginCode` succeeds, bound to the resolved deployment URL, and before the identity check. If that check reports the new session unusable, the file is removed again and the command exits 3; if the check cannot reach the server, the file is kept and the command exits 5 telling you to run `pnpm jcep auth whoami`.
 - `auth logout` removes the file, also when the server is unreachable (exit 5 warns that the server session may still be active).
-- A command that finds the server rejects the session removes the file with compare-and-delete, then exits 3. A corrupt or insecure file is reported as `stored_login_unusable` without a network call; logging in again replaces it.
+- A command that needs a live session (`whoami` and every `applications` command) removes a credential the server rejects, with compare-and-delete, then exits 3. `auth login` removes a stale stored login, says so, and continues to the code prompt instead.
+- A corrupt or insecure file, or one bound to another deployment, fails those session commands before any network call (`stored_login_unusable` or `stored_login_other_deployment`); `auth login` overwrites it and `auth logout` deletes it, reporting `Not logged in to <label>.` (`<label>` is `production` or `dev`).
 - The CLI never prints the file contents or the session id.
 
 ## Adding a module
