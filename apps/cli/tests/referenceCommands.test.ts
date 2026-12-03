@@ -705,6 +705,12 @@ describe('programme-candidates: help', () => {
       'auth',
       'applications',
       'programme-candidates',
+      'age-groups',
+      'directory-labels',
+      'anonymous-name-words',
+      'signup-settings',
+      'programme-schedule',
+      'app-version',
     ]);
     const lines = rootHelp(MODULES);
     const applicationsIndex = lines.indexOf(
@@ -713,5 +719,6 @@ describe('programme-candidates: help', () => {
     expect(lines[applicationsIndex + 1]).toBe(
       '  programme-candidates List, show, create, update, and delete candidates.'
     );
+    expect(lines.every((line) => line.length <= 80)).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 import { fitColumn } from '../core/terminalSafe';
 
 /** Column where detail values start, counted from column 0. */
-export const DETAIL_LABEL_WIDTH = 18;
+const DETAIL_LABEL_WIDTH = 18;
 export const LIST_GAP = '  ';
 
 /** `Label             value` — callers pass already-sanitised values. */

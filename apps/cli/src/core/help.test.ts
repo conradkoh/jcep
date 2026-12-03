@@ -29,6 +29,12 @@ describe('rootHelp', () => {
       'auth',
       'applications',
       'programme-candidates',
+      'age-groups',
+      'directory-labels',
+      'anonymous-name-words',
+      'signup-settings',
+      'programme-schedule',
+      'app-version',
     ]);
     const lines = rootHelp(MODULES);
     const applicationsIndex = lines.indexOf(
@@ -37,6 +43,8 @@ describe('rootHelp', () => {
     expect(lines[applicationsIndex + 1]).toBe(
       '  programme-candidates List, show, create, update, and delete candidates.'
     );
+    // Every module line stays inside the 80-column budget this suite enforces.
+    expect(lines.every((line) => line.length <= 80)).toBe(true);
   });
 
   it('lists registered modules between the intro and the global options', () => {

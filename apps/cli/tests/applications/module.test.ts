@@ -30,6 +30,12 @@ describe('applications module registration', () => {
       'auth',
       'applications',
       'programme-candidates',
+      'age-groups',
+      'directory-labels',
+      'anonymous-name-words',
+      'signup-settings',
+      'programme-schedule',
+      'app-version',
     ]);
   });
 

@@ -76,12 +76,60 @@ export interface FakeCandidate {
   deleted: boolean;
 }
 
+export interface FakeAgeGroupOption {
+  id: string;
+  reviewLabel: string;
+  applicationDescriptionOverride: string | null;
+  revision: number;
+}
+
+export interface FakeDirectoryLabel {
+  id: string;
+  label: string;
+  revision: number;
+}
+
+export interface FakeAnonymousWord {
+  id: string;
+  kind: 'adjective' | 'noun';
+  word: string;
+  revision: number;
+  deleted: boolean;
+}
+
+export interface FakeSignup {
+  id: 'signup';
+  allowedMethods: ('self' | 'invite')[];
+  revision: number;
+}
+
+export interface FakeSchedule {
+  id: 'schedule';
+  url: string;
+  title: string;
+  description: string;
+  revision: number;
+}
+
+export interface FakeAppVersion {
+  id: 'version';
+  version: string;
+  revision: number;
+}
+
 /** The server state a real deployment would hold. Serialisable so the spawned e2e can persist it. */
 export interface FakeServerState {
   sessions: Record<string, FakeIdentity>;
   codes: Record<string, FakeLoginCode>;
   applications: FakeApplication[];
   candidates: FakeCandidate[];
+  /** Optional so existing fixtures and literals stay valid; the fake normalises them to arrays. */
+  ageGroupOptions?: FakeAgeGroupOption[];
+  directoryLabels?: FakeDirectoryLabel[];
+  anonymousNameWords?: FakeAnonymousWord[];
+  signupSettings?: FakeSignup[];
+  programmeSchedules?: FakeSchedule[];
+  appVersions?: FakeAppVersion[];
   referenceWritesEnabled: boolean;
   unknownSessionReason: 'session_not_found' | 'session_deauthorized' | 'user_not_found';
 }
@@ -111,6 +159,12 @@ export function createEmptyFakeState(): FakeServerState {
     codes: {},
     applications: [],
     candidates: [],
+    ageGroupOptions: [],
+    directoryLabels: [],
+    anonymousNameWords: [],
+    signupSettings: [],
+    programmeSchedules: [],
+    appVersions: [],
     referenceWritesEnabled: true,
     unknownSessionReason: 'session_not_found',
   };
@@ -125,6 +179,12 @@ export function parseFakeServerState(text: string): FakeServerState {
     codes: parsed.codes ?? empty.codes,
     applications: parsed.applications ?? empty.applications,
     candidates: parsed.candidates ?? empty.candidates,
+    ageGroupOptions: parsed.ageGroupOptions ?? empty.ageGroupOptions,
+    directoryLabels: parsed.directoryLabels ?? empty.directoryLabels,
+    anonymousNameWords: parsed.anonymousNameWords ?? empty.anonymousNameWords,
+    signupSettings: parsed.signupSettings ?? empty.signupSettings,
+    programmeSchedules: parsed.programmeSchedules ?? empty.programmeSchedules,
+    appVersions: parsed.appVersions ?? empty.appVersions,
     referenceWritesEnabled: parsed.referenceWritesEnabled ?? empty.referenceWritesEnabled,
     unknownSessionReason: parsed.unknownSessionReason ?? empty.unknownSessionReason,
   };
@@ -137,6 +197,12 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   const failures = options.failures ?? {};
   const now = options.now ?? (() => DEFAULT_FAKE_NOW);
   const calls: FakeBackendCall[] = [];
+  const ageGroupOptions = (state.ageGroupOptions ??= []);
+  const directoryLabels = (state.directoryLabels ??= []);
+  const anonymousNameWords = (state.anonymousNameWords ??= []);
+  const signupSettings = (state.signupSettings ??= []);
+  const programmeSchedules = (state.programmeSchedules ??= []);
+  const appVersions = (state.appVersions ??= []);
 
   const record = (method: FakeBackendMethod, args: unknown[]): void => {
     calls.push({ method, args });
@@ -188,6 +254,64 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     revision: candidate.revision,
   });
 
+  const toAgeGroupRow = (option: FakeAgeGroupOption): RowMap['age-groups'] => ({
+    id: option.id as RowMap['age-groups']['id'],
+    reviewLabel: option.reviewLabel,
+    applicationDescriptionOverride: option.applicationDescriptionOverride,
+    revision: option.revision,
+  });
+
+  const AGE_GROUP_ORDER = ['RK', 'DR', 'AR', 'ER'];
+  const ageGroupOrder = (id: string): number => {
+    const index = AGE_GROUP_ORDER.indexOf(id);
+    return index === -1 ? AGE_GROUP_ORDER.length : index;
+  };
+
+  const toDirectoryLabelRow = (label: FakeDirectoryLabel): RowMap['directory-labels'] => ({
+    id: label.id as RowMap['directory-labels']['id'],
+    label: label.label,
+    revision: label.revision,
+  });
+
+  const DIRECTORY_LABEL_ORDER = [
+    'standard_user',
+    'jcep_admin',
+    'system_admin',
+    'full',
+    'anonymous',
+  ];
+  const directoryLabelOrder = (id: string): number => {
+    const index = DIRECTORY_LABEL_ORDER.indexOf(id);
+    return index === -1 ? DIRECTORY_LABEL_ORDER.length : index;
+  };
+
+  const toAnonymousWordRow = (word: FakeAnonymousWord): RowMap['anonymous-name-words'] => ({
+    id: word.id,
+    kind: word.kind,
+    word: word.word,
+    revision: word.revision,
+  });
+
+  const toSignupRow = (signup: FakeSignup): RowMap['signup-settings'] => ({
+    id: 'signup',
+    allowedMethods: [...signup.allowedMethods],
+    revision: signup.revision,
+  });
+
+  const toScheduleRow = (schedule: FakeSchedule): RowMap['programme-schedule'] => ({
+    id: 'schedule',
+    url: schedule.url,
+    title: schedule.title,
+    description: schedule.description,
+    revision: schedule.revision,
+  });
+
+  const toAppVersionRow = (version: FakeAppVersion): RowMap['app-version'] => ({
+    id: 'version',
+    version: version.version,
+    revision: version.revision,
+  });
+
   const compareDescendingId = (left: string, right: string): number => {
     if (left === right) return 0;
     return left < right ? 1 : -1;
@@ -200,25 +324,62 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   ): Promise<ListResult<Resource>> => {
     record('listReference', [sessionId, resource, input]);
     requireIdentity(sessionId);
-    if (resource !== 'programme-candidates') throw new BackendError('function_error');
-    const specific = input as ListInput<'programme-candidates'>;
-    const rows = state.candidates
-      .filter(
-        (candidate) =>
-          !candidate.deleted &&
-          (specific.batchYear === undefined ||
-            candidate.birthYear === jcepBatchYearToBirthYear(specific.batchYear))
-      )
-      .sort(
-        (left, right) => right.birthYear - left.birthYear || compareDescendingId(left.id, right.id)
-      );
-    const start = specific.cursor === null ? 0 : Number(specific.cursor);
-    if (!Number.isInteger(start) || start < 0) throw new BackendError('function_error');
-    const end = Math.min(start + REFERENCE_PAGE_SIZE, rows.length);
-    return {
-      items: rows.slice(start, end).map(toCandidateRow),
-      nextCursor: end < rows.length ? String(end) : null,
-    };
+    switch (resource) {
+      case 'programme-candidates': {
+        const specific = input as ListInput<'programme-candidates'>;
+        const rows = state.candidates
+          .filter(
+            (candidate) =>
+              !candidate.deleted &&
+              (specific.batchYear === undefined ||
+                candidate.birthYear === jcepBatchYearToBirthYear(specific.batchYear))
+          )
+          .sort(
+            (left, right) =>
+              right.birthYear - left.birthYear || compareDescendingId(left.id, right.id)
+          );
+        const start = specific.cursor === null ? 0 : Number(specific.cursor);
+        if (!Number.isInteger(start) || start < 0) throw new BackendError('function_error');
+        const end = Math.min(start + REFERENCE_PAGE_SIZE, rows.length);
+        return {
+          items: rows.slice(start, end).map(toCandidateRow),
+          nextCursor: end < rows.length ? String(end) : null,
+        };
+      }
+      case 'age-groups': {
+        const rows = [...ageGroupOptions].sort(
+          (left, right) => ageGroupOrder(left.id) - ageGroupOrder(right.id)
+        );
+        return { items: rows.map(toAgeGroupRow), nextCursor: null };
+      }
+      case 'directory-labels': {
+        const rows = [...directoryLabels].sort(
+          (left, right) => directoryLabelOrder(left.id) - directoryLabelOrder(right.id)
+        );
+        return { items: rows.map(toDirectoryLabelRow), nextCursor: null };
+      }
+      case 'anonymous-name-words': {
+        const specific = input as ListInput<'anonymous-name-words'>;
+        const rows = anonymousNameWords
+          .filter((word) => !word.deleted)
+          .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+        const start = specific.cursor === null ? 0 : Number(specific.cursor);
+        if (!Number.isInteger(start) || start < 0) throw new BackendError('function_error');
+        const end = Math.min(start + REFERENCE_PAGE_SIZE, rows.length);
+        return {
+          items: rows.slice(start, end).map(toAnonymousWordRow),
+          nextCursor: end < rows.length ? String(end) : null,
+        };
+      }
+      case 'signup-settings':
+        return { items: signupSettings.map(toSignupRow), nextCursor: null };
+      case 'programme-schedule':
+        return { items: programmeSchedules.map(toScheduleRow), nextCursor: null };
+      case 'app-version':
+        return { items: appVersions.map(toAppVersionRow), nextCursor: null };
+      default:
+        throw new BackendError('function_error');
+    }
   };
 
   const getReferenceFor = async (
@@ -228,9 +389,43 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   ): Promise<RowMap[Resource] | null> => {
     record('getReference', [sessionId, resource, id]);
     requireIdentity(sessionId);
-    if (resource !== 'programme-candidates') throw new BackendError('function_error');
-    const found = state.candidates.find((candidate) => candidate.id === id && !candidate.deleted);
-    return found === undefined ? null : toCandidateRow(found);
+    switch (resource) {
+      case 'programme-candidates': {
+        const found = state.candidates.find(
+          (candidate) => candidate.id === id && !candidate.deleted
+        );
+        return found === undefined ? null : toCandidateRow(found);
+      }
+      case 'age-groups': {
+        const found = ageGroupOptions.find((option) => option.id === id);
+        return found === undefined ? null : toAgeGroupRow(found);
+      }
+      case 'directory-labels': {
+        const found = directoryLabels.find((label) => label.id === id);
+        return found === undefined ? null : toDirectoryLabelRow(found);
+      }
+      case 'anonymous-name-words': {
+        const found = anonymousNameWords.find((word) => word.id === id && !word.deleted);
+        return found === undefined ? null : toAnonymousWordRow(found);
+      }
+      case 'signup-settings': {
+        if (id !== 'signup') return null;
+        const found = signupSettings[0];
+        return found === undefined ? null : toSignupRow(found);
+      }
+      case 'programme-schedule': {
+        if (id !== 'schedule') return null;
+        const found = programmeSchedules[0];
+        return found === undefined ? null : toScheduleRow(found);
+      }
+      case 'app-version': {
+        if (id !== 'version') return null;
+        const found = appVersions[0];
+        return found === undefined ? null : toAppVersionRow(found);
+      }
+      default:
+        throw new BackendError('function_error');
+    }
   };
 
   const writeReferenceFor = async (
@@ -240,9 +435,291 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   ): Promise<WriteResult<WritableResource>> => {
     record('writeReference', [sessionId, resource, input]);
     requireIdentity(sessionId);
-    if (resource !== 'programme-candidates') throw new BackendError('function_error');
     if (!state.referenceWritesEnabled) throw new BackendError('write_disabled');
-    return writeCandidate(input as WriteInput<'programme-candidates'>);
+    switch (resource) {
+      case 'programme-candidates':
+        return writeCandidate(input as WriteInput<'programme-candidates'>);
+      case 'age-groups':
+        return writeAgeGroup(input as WriteInput<'age-groups'>);
+      case 'directory-labels':
+        return writeDirectoryLabel(input as WriteInput<'directory-labels'>);
+      case 'anonymous-name-words':
+        return writeAnonymousWord(input as WriteInput<'anonymous-name-words'>);
+      case 'signup-settings':
+        return writeSignupSettings(input as WriteInput<'signup-settings'>);
+      case 'programme-schedule':
+        return writeProgrammeSchedule(input as WriteInput<'programme-schedule'>);
+      case 'app-version':
+        return writeAppVersion(input as WriteInput<'app-version'>);
+      default:
+        throw new BackendError('function_error');
+    }
+  };
+
+  const writeAgeGroup = (
+    input: WriteInput<'age-groups'>
+  ): RowMap['age-groups'] | WriteResult<'age-groups'> => {
+    const existing = ageGroupOptions.find((option) => option.id === input.id);
+    switch (input.operation) {
+      case 'create': {
+        if (existing !== undefined) {
+          if (
+            existing.reviewLabel === input.value.reviewLabel &&
+            existing.applicationDescriptionOverride === input.value.applicationDescriptionOverride
+          ) {
+            return toAgeGroupRow(existing);
+          }
+          throw new BackendError('conflict', {
+            details: { currentRevision: existing.revision },
+          });
+        }
+        const created: FakeAgeGroupOption = {
+          id: input.id,
+          reviewLabel: input.value.reviewLabel,
+          applicationDescriptionOverride: input.value.applicationDescriptionOverride,
+          revision: 1,
+        };
+        ageGroupOptions.push(created);
+        return toAgeGroupRow(created);
+      }
+      case 'update': {
+        if (existing === undefined) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        const reviewLabel = input.value.reviewLabel ?? existing.reviewLabel;
+        const override =
+          input.value.applicationDescriptionOverride === undefined
+            ? existing.applicationDescriptionOverride
+            : input.value.applicationDescriptionOverride;
+        if (
+          reviewLabel === existing.reviewLabel &&
+          override === existing.applicationDescriptionOverride
+        ) {
+          return toAgeGroupRow(existing);
+        }
+        existing.reviewLabel = reviewLabel;
+        existing.applicationDescriptionOverride = override;
+        existing.revision += 1;
+        return toAgeGroupRow(existing);
+      }
+      case 'delete':
+        throw new BackendError('reference_in_use');
+    }
+  };
+
+  const writeDirectoryLabel = (
+    input: WriteInput<'directory-labels'>
+  ): RowMap['directory-labels'] | WriteResult<'directory-labels'> => {
+    const existing = directoryLabels.find((label) => label.id === input.id);
+    switch (input.operation) {
+      case 'create': {
+        if (existing !== undefined) {
+          if (existing.label === input.value.label) return toDirectoryLabelRow(existing);
+          throw new BackendError('conflict', {
+            details: { currentRevision: existing.revision },
+          });
+        }
+        const created: FakeDirectoryLabel = {
+          id: input.id,
+          label: input.value.label,
+          revision: 1,
+        };
+        directoryLabels.push(created);
+        return toDirectoryLabelRow(created);
+      }
+      case 'update': {
+        if (existing === undefined) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        const label = input.value.label ?? existing.label;
+        if (existing.label === label) return toDirectoryLabelRow(existing);
+        existing.label = label;
+        existing.revision += 1;
+        return toDirectoryLabelRow(existing);
+      }
+      case 'delete':
+        throw new BackendError('reference_in_use');
+    }
+  };
+
+  const writeAnonymousWord = (
+    input: WriteInput<'anonymous-name-words'>
+  ): RowMap['anonymous-name-words'] | WriteResult<'anonymous-name-words'> => {
+    const existing = anonymousNameWords.find((word) => word.id === input.id);
+    switch (input.operation) {
+      case 'create': {
+        const kind = input.id.startsWith('adjective:') ? 'adjective' : 'noun';
+        if (existing !== undefined) {
+          if (!existing.deleted && existing.word === input.value.word) {
+            return toAnonymousWordRow(existing);
+          }
+          if (!existing.deleted) {
+            throw new BackendError('conflict', { details: { currentRevision: existing.revision } });
+          }
+          existing.word = input.value.word;
+          existing.deleted = false;
+          existing.revision += 1;
+          return toAnonymousWordRow(existing);
+        }
+        const created: FakeAnonymousWord = {
+          id: input.id,
+          kind,
+          word: input.value.word,
+          revision: 1,
+          deleted: false,
+        };
+        anonymousNameWords.push(created);
+        return toAnonymousWordRow(created);
+      }
+      case 'update': {
+        if (existing === undefined || existing.deleted) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        const word = input.value.word ?? existing.word;
+        if (word === existing.word) return toAnonymousWordRow(existing);
+        existing.word = word;
+        existing.revision += 1;
+        return toAnonymousWordRow(existing);
+      }
+      case 'delete': {
+        if (existing === undefined) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        if (existing.deleted) {
+          return { id: existing.id, deleted: true, revision: existing.revision };
+        }
+        const activeKind = anonymousNameWords.filter(
+          (word) => !word.deleted && word.kind === existing.kind
+        );
+        if (activeKind.length <= 1) throw new BackendError('reference_in_use');
+        existing.deleted = true;
+        existing.revision += 1;
+        return { id: existing.id, deleted: true, revision: existing.revision };
+      }
+    }
+  };
+
+  const writeSignupSettings = (
+    input: WriteInput<'signup-settings'>
+  ): RowMap['signup-settings'] | WriteResult<'signup-settings'> => {
+    const existing = signupSettings[0];
+    switch (input.operation) {
+      case 'create': {
+        if (input.id !== 'signup') throw new BackendError('invalid_input');
+        if (existing !== undefined) {
+          if (sameMethods(existing.allowedMethods, input.value.allowedMethods)) {
+            return toSignupRow(existing);
+          }
+          throw new BackendError('conflict', {
+            details: { currentRevision: existing.revision },
+          });
+        }
+        const created: FakeSignup = {
+          id: 'signup',
+          allowedMethods: [...input.value.allowedMethods],
+          revision: 1,
+        };
+        signupSettings.push(created);
+        return toSignupRow(created);
+      }
+      case 'update': {
+        if (existing === undefined) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        const methods = input.value.allowedMethods ?? existing.allowedMethods;
+        if (sameMethods(existing.allowedMethods, methods)) {
+          return toSignupRow(existing);
+        }
+        existing.allowedMethods = [...methods];
+        existing.revision += 1;
+        return toSignupRow(existing);
+      }
+      case 'delete':
+        throw new BackendError('reference_in_use');
+    }
+  };
+
+  const writeProgrammeSchedule = (
+    input: WriteInput<'programme-schedule'>
+  ): RowMap['programme-schedule'] | WriteResult<'programme-schedule'> => {
+    const existing = programmeSchedules[0];
+    switch (input.operation) {
+      case 'create': {
+        if (input.id !== 'schedule') throw new BackendError('invalid_input');
+        if (existing !== undefined) {
+          if (
+            existing.url === input.value.url &&
+            existing.title === input.value.title &&
+            existing.description === input.value.description
+          ) {
+            return toScheduleRow(existing);
+          }
+          throw new BackendError('conflict', {
+            details: { currentRevision: existing.revision },
+          });
+        }
+        const created: FakeSchedule = {
+          id: 'schedule',
+          url: input.value.url,
+          title: input.value.title,
+          description: input.value.description,
+          revision: 1,
+        };
+        programmeSchedules.push(created);
+        return toScheduleRow(created);
+      }
+      case 'update': {
+        if (existing === undefined) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        const url = input.value.url ?? existing.url;
+        const title = input.value.title ?? existing.title;
+        const description = input.value.description ?? existing.description;
+        if (
+          url === existing.url &&
+          title === existing.title &&
+          description === existing.description
+        ) {
+          return toScheduleRow(existing);
+        }
+        existing.url = url;
+        existing.title = title;
+        existing.description = description;
+        existing.revision += 1;
+        return toScheduleRow(existing);
+      }
+      case 'delete':
+        throw new BackendError('reference_in_use');
+    }
+  };
+
+  const writeAppVersion = (
+    input: WriteInput<'app-version'>
+  ): RowMap['app-version'] | WriteResult<'app-version'> => {
+    const existing = appVersions[0];
+    switch (input.operation) {
+      case 'create': {
+        if (input.id !== 'version') throw new BackendError('invalid_input');
+        if (existing !== undefined) {
+          if (existing.version === input.value.version) return toAppVersionRow(existing);
+          throw new BackendError('conflict', {
+            details: { currentRevision: existing.revision },
+          });
+        }
+        const created: FakeAppVersion = {
+          id: 'version',
+          version: input.value.version,
+          revision: 1,
+        };
+        appVersions.push(created);
+        return toAppVersionRow(created);
+      }
+      case 'update': {
+        if (existing === undefined) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        const version = input.value.version ?? existing.version;
+        if (existing.version === version) return toAppVersionRow(existing);
+        existing.version = version;
+        existing.revision += 1;
+        return toAppVersionRow(existing);
+      }
+      case 'delete':
+        throw new BackendError('reference_in_use');
+    }
   };
 
   const writeCandidate = (
@@ -398,6 +875,12 @@ function requireRevision(current: number, expected: number): void {
   throw new BackendError('conflict', {
     details: { expectedRevision: expected, currentRevision: current },
   });
+}
+
+function sameMethods(left: readonly string[], right: readonly string[]): boolean {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  return leftSet.size === rightSet.size && [...leftSet].every((method) => rightSet.has(method));
 }
 
 function normaliseCode(code: string): string {

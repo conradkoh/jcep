@@ -121,6 +121,245 @@ export function createConvexBackend(options: {
     }
   }
 
+  // Bounded reads return a complete array from Convex; the port always sees a Page.
+  async function listBounded<T>(
+    read: () => Promise<T[]>
+  ): Promise<{ items: T[]; nextCursor: null }> {
+    return { items: await call(read), nextCursor: null };
+  }
+
+  async function listAgeGroups(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.ageGroups.list, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getAgeGroup(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.ageGroups.show, { sessionId: sessionId as SessionId, code: id })
+    );
+  }
+
+  async function writeAgeGroup(sessionId: string, input: WriteInput<'age-groups'>) {
+    if (input.operation === 'create') {
+      return await client.mutation(api.ageGroups.create, {
+        sessionId: sessionId as SessionId,
+        code: input.id,
+        reviewLabel: input.value.reviewLabel,
+        applicationDescriptionOverride: input.value.applicationDescriptionOverride,
+      });
+    }
+    if (input.operation === 'update') {
+      return await client.mutation(api.ageGroups.update, {
+        sessionId: sessionId as SessionId,
+        code: input.id,
+        expectedRevision: input.expectedRevision,
+        reviewLabel: input.value.reviewLabel,
+        applicationDescriptionOverride: input.value.applicationDescriptionOverride,
+      });
+    }
+    return await client.mutation(api.ageGroups.deleteAgeGroup, {
+      sessionId: sessionId as SessionId,
+      code: input.id,
+      expectedRevision: input.expectedRevision,
+    });
+  }
+
+  async function listDirectoryLabels(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.system.users.listDirectoryLabels, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getDirectoryLabel(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.system.users.getDirectoryLabel, {
+        sessionId: sessionId as SessionId,
+        key: id,
+      })
+    );
+  }
+
+  async function writeDirectoryLabel(sessionId: string, input: WriteInput<'directory-labels'>) {
+    if (input.operation === 'create') {
+      return await client.mutation(api.system.users.createDirectoryLabel, {
+        sessionId: sessionId as SessionId,
+        key: input.id,
+        label: input.value.label,
+      });
+    }
+    if (input.operation === 'update') {
+      return await client.mutation(api.system.users.updateDirectoryLabel, {
+        sessionId: sessionId as SessionId,
+        key: input.id,
+        expectedRevision: input.expectedRevision,
+        label: input.value.label ?? '',
+      });
+    }
+    return await client.mutation(api.system.users.deleteDirectoryLabel, {
+      sessionId: sessionId as SessionId,
+      key: input.id,
+      expectedRevision: input.expectedRevision,
+    });
+  }
+
+  async function listAnonymousNameWords(
+    sessionId: string,
+    input: ListInput<'anonymous-name-words'>
+  ) {
+    const page = await client.query(api.anonymousNameWords.list, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getAnonymousWord(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.anonymousNameWords.show, { sessionId: sessionId as SessionId, key: id })
+    );
+  }
+
+  async function writeAnonymousWord(sessionId: string, input: WriteInput<'anonymous-name-words'>) {
+    switch (input.operation) {
+      case 'create':
+        return await client.mutation(api.anonymousNameWords.create, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          word: input.value.word,
+        });
+      case 'update':
+        return await client.mutation(api.anonymousNameWords.update, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          expectedRevision: input.expectedRevision,
+          word: input.value.word,
+        });
+      case 'delete':
+        return await client.mutation(api.anonymousNameWords.deleteWord, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          expectedRevision: input.expectedRevision,
+        });
+    }
+  }
+
+  async function listSignupSettings(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.signupSettings.list, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getSignupSettings(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.signupSettings.show, { sessionId: sessionId as SessionId, key: id })
+    );
+  }
+
+  async function writeSignupSettings(sessionId: string, input: WriteInput<'signup-settings'>) {
+    if (input.operation === 'create') {
+      return await client.mutation(api.signupSettings.create, {
+        sessionId: sessionId as SessionId,
+        key: input.id,
+        allowedMethods: input.value.allowedMethods,
+      });
+    }
+    if (input.operation === 'update') {
+      return await client.mutation(api.signupSettings.update, {
+        sessionId: sessionId as SessionId,
+        key: input.id,
+        expectedRevision: input.expectedRevision,
+        allowedMethods: input.value.allowedMethods ?? [],
+      });
+    }
+    return await client.mutation(api.signupSettings.deleteSignupSettings, {
+      sessionId: sessionId as SessionId,
+      key: input.id,
+      expectedRevision: input.expectedRevision,
+    });
+  }
+
+  async function listProgrammeSchedules(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.programmeSchedule.list, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getProgrammeSchedule(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.programmeSchedule.show, { sessionId: sessionId as SessionId, key: id })
+    );
+  }
+
+  async function writeProgrammeSchedule(
+    sessionId: string,
+    input: WriteInput<'programme-schedule'>
+  ) {
+    switch (input.operation) {
+      case 'create':
+        return await client.mutation(api.programmeSchedule.create, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          url: input.value.url,
+          title: input.value.title,
+          description: input.value.description,
+        });
+      case 'update':
+        return await client.mutation(api.programmeSchedule.update, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          expectedRevision: input.expectedRevision,
+          url: input.value.url,
+          title: input.value.title,
+          description: input.value.description,
+        });
+      case 'delete':
+        return await client.mutation(api.programmeSchedule.deleteSchedule, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          expectedRevision: input.expectedRevision,
+        });
+    }
+  }
+
+  async function listAppVersions(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.appinfo.listVersion, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getAppVersion(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.appinfo.getVersionForOperator, {
+        sessionId: sessionId as SessionId,
+        id,
+      })
+    );
+  }
+
+  async function writeAppVersion(sessionId: string, input: WriteInput<'app-version'>) {
+    if (input.operation === 'create') {
+      return await client.mutation(api.appinfo.createVersion, {
+        sessionId: sessionId as SessionId,
+        id: input.id,
+        version: input.value.version,
+      });
+    }
+    if (input.operation === 'update') {
+      return await client.mutation(api.appinfo.updateVersion, {
+        sessionId: sessionId as SessionId,
+        id: input.id,
+        expectedRevision: input.expectedRevision,
+        version: input.value.version ?? '',
+      });
+    }
+    return await client.mutation(api.appinfo.deleteVersion, {
+      sessionId: sessionId as SessionId,
+      id: input.id,
+      expectedRevision: input.expectedRevision,
+    });
+  }
+
   async function listCandidates(sessionId: string, input: ListInput<'programme-candidates'>) {
     const page = await client.query(api.programmeAdministration.listCandidates, {
       sessionId: sessionId as SessionId,
@@ -168,14 +407,18 @@ export function createConvexBackend(options: {
     resource: Resource,
     input: ListInput<Resource>
   ): Promise<ListResult<Resource>> {
-    switch (resource) {
-      case 'programme-candidates':
-        return await call(() =>
-          listCandidates(sessionId, input as ListInput<'programme-candidates'>)
-        );
-      default:
-        throw new BackendError('function_error');
-    }
+    const handlers: Record<Resource, () => Promise<unknown>> = {
+      'programme-candidates': () =>
+        call(() => listCandidates(sessionId, input as ListInput<'programme-candidates'>)),
+      'age-groups': () => call(() => listAgeGroups(sessionId)),
+      'directory-labels': () => call(() => listDirectoryLabels(sessionId)),
+      'anonymous-name-words': () =>
+        call(() => listAnonymousNameWords(sessionId, input as ListInput<'anonymous-name-words'>)),
+      'signup-settings': () => call(() => listSignupSettings(sessionId)),
+      'programme-schedule': () => call(() => listProgrammeSchedules(sessionId)),
+      'app-version': () => call(() => listAppVersions(sessionId)),
+    };
+    return (await handlers[resource]()) as ListResult<Resource>;
   }
 
   async function getReferenceFor(
@@ -183,12 +426,16 @@ export function createConvexBackend(options: {
     resource: Resource,
     id: string
   ): Promise<RowMap[Resource] | null> {
-    switch (resource) {
-      case 'programme-candidates':
-        return await call(() => getCandidate(sessionId, id));
-      default:
-        throw new BackendError('function_error');
-    }
+    const handlers: Record<Resource, () => Promise<unknown>> = {
+      'programme-candidates': () => call(() => getCandidate(sessionId, id)),
+      'age-groups': () => call(() => getAgeGroup(sessionId, id)),
+      'directory-labels': () => call(() => getDirectoryLabel(sessionId, id)),
+      'anonymous-name-words': () => call(() => getAnonymousWord(sessionId, id)),
+      'signup-settings': () => call(() => getSignupSettings(sessionId, id)),
+      'programme-schedule': () => call(() => getProgrammeSchedule(sessionId, id)),
+      'app-version': () => call(() => getAppVersion(sessionId, id)),
+    };
+    return (await handlers[resource]()) as RowMap[Resource] | null;
   }
 
   async function writeReferenceFor(
@@ -196,14 +443,22 @@ export function createConvexBackend(options: {
     resource: WritableResource,
     input: WriteInput<WritableResource>
   ): Promise<WriteResult<WritableResource>> {
-    switch (resource) {
-      case 'programme-candidates':
-        return await call(() =>
-          writeCandidate(sessionId, input as WriteInput<'programme-candidates'>)
-        );
-      default:
-        throw new BackendError('function_error');
-    }
+    const handlers: Record<WritableResource, () => Promise<unknown>> = {
+      'programme-candidates': () =>
+        call(() => writeCandidate(sessionId, input as WriteInput<'programme-candidates'>)),
+      'age-groups': () => call(() => writeAgeGroup(sessionId, input as WriteInput<'age-groups'>)),
+      'directory-labels': () =>
+        call(() => writeDirectoryLabel(sessionId, input as WriteInput<'directory-labels'>)),
+      'anonymous-name-words': () =>
+        call(() => writeAnonymousWord(sessionId, input as WriteInput<'anonymous-name-words'>)),
+      'signup-settings': () =>
+        call(() => writeSignupSettings(sessionId, input as WriteInput<'signup-settings'>)),
+      'programme-schedule': () =>
+        call(() => writeProgrammeSchedule(sessionId, input as WriteInput<'programme-schedule'>)),
+      'app-version': () =>
+        call(() => writeAppVersion(sessionId, input as WriteInput<'app-version'>)),
+    };
+    return (await handlers[resource]()) as WriteResult<WritableResource>;
   }
 
   return {
