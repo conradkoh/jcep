@@ -1,20 +1,31 @@
 import { paginationOptsValidator } from 'convex/server';
-import { ConvexError, v } from 'convex/values';
+import { v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { REVIEWS_MANAGE_PERMISSION } from '../application/auth/permissions';
-import type { Page, QuestionBank, Questions } from '../application/referenceOperatorContracts';
+import type {
+  DeletedRow,
+  Page,
+  QuestionBank,
+  Questions,
+} from '../application/referenceOperatorContracts';
 import type { Doc } from './_generated/dataModel';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import { mutation, query } from './_generated/server';
+import { paginateReferencePage } from './utils/referencePagination';
 import {
   invalidReferenceInput,
-  referenceInUse,
-  referenceRowNotFound,
-  requireExpectedRevision,
   requireReferenceRead,
   requireReferenceWrite,
 } from './utils/referenceWrites';
+import {
+  createDraft,
+  parseGeneration,
+  publishDraft,
+  removeDraft,
+  updateDraft,
+  type PublicationTable,
+} from './utils/versionedPublication';
 import {
   CURRENT_REVIEW_SCHEMA_VERSION,
   buddyEvaluationQuestionKeys,
@@ -23,10 +34,9 @@ import {
   questionsValidator,
 } from '../application/review/contract';
 
-const PAGE_MAX = 100;
 const MAX_TEXT_LENGTH = 512;
+/** Structure 1 ids only: `<schemaVersion>:<generation>`. */
 const ID_PATTERN = /^1:([1-9]\d{0,8})$/;
-const FIRST_ALLOCATABLE_GENERATION = 2; // generation 1 is the seeded baseline
 
 /** A partial update: omitted sections keep their stored text; supplied sections replace whole. */
 const questionsPatchValidator = v.object({
@@ -34,6 +44,56 @@ const questionsPatchValidator = v.object({
   jcReflection: v.optional(questionsValidator.fields.jcReflection),
   jcFeedback: v.optional(questionsValidator.fields.jcFeedback),
 });
+
+/** The one row shape the operator DTO reads; a stored `Doc` and a transition result both fit. */
+type QuestionBankFields = Pick<
+  Doc<'reviewQuestionBanks'>,
+  'generation' | 'state' | 'revision' | 'content'
+>;
+
+/** Everything specific to review banks; the publication rules themselves are shared. */
+const reviewBanks: PublicationTable<Questions, Doc<'reviewQuestionBanks'>> = {
+  idPattern: ID_PATTERN,
+  messages: {
+    invalidId: 'Review bank id is invalid',
+    notFound: 'Review bank not found',
+    immutable: 'Published review banks are immutable',
+    immutableDelete: 'Published review banks cannot be deleted',
+    generationTaken: 'Review bank generation is already allocated',
+    newerPublication: 'A newer publication exists',
+  },
+  find: async (ctx, generation) =>
+    await ctx.db
+      .query('reviewQuestionBanks')
+      .withIndex('by_schema_generation', (q) =>
+        q.eq('schemaVersion', CURRENT_REVIEW_SCHEMA_VERSION).eq('generation', generation)
+      )
+      .first(),
+  highestAllocated: async (ctx) =>
+    await ctx.db
+      .query('reviewQuestionBanks')
+      .withIndex('by_schema_generation', (q) =>
+        q.eq('schemaVersion', CURRENT_REVIEW_SCHEMA_VERSION)
+      )
+      .order('desc')
+      .first(),
+  latestPublished: async (ctx) => await getLatestPublishedBank(ctx, CURRENT_REVIEW_SCHEMA_VERSION),
+  insertDraft: async (ctx, generation, content) => {
+    await ctx.db.insert('reviewQuestionBanks', {
+      schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
+      generation,
+      state: 'draft',
+      revision: 1,
+      content,
+    });
+  },
+  patch: async (ctx, row, changes) => {
+    await ctx.db.patch('reviewQuestionBanks', row._id, changes);
+  },
+  sameContent: sameQuestionContent,
+  validate: requireQuestions,
+  merge: mergeQuestions,
+};
 
 /** Public: only immutable published prompts, already shipped in the old client bundle. */
 export const getPublished = query({
@@ -62,15 +122,7 @@ export const list = query({
         q.eq('schemaVersion', CURRENT_REVIEW_SCHEMA_VERSION).eq('state', state)
       )
       .order('desc');
-    let page;
-    try {
-      page = await rows.paginate({
-        numItems: requirePageSize(args.paginationOpts.numItems),
-        cursor: args.paginationOpts.cursor,
-      });
-    } catch {
-      throw invalidReferenceInput('Invalid page cursor');
-    }
+    const page = await paginateReferencePage(rows, args.paginationOpts);
     return {
       items: page.page.map(toQuestionBank),
       nextCursor: page.isDone ? null : page.continueCursor,
@@ -83,8 +135,7 @@ export const show = query({
   args: { ...SessionIdArg, id: v.string() },
   handler: async (ctx, args): Promise<QuestionBank | null> => {
     await requireReferenceRead(ctx, args, REVIEWS_MANAGE_PERMISSION);
-    const generation = parseGeneration(args.id);
-    const row = await findBySchemaAndGeneration(ctx, CURRENT_REVIEW_SCHEMA_VERSION, generation);
+    const row = await reviewBanks.find(ctx, parseGeneration(reviewBanks, args.id));
     return row === null || row.state === 'deleted' ? null : toQuestionBank(row);
   },
 });
@@ -94,7 +145,8 @@ export const create = mutation({
   args: { ...SessionIdArg, id: v.string(), content: questionsValidator },
   handler: async (ctx, args): Promise<QuestionBank> => {
     await requireReferenceWrite(ctx, args, REVIEWS_MANAGE_PERMISSION);
-    return await insertDraftBank(ctx, parseGeneration(args.id), requireQuestions(args.content));
+    const generation = parseGeneration(reviewBanks, args.id);
+    return toQuestionBank(await createDraft(ctx, reviewBanks, generation, args.content));
   },
 });
 
@@ -108,24 +160,22 @@ export const update = mutation({
   },
   handler: async (ctx, args): Promise<QuestionBank> => {
     await requireReferenceWrite(ctx, args, REVIEWS_MANAGE_PERMISSION);
-    const generation = parseGeneration(args.id);
-    const existing = await requireDraft(ctx, generation);
-    requireExpectedRevision(existing.revision, args.expectedRevision);
-    const content = mergeQuestions(existing.content, args.content);
-    requireQuestions(content);
-    if (sameQuestionContent(existing.content, content)) return toQuestionBank(existing);
-    const revision = existing.revision + 1;
-    await ctx.db.patch('reviewQuestionBanks', existing._id, { content, revision });
-    return { ...toQuestionBank(existing), content, revision };
+    return toQuestionBank(
+      await updateDraft(ctx, reviewBanks, {
+        id: args.id,
+        expectedRevision: args.expectedRevision,
+        content: args.content,
+      })
+    );
   },
 });
 
 /** Draft delete leaves a tombstone; repeat with the prior revision returns the original result. */
 export const deleteBank = mutation({
   args: { ...SessionIdArg, id: v.string(), expectedRevision: v.number() },
-  handler: async (ctx, args): Promise<{ id: string; deleted: true; revision: number }> => {
+  handler: async (ctx, args): Promise<DeletedRow> => {
     await requireReferenceWrite(ctx, args, REVIEWS_MANAGE_PERMISSION);
-    return await removeDraftBank(ctx, {
+    return await removeDraft(ctx, reviewBanks, {
       id: args.id,
       expectedRevision: args.expectedRevision,
     });
@@ -137,17 +187,12 @@ export const publish = mutation({
   args: { ...SessionIdArg, id: v.string(), expectedRevision: v.number() },
   handler: async (ctx, args): Promise<QuestionBank> => {
     await requireReferenceWrite(ctx, args, REVIEWS_MANAGE_PERMISSION);
-    const generation = parseGeneration(args.id);
-    const existing = await requireDraft(ctx, generation);
-    requireExpectedRevision(existing.revision, args.expectedRevision);
-    const head = await getLatestPublishedBank(ctx, CURRENT_REVIEW_SCHEMA_VERSION);
-    if (head !== null && generation <= head.generation) {
-      throw new ConvexError({ code: 'CONFLICT', message: 'A newer publication exists' });
-    }
-    requireQuestions(existing.content);
-    const revision = existing.revision + 1;
-    await ctx.db.patch('reviewQuestionBanks', existing._id, { state: 'published', revision });
-    return { ...toQuestionBank(existing), state: 'published', revision };
+    return toQuestionBank(
+      await publishDraft(ctx, reviewBanks, {
+        id: args.id,
+        expectedRevision: args.expectedRevision,
+      })
+    );
   },
 });
 
@@ -177,146 +222,6 @@ export async function getLatestPublishedBank(
     )
     .order('desc')
     .first();
-}
-
-function parseGeneration(id: string): number {
-  const match = ID_PATTERN.exec(id);
-  if (match === null) throw invalidReferenceInput('Review bank id is invalid');
-  const generation = Number(match[1]);
-  if (!Number.isSafeInteger(generation)) {
-    throw invalidReferenceInput('Review bank id is invalid');
-  }
-  return generation;
-}
-
-async function findBySchemaAndGeneration(
-  ctx: QueryCtx | MutationCtx,
-  schemaVersion: number,
-  generation: number
-): Promise<Doc<'reviewQuestionBanks'> | null> {
-  return await ctx.db
-    .query('reviewQuestionBanks')
-    .withIndex('by_schema_generation', (q) =>
-      q.eq('schemaVersion', schemaVersion).eq('generation', generation)
-    )
-    .first();
-}
-
-async function highestAllocated(
-  ctx: QueryCtx | MutationCtx,
-  schemaVersion: number
-): Promise<Doc<'reviewQuestionBanks'> | null> {
-  return await ctx.db
-    .query('reviewQuestionBanks')
-    .withIndex('by_schema_generation', (q) => q.eq('schemaVersion', schemaVersion))
-    .order('desc')
-    .first();
-}
-
-async function requireDraft(
-  ctx: MutationCtx,
-  generation: number
-): Promise<Doc<'reviewQuestionBanks'>> {
-  const existing = await findBySchemaAndGeneration(ctx, CURRENT_REVIEW_SCHEMA_VERSION, generation);
-  if (existing === null || existing.state === 'deleted') {
-    throw referenceRowNotFound('Review bank not found');
-  }
-  if (existing.state === 'published') {
-    throw referenceInUse('Published review banks are immutable');
-  }
-  return existing;
-}
-
-function requirePageSize(value: number): number {
-  if (!Number.isInteger(value) || value < 1 || value > PAGE_MAX) {
-    throw invalidReferenceInput('Invalid page size');
-  }
-  return value;
-}
-
-function generationTaken(existing: Doc<'reviewQuestionBanks'> | null) {
-  return new ConvexError({
-    code: 'CONFLICT',
-    message: 'Review bank generation is already allocated',
-    ...(existing === null ? {} : { currentRevision: existing.revision }),
-  });
-}
-
-async function insertDraftBank(
-  ctx: MutationCtx,
-  generation: number,
-  content: Questions
-): Promise<QuestionBank> {
-  const existing = await findBySchemaAndGeneration(ctx, CURRENT_REVIEW_SCHEMA_VERSION, generation);
-  if (existing !== null) return reuseDraftBank(existing, content);
-  assertAllocatable(generation, await highestAllocated(ctx, CURRENT_REVIEW_SCHEMA_VERSION));
-  await ctx.db.insert('reviewQuestionBanks', {
-    schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
-    generation,
-    state: 'draft',
-    revision: 1,
-    content,
-  });
-  return {
-    id: `${CURRENT_REVIEW_SCHEMA_VERSION}:${generation}`,
-    schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
-    generation,
-    state: 'draft',
-    revision: 1,
-    content,
-  };
-}
-
-function reuseDraftBank(existing: Doc<'reviewQuestionBanks'>, content: Questions): QuestionBank {
-  const reusable =
-    existing.state === 'draft' &&
-    existing.revision === 1 &&
-    sameQuestionContent(existing.content, content);
-  if (reusable) return toQuestionBank(existing);
-  throw generationTaken(existing);
-}
-
-function assertAllocatable(generation: number, highest: Doc<'reviewQuestionBanks'> | null): void {
-  if (generation < FIRST_ALLOCATABLE_GENERATION) {
-    throw new ConvexError({ code: 'CONFLICT', message: 'Generation 1 is the seeded baseline' });
-  }
-  if (highest !== null && generation <= highest.generation) throw generationTaken(null);
-}
-
-async function removeDraftBank(
-  ctx: MutationCtx,
-  args: { id: string; expectedRevision: number }
-): Promise<{ id: string; deleted: true; revision: number }> {
-  const existing = await findBySchemaAndGeneration(
-    ctx,
-    CURRENT_REVIEW_SCHEMA_VERSION,
-    parseGeneration(args.id)
-  );
-  if (existing === null) throw referenceRowNotFound('Review bank not found');
-  return await tombstoneBank(ctx, args, existing);
-}
-
-async function tombstoneBank(
-  ctx: MutationCtx,
-  args: { id: string; expectedRevision: number },
-  existing: Doc<'reviewQuestionBanks'>
-): Promise<{ id: string; deleted: true; revision: number }> {
-  if (existing.state === 'published') {
-    throw referenceInUse('Published review banks cannot be deleted');
-  }
-  if (existing.state === 'deleted') return repeatDelete(args, existing.revision);
-  requireExpectedRevision(existing.revision, args.expectedRevision);
-  const revision = existing.revision + 1;
-  await ctx.db.patch('reviewQuestionBanks', existing._id, { state: 'deleted', revision });
-  return { id: args.id, deleted: true, revision };
-}
-
-function repeatDelete(
-  args: { id: string; expectedRevision: number },
-  revision: number
-): { id: string; deleted: true; revision: number } {
-  requireExpectedRevision(revision, args.expectedRevision);
-  return { id: args.id, deleted: true, revision };
 }
 
 /** All ten prompts: non-empty after trim, at most 512 characters each. */
@@ -353,10 +258,10 @@ function questionValues(content: Questions): string[] {
   ];
 }
 
-function toQuestionBank(row: Doc<'reviewQuestionBanks'>): QuestionBank {
+function toQuestionBank(row: QuestionBankFields): QuestionBank {
   return {
-    id: `${row.schemaVersion}:${row.generation}`,
-    schemaVersion: row.schemaVersion,
+    id: `${CURRENT_REVIEW_SCHEMA_VERSION}:${row.generation}`,
+    schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
     generation: row.generation,
     state: row.state,
     revision: row.revision,
