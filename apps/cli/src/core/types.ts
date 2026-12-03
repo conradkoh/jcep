@@ -22,9 +22,14 @@ export type ErrorCode =
   | 'TARGET_UNAVAILABLE'
   | 'TARGET_NOT_CONFIGURED'
   | 'LOGIN_DISABLED'
-  | 'NOT_FOUND';
+  | 'NOT_FOUND'
+  | 'INVALID_INPUT'
+  | 'REFERENCE_IN_USE'
+  | 'WRITE_DISABLED'
+  | 'CONFIG_NOT_READY'
+  | 'CONFLICT';
 
-export type ExitCode = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export type ExitCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 /** Exit code per error. Every error maps to exactly one code; 0 is reserved for success. */
 export const EXIT_CODE_BY_ERROR: Record<ErrorCode, Exclude<ExitCode, 0>> = {
@@ -43,6 +48,11 @@ export const EXIT_CODE_BY_ERROR: Record<ErrorCode, Exclude<ExitCode, 0>> = {
   TARGET_NOT_CONFIGURED: 5,
   LOGIN_DISABLED: 5,
   NOT_FOUND: 6,
+  INVALID_INPUT: 2,
+  REFERENCE_IN_USE: 4,
+  WRITE_DISABLED: 5,
+  CONFIG_NOT_READY: 5,
+  CONFLICT: 7,
 };
 
 export interface CliErrorDetails {

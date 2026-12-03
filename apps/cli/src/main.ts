@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createConvexBackend } from './adapters/convexBackend';
 import { createDeploymentResolver } from './adapters/deploymentResolver';
 import { createFileCredentialStore, defaultCredentialsDir } from './adapters/fileCredentialStore';
+import { readInputFile } from './adapters/inputFile';
 import { createNodeTerminal } from './adapters/nodeTerminal';
 import { systemClock } from './adapters/systemClock';
 import type { CliDeps } from './core/run';
@@ -26,6 +27,7 @@ const deps: CliDeps = {
   credentials: createFileCredentialStore({ dir: defaultCredentialsDir(process.env, homedir()) }),
   createTerminal: createNodeTerminal,
   clock: systemClock,
+  readInput: (path) => readInputFile(path),
 };
 
 // `process.exitCode` rather than `process.exit()` so stdout flushes before the process ends.

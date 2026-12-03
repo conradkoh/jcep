@@ -1,3 +1,13 @@
+import type {
+  ListInput,
+  ListResult,
+  Resource,
+  RowMap,
+  WritableResource,
+  WriteInput,
+  WriteResult,
+} from '@workspace/backend/application/referenceOperatorContracts';
+
 export type AgeGroup = 'RK' | 'DR' | 'AR' | 'ER';
 
 export interface AuthenticatedIdentity {
@@ -44,18 +54,35 @@ export interface ApplicationRecord extends ApplicationRow {
   userId: string | null;
 }
 
-export type BackendFailureKind = 'unreachable' | 'forbidden' | 'unauthenticated' | 'function_error';
+export type BackendFailureKind =
+  | 'unreachable'
+  | 'forbidden'
+  | 'unauthenticated'
+  | 'function_error'
+  | 'not_found'
+  | 'invalid_input'
+  | 'conflict'
+  | 'reference_in_use'
+  | 'write_disabled';
+
+/** Only the two revisions a CAS failure may disclose. No server message, no row content. */
+export interface BackendFailureDetails {
+  expectedRevision?: number;
+  currentRevision?: number;
+}
 
 /**
  * The only error a `JcepBackend` method rejects with. The message is the kind string and nothing
  * else, so a server message (which could echo credentials) can never reach the terminal.
  */
 export class BackendError extends Error {
+  readonly details?: BackendFailureDetails;
   constructor(
     readonly kind: BackendFailureKind,
-    options?: { cause?: unknown }
+    options?: { cause?: unknown; details?: BackendFailureDetails }
   ) {
     super(kind, options);
+    this.details = options?.details;
   }
 }
 
@@ -78,4 +105,19 @@ export interface JcepBackend {
   ): Promise<{ countByYear: Record<number, number>; years: number[]; totalCount: number }>;
   archiveApplication(sessionId: string, applicationId: string): Promise<void>;
   unarchiveApplication(sessionId: string, applicationId: string): Promise<void>;
+  listReference<K extends Resource>(
+    sessionId: string,
+    resource: K,
+    input: ListInput<K>
+  ): Promise<ListResult<K>>;
+  getReference<K extends Resource>(
+    sessionId: string,
+    resource: K,
+    id: string
+  ): Promise<RowMap[K] | null>;
+  writeReference<K extends WritableResource>(
+    sessionId: string,
+    resource: K,
+    input: WriteInput<K>
+  ): Promise<WriteResult<K>>;
 }

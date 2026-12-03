@@ -1,3 +1,12 @@
+import type {
+  ListInput,
+  ListResult,
+  Resource,
+  RowMap,
+  WritableResource,
+  WriteInput,
+  WriteResult,
+} from '@workspace/backend/application/referenceOperatorContracts';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { ConvexHttpClient } from 'convex/browser';
@@ -9,6 +18,7 @@ import type {
   ApplicationRecord,
   ApplicationRow,
   AuthState,
+  BackendFailureDetails,
   BackendFailureKind,
   JcepBackend,
   VerifyLoginCodeResult,
@@ -28,6 +38,14 @@ const UNAUTHENTICATED_REASONS = [
   'session_deauthorized',
   'user_not_found',
 ] as const;
+const REFERENCE_PAGE_SIZE = 50;
+const REFERENCE_ERROR_KINDS: Record<string, BackendFailureKind> = {
+  WRITE_DISABLED: 'write_disabled',
+  CONFLICT: 'conflict',
+  NOT_FOUND: 'not_found',
+  INVALID_INPUT: 'invalid_input',
+  REFERENCE_IN_USE: 'reference_in_use',
+};
 
 /** The fields the adapter reads from an application document, before projection. */
 interface ApplicationSource {
@@ -82,14 +100,109 @@ export function createConvexBackend(options: {
       return await work();
     } catch (error) {
       if (error instanceof BackendError) throw error;
-      const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
-      const kind: BackendFailureKind =
-        code === 'FORBIDDEN'
-          ? 'forbidden'
-          : code === 'UNAUTHORIZED'
-            ? 'unauthenticated'
-            : 'function_error';
-      throw new BackendError(kind, { cause: error });
+      const data = (error as { data?: ReferenceErrorData } | null)?.data;
+      const code = data?.code;
+      if (code === 'FORBIDDEN') {
+        throw new BackendError('forbidden', { cause: error, details: readRevisionDetails(data) });
+      }
+      if (code === 'UNAUTHORIZED') {
+        throw new BackendError('unauthenticated', {
+          cause: error,
+          details: readRevisionDetails(data),
+        });
+      }
+      if (typeof code === 'string') {
+        const kind = REFERENCE_ERROR_KINDS[code];
+        if (kind !== undefined) {
+          throw new BackendError(kind, { cause: error, details: readRevisionDetails(data) });
+        }
+      }
+      throw new BackendError('function_error', { cause: error });
+    }
+  }
+
+  async function listCandidates(sessionId: string, input: ListInput<'programme-candidates'>) {
+    const page = await client.query(api.programmeAdministration.listCandidates, {
+      sessionId: sessionId as SessionId,
+      batchYear: input.batchYear,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getCandidate(sessionId: string, id: string) {
+    return await client.query(api.programmeAdministration.getCandidate, {
+      sessionId: sessionId as SessionId,
+      id,
+    });
+  }
+
+  async function writeCandidate(sessionId: string, input: WriteInput<'programme-candidates'>) {
+    switch (input.operation) {
+      case 'create':
+        return await client.mutation(api.programmeAdministration.createCandidate, {
+          sessionId: sessionId as SessionId,
+          candidateId: input.id,
+          fullName: input.value.fullName,
+          birthYear: input.value.birthYear,
+        });
+      case 'update':
+        return await client.mutation(api.programmeAdministration.updateCandidate, {
+          sessionId: sessionId as SessionId,
+          candidateId: input.id,
+          expectedRevision: input.expectedRevision,
+          fullName: input.value.fullName,
+          birthYear: input.value.birthYear,
+        });
+      case 'delete':
+        return await client.mutation(api.programmeAdministration.deleteCandidate, {
+          sessionId: sessionId as SessionId,
+          candidateId: input.id,
+          expectedRevision: input.expectedRevision,
+        });
+    }
+  }
+
+  async function listReferenceFor(
+    sessionId: string,
+    resource: Resource,
+    input: ListInput<Resource>
+  ): Promise<ListResult<Resource>> {
+    switch (resource) {
+      case 'programme-candidates':
+        return await call(() =>
+          listCandidates(sessionId, input as ListInput<'programme-candidates'>)
+        );
+      default:
+        throw new BackendError('function_error');
+    }
+  }
+
+  async function getReferenceFor(
+    sessionId: string,
+    resource: Resource,
+    id: string
+  ): Promise<RowMap[Resource] | null> {
+    switch (resource) {
+      case 'programme-candidates':
+        return await call(() => getCandidate(sessionId, id));
+      default:
+        throw new BackendError('function_error');
+    }
+  }
+
+  async function writeReferenceFor(
+    sessionId: string,
+    resource: WritableResource,
+    input: WriteInput<WritableResource>
+  ): Promise<WriteResult<WritableResource>> {
+    switch (resource) {
+      case 'programme-candidates':
+        return await call(() =>
+          writeCandidate(sessionId, input as WriteInput<'programme-candidates'>)
+        );
+      default:
+        throw new BackendError('function_error');
     }
   }
 
@@ -186,7 +299,37 @@ export function createConvexBackend(options: {
           applicationId: applicationId as Id<'jcepApplications'>,
         });
       }),
+
+    // The per-resource helpers branch exhaustively; these casts adapt them to the generic port.
+    listReference: listReferenceFor as JcepBackend['listReference'],
+    getReference: getReferenceFor as JcepBackend['getReference'],
+    writeReference: writeReferenceFor as JcepBackend['writeReference'],
   };
+}
+
+/** The typed error body a failed Convex function returns. */
+interface ReferenceErrorData {
+  code?: unknown;
+  expectedRevision?: unknown;
+  currentRevision?: unknown;
+}
+
+/** Copies only finite integer revisions; nothing else from the server body crosses this seam. */
+// fallow-ignore-next-line complexity
+function readRevisionDetails(
+  data: ReferenceErrorData | undefined
+): BackendFailureDetails | undefined {
+  const expected = finiteRevision(data?.expectedRevision);
+  const current = finiteRevision(data?.currentRevision);
+  if (expected === undefined && current === undefined) return undefined;
+  return {
+    ...(expected === undefined ? {} : { expectedRevision: expected }),
+    ...(current === undefined ? {} : { currentRevision: current }),
+  };
+}
+
+function finiteRevision(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
 }
 
 function unauthenticatedReason(
