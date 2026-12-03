@@ -131,26 +131,36 @@ function requireMatchingWord(
   if (existing.word === word && existing.kind === kindOf(key)) {
     return toWord(existing); // idempotent repeat
   }
-  throw new ConvexError({
-    code: 'CONFLICT',
-    message: 'Word key is already taken',
-    currentRevision: existing.revision,
-  });
+  throw wordKeyTaken(existing);
 }
 
+/**
+ * A tombstone keeps its key *and* its word. Re-creating the key with any other word would put new
+ * content behind a retired id, so it is refused exactly like an active key claimed by another word.
+ */
 async function reactivateWord(
   ctx: MutationCtx,
   existing: Doc<'anonymousNameWords'>,
   word: string
 ): Promise<AnonymousWord> {
-  // A tombstone keeps its key; re-creating it continues the revision instead of recycling ids.
+  if (existing.word !== word) throw wordKeyTaken(existing);
+  // The word matches the tombstone, so the case-folded duplicate check can only find another row.
   await assertWordAvailable(ctx, existing.kind, word, {
     excludeId: existing._id,
     checkCapacity: true,
   });
   const revision = existing.revision + 1;
-  await ctx.db.patch('anonymousNameWords', existing._id, { word, deleted: false, revision });
-  return { id: existing.key, kind: existing.kind, word, revision };
+  await ctx.db.patch('anonymousNameWords', existing._id, { deleted: false, revision });
+  return { id: existing.key, kind: existing.kind, word: existing.word, revision };
+}
+
+/** The one coded failure for a key another word already claims, live or tombstoned. */
+function wordKeyTaken(existing: Doc<'anonymousNameWords'>) {
+  return new ConvexError({
+    code: 'CONFLICT',
+    message: 'Word key is already taken',
+    currentRevision: existing.revision,
+  });
 }
 
 async function requireActiveWord(ctx: QueryCtx | MutationCtx, key: string) {

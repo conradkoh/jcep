@@ -440,7 +440,7 @@ describe('reference settings: anonymous name words', () => {
     ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
   });
 
-  test('enforces the word rules and reuses a tombstoned key', async () => {
+  test('enforces the word rules and keeps a tombstoned key pinned to its word', async () => {
     const t = createReferenceTestConvex();
     await seedAllAuditedData(t);
     const { sessionId } = await loginAsSystemAdmin(t);
@@ -483,13 +483,30 @@ describe('reference settings: anonymous name words', () => {
         expectedRevision: 1,
       })
     ).toEqual({ id: 'noun:015', deleted: true, revision: 2 });
-    expect(
-      await t.mutation(api.anonymousNameWords.create, {
+    // A different word behind a retired key would recycle the id: refused, tombstone untouched.
+    await expect(
+      t.mutation(api.anonymousNameWords.create, {
         sessionId,
         key: 'noun:015',
         word: 'Tortoise',
       })
-    ).toEqual({ id: 'noun:015', kind: 'noun', word: 'Tortoise', revision: 3 });
+    ).rejects.toMatchObject({ data: { code: 'CONFLICT', currentRevision: 2 } });
+    expect(
+      await t.run(async (ctx) =>
+        ctx.db
+          .query('anonymousNameWords')
+          .withIndex('by_key', (q) => q.eq('key', 'noun:015'))
+          .first()
+      )
+    ).toMatchObject({ key: 'noun:015', word: 'Turtle', deleted: true, revision: 2 });
+    // The buried word itself may come back: same key, same word, next revision.
+    expect(
+      await t.mutation(api.anonymousNameWords.create, {
+        sessionId,
+        key: 'noun:015',
+        word: 'Turtle',
+      })
+    ).toEqual({ id: 'noun:015', kind: 'noun', word: 'Turtle', revision: 3 });
   });
 
   test('protects the last active word of each kind', async () => {
@@ -592,9 +609,9 @@ describe('reference settings: signup settings', () => {
       t.mutation(api.signupSettings.create, {
         sessionId,
         key: 'signup',
-        allowedMethods: ['magic'] as unknown as ('self' | 'invite')[],
+        allowedMethods: ['magic'],
       })
-    ).rejects.toThrow(/Expected one of literal/);
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
     await expect(
       t.mutation(api.signupSettings.deleteSignupSettings, {
         sessionId,
@@ -602,6 +619,27 @@ describe('reference settings: signup settings', () => {
         expectedRevision: 1,
       })
     ).rejects.toMatchObject({ data: { code: 'REFERENCE_IN_USE' } });
+  });
+
+  test('reports an unsupported signup method as a coded invalid input and changes nothing', async () => {
+    const t = createReferenceTestConvex();
+    await seedAllAuditedData(t);
+    const { sessionId } = await loginAsSystemAdmin(t);
+    process.env[WRITES_ENV] = 'true';
+
+    await expect(
+      t.mutation(api.signupSettings.update, {
+        sessionId,
+        key: 'signup',
+        expectedRevision: 1,
+        allowedMethods: ['magic'],
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+    expect(await t.query(api.signupSettings.show, { sessionId, key: 'signup' })).toEqual({
+      id: 'signup',
+      allowedMethods: ['self'],
+      revision: 1,
+    });
   });
 
   test('accepts the empty array as a deliberate disable', async () => {
