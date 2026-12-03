@@ -7,6 +7,13 @@ on:
     paths:
       - 'services/backend/**'
 
+# Production runs are serialised: a run that arrives while one is in progress waits its turn.
+# Cancelling a run between the Convex deploy and the migrations would leave the deployed backend and
+# the reference seed out of step, which is the state the cutover must never see.
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
