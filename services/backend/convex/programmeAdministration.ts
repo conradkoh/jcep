@@ -10,6 +10,7 @@ import {
   APPLICATIONS_MANAGE_PERMISSION,
   requireAuthenticatedPermission,
 } from '../application/auth';
+import { paginateReferencePage } from './utils/referencePagination';
 import { requireExpectedRevision, requireReferenceWrite } from './utils/referenceWrites';
 import {
   birthYearToJcepBatchYear,
@@ -59,7 +60,6 @@ const HARDCODED_CANDIDATES = [
   { id: 'cand-020', fullName: 'Raeanne Cheong', birthYear: 2005 },
 ];
 
-const CANDIDATE_PAGE_MAX = 100;
 const MAX_ACTIVE_COHORTS = 48;
 const MIN_BIRTH_YEAR = 1900;
 const MAX_BIRTH_YEAR = 2200;
@@ -107,13 +107,8 @@ export const listCandidates = query({
     batchYear: v.optional(v.number()),
     paginationOpts: paginationOptsValidator,
   },
-  // fallow-ignore-next-line complexity
   handler: async (ctx, args): Promise<Page<Candidate>> => {
     await requireApplicationsManage(ctx, args);
-    const numItems = args.paginationOpts.numItems;
-    if (!Number.isInteger(numItems) || numItems < 1 || numItems > CANDIDATE_PAGE_MAX) {
-      throw invalidInput('Invalid page size');
-    }
     const birthYear = args.batchYear === undefined ? null : birthYearForBatch(args.batchYear);
     const rows =
       birthYear === null
@@ -127,12 +122,7 @@ export const listCandidates = query({
               q.eq('deleted', false).eq('birthYear', birthYear)
             )
             .order('desc');
-    let page: Awaited<ReturnType<typeof rows.paginate>>;
-    try {
-      page = await rows.paginate(args.paginationOpts);
-    } catch {
-      throw invalidInput('Invalid page cursor');
-    }
+    const page = await paginateReferencePage(rows, args.paginationOpts);
     return {
       items: page.page.map(toCandidate),
       nextCursor: page.isDone ? null : page.continueCursor,
