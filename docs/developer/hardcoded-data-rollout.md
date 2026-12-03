@@ -24,6 +24,14 @@ The seed has nine groups, run in this order:
 
 A group's rows and its anchor marker are written in one transaction. A marker therefore cannot outlive its data, and a failed group leaves no marker behind.
 
+The candidate group is stricter than the rest, because a candidate list is the one surface an
+operator may already have edited by hand. It accepts the frozen snapshot and nothing else: it fails
+on a snapshotted row that differs, and it fails if any candidate row outside the snapshot exists when
+the group completes. A candidate row created before the release therefore blocks the first seed until
+it is removed or brought in line with the snapshot. Rows created after the group completes are safe —
+the marker makes the group an early return on every later run. The other fixed-catalogue groups apply
+the same rule: matching rows are accepted, an unexpected row fails the group.
+
 ## Release shape
 
 PR 1 is additive. It adds schema, tables, seeds and operator reads. It deletes no literal and switches no web consumer: every page continues to render from the code it renders from today.
@@ -41,7 +49,8 @@ The frontend release is gated before the production merge for a specific reason.
 In CI, with a deploy key present:
 
 - seed with `pnpm --filter @workspace/backend run migrate`;
-- verify with `bun scripts/migrate.ts --verify-reference-seed`, only in the approved CI context or on an operator machine, using the same key and the same deployment.
+- verify with `bun scripts/migrate.ts --verify-reference-seed`, only in the approved CI context or on an operator machine, using the same key and the same deployment;
+- the production workflow runs that same verify command as a step before the Convex deploy, with the same key.
 
 The presence of a deploy key decides the target: no deploy key means the local development deployment, a deploy key present means the production deployment. Never print a key or a URL in a log, a PR body or a ticket.
 
@@ -104,6 +113,22 @@ Never paste command output that contains a name into a ticket, a PR body or a CI
 | Write gate open, sanctioned | Enable the gate for the session, run a create/update/delete round trip on a scratch id, then re-run the seed.                                                            | The round trip succeeds; the re-run preserves the edit because the group marker makes the seed an early return.                      |
 | Failed seed and retry       | Run the rehearsal suite in `services/backend/convex/referenceData.spec.ts`, describe `reference data: release rehearsal`, and perform the anchor state check it asserts. | The app keeps serving during the failed seed; the retry completes every group; the anchor ends with all nine groups and no failures. |
 
+## Guard rehearsal
+
+The pre-deploy guard was rehearsed on an isolated target in four states. Repeat it there and never
+against a deployment whose data you cannot restore.
+
+| State             | Target state                                  | Exit | Message                                                           |
+| ----------------- | --------------------------------------------- | ---- | ----------------------------------------------------------------- |
+| Fully seeded      | the anchor names all nine groups              | `0`  | `Reference seed verified: every group is complete.`               |
+| No anchor         | no anchor row, so no group has completed      | `1`  | `Reference seed has not started: … Pending groups: <all nine>.`   |
+| One group pending | the anchor names eight groups                 | `1`  | `Reference seed incomplete; groups pending: programme-content. …` |
+| One group failed  | one group's migration failed after a conflict | `1`  | `Reference seed group failed: programme-schedule. …`              |
+
+Only the first state exits `0`. Every diagnostic names the group, never a row, and the check writes
+nothing: the anchor row is identical before and after a verification run. Restore the anchor and the
+catalogue you disturbed, then re-run `pnpm migrate` before the next seed check.
+
 ## Private parity evidence
 
 Record parity evidence privately, in the operator channel, never in this repository, a PR body or a CI log.
@@ -121,7 +146,12 @@ The hash and the counts go in the private operator channel. The repository, the 
 Before PR 2 merges:
 
 - `bun scripts/migrate.ts --verify-reference-seed` must exit `0` against the production target, using the same deployment key the deploy job uses.
-- PR 2 adds a status-only pre-deploy check to `.github/workflows/deploy-prod.yml` that runs before the Convex deploy against the current deployment.
+
+`.github/workflows/deploy-prod.yml` enforces the backend half of that gate:
+
+- The workflow-level `concurrency` group `production-deployment` runs with `cancel-in-progress: false`. A run that arrives while one is in progress waits instead of cancelling it. GitHub keeps one running run and one pending run per group, and a later arrival replaces the pending one, never the running one. A deploy stopped between the Convex deploy and the migrations would leave the deployed backend and the reference seed out of step.
+- `Verify reference seed before deploy` runs before `Deploy Backend to Convex`, with `CONVEX_DEPLOY_KEY_PROD` and `bun scripts/migrate.ts --verify-reference-seed`. It performs no migration and writes nothing. A missing anchor, a pending group or a failed group fails the job before anything is deployed.
+- The check reads the deployment that is about to be replaced. A deployment that predates the additive release has no status query, so the check fails closed with a fixed "status is unavailable" diagnostic. The first cutover deploy therefore cannot start until the seed is verified on the target it replaces.
 
 That guard protects the backend job only. The independent frontend release keeps its own explicit pre-merge operator checks:
 
