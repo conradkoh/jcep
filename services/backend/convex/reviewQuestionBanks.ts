@@ -242,15 +242,6 @@ function generationTaken(existing: Doc<'reviewQuestionBanks'> | null) {
   });
 }
 
-function revisionConflict(expectedRevision: number, currentRevision: number) {
-  return new ConvexError({
-    code: 'CONFLICT',
-    message: 'Revision mismatch',
-    expectedRevision,
-    currentRevision,
-  });
-}
-
 async function insertDraftBank(
   ctx: MutationCtx,
   generation: number,
@@ -324,7 +315,7 @@ function repeatDelete(
   args: { id: string; expectedRevision: number },
   revision: number
 ): { id: string; deleted: true; revision: number } {
-  if (args.expectedRevision !== revision) throw revisionConflict(args.expectedRevision, revision);
+  requireExpectedRevision(revision, args.expectedRevision);
   return { id: args.id, deleted: true, revision };
 }
 
