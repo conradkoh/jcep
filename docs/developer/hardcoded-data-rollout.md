@@ -105,13 +105,13 @@ Never paste command output that contains a name into a ticket, a PR body or a CI
 
 ## Local smoke matrix
 
-| Scenario                    | Steps                                                                                                                                                                    | Expected observable                                                                                                                  |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Local dev deployment        | Run `pnpm dev`, then `pnpm migrate`, then `bun scripts/migrate.ts --verify-reference-seed`, then one `list --dev --json` per module.                                     | Seed completes; verification exits `0`; each module lists its documented shape.                                                      |
-| Local web                   | Start the webapp against the additive backend and open the routes in the acceptance table.                                                                               | Every route renders from the additive tables and no page behaves differently from the baseline.                                      |
-| Write gate closed           | With `JCEP_REFERENCE_WRITES_ENABLED` unset, run a `create` with `--dev`.                                                                                                 | Exit `5` `WRITE_DISABLED`; nothing is written.                                                                                       |
-| Write gate open, sanctioned | Enable the gate for the session, run a create/update/delete round trip on a scratch id, then re-run the seed.                                                            | The round trip succeeds; the re-run preserves the edit because the group marker makes the seed an early return.                      |
-| Failed seed and retry       | Run the rehearsal suite in `services/backend/convex/referenceData.spec.ts`, describe `reference data: release rehearsal`, and perform the anchor state check it asserts. | The app keeps serving during the failed seed; the retry completes every group; the anchor ends with all nine groups and no failures. |
+| Scenario                    | Steps                                                                                                                                                                          | Expected observable                                                                                                                                                                                                                |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local dev deployment        | On a target where no group has completed: run `pnpm dev`, then `pnpm migrate`, then `bun scripts/migrate.ts --verify-reference-seed`, then one `list --dev --json` per module. | Seed completes; verification exits `0`; each module lists its documented shape. On a target whose groups already completed, `pnpm migrate` re-runs nothing: reset the disturbed group first ([Guard rehearsal](#guard-rehearsal)). |
+| Local web                   | Start the webapp against the additive backend and open the routes in the acceptance table.                                                                                     | Every route renders from the additive tables and no page behaves differently from the baseline.                                                                                                                                    |
+| Write gate closed           | With `JCEP_REFERENCE_WRITES_ENABLED` unset, run a `create` with `--dev`.                                                                                                       | Exit `5` `WRITE_DISABLED`; nothing is written.                                                                                                                                                                                     |
+| Write gate open, sanctioned | Enable the gate for the session, run a create/update/delete round trip on a scratch id, then re-run the seed.                                                                  | The round trip succeeds; the re-run preserves the edit because the group marker makes the seed an early return.                                                                                                                    |
+| Failed seed and retry       | Run the rehearsal suite in `services/backend/convex/referenceData.spec.ts`, describe `reference data: release rehearsal`, and perform the anchor state check it asserts.       | The app keeps serving during the failed seed; the retry completes every group; the anchor ends with all nine groups and no failures.                                                                                               |
 
 ## Guard rehearsal
 
@@ -126,8 +126,23 @@ against a deployment whose data you cannot restore.
 | One group failed  | one group's migration failed after a conflict | `1`  | `Reference seed group failed: programme-schedule. …`              |
 
 Only the first state exits `0`. Every diagnostic names the group, never a row, and the check writes
-nothing: the anchor row is identical before and after a verification run. Restore the anchor and the
-catalogue you disturbed, then re-run `pnpm migrate` before the next seed check.
+nothing: the anchor row is identical before and after a verification run.
+
+Restoring a disturbed target is not a re-run of `pnpm migrate`. The `@convex-dev/migrations`
+component records a completion per migration and skips a migration whose record is `isDone: true`,
+so a group that already completed is never re-run: rewind its anchor marker and it stays pending
+with nothing to pick it up, until the poll reaches its five-minute deadline and reports a timeout.
+Reset that group's migration instead. From `services/backend`, run
+`npx convex run migrations:seedProgrammeSchedule '{reset: true}'`, plus `--prod` and the deployment
+key for a deployed target. A reset restarts the migration from the beginning, which re-seeds the
+group and re-adds its anchor marker, and it resets the migration's own completion record rather
+than any table. `SEED_GROUP_MIGRATIONS` in `services/backend/convex/migrations.ts` maps each group
+to its migration; reset every group the rehearsal disturbed.
+
+The production recovery path is unaffected: a group that genuinely fails never records a completion,
+so its migration row stays `isDone: false` and `pnpm migrate` does retry it. Only a group that
+completed needs a reset, and a completed group is an early return on every later run — which is why
+this arises only on a rehearsal target that was deliberately disturbed.
 
 ## Private parity evidence
 
