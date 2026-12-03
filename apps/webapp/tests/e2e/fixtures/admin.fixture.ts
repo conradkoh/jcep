@@ -2,7 +2,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { loginAnonymously } from './auth.fixture';
-import { promoteSessionToSystemAdmin } from '../support/convex-client';
+import { ensureGoogleAuthConfig, promoteSessionToSystemAdmin } from '../support/convex-client';
 import { assertE2eSeedingEnabled } from '../support/seed-guard';
 
 type AdminFixtures = { systemAdminPage: Page };
@@ -18,6 +18,9 @@ export const test = base.extend<AdminFixtures>({
     await assertE2eSeedingEnabled(sessionId as SessionId);
 
     await promoteSessionToSystemAdmin(sessionId as SessionId);
+    // Configuration-scoped controls (the Google Auth "Reset Configuration"
+    // button) render only once a configuration row exists.
+    await ensureGoogleAuthConfig(sessionId as SessionId, new URL(page.url()).origin);
     await page.reload();
     await page.goto('/app/admin');
     await expect(page.getByRole('heading', { name: 'Admin Dashboard' })).toBeVisible();

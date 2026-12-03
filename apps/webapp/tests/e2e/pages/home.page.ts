@@ -12,17 +12,25 @@ export class HomePage extends BasePage {
 
   /** The main heading text on the home page. */
   get heading(): Locator {
-    return this.page.getByText('Convex + Next Starter App');
+    return this.page.getByRole('heading', { name: 'Junior Commander Exposure Programme' });
+  }
+
+  /** The organisation line under the landing page heading. */
+  get organisation(): Locator {
+    return this.page.getByText('Royal Rangers Singapore Outpost 1', { exact: true });
   }
 
   /** The app logo/brand text in the navigation header. */
   get brandLink(): Locator {
-    return this.page.getByRole('link', { name: 'Next Convex' });
+    return this.page.getByRole('link', { name: 'JCEP' });
   }
 
-  /** The footer containing the app version. */
+  /**
+   * The landing page footer slot. It is an empty layout placeholder — the app
+   * version line renders on /app/admin (see admin-dashboard.page.ts).
+   */
   get footer(): Locator {
-    return this.page.locator('footer').filter({ hasText: 'App Version' });
+    return this.page.locator('footer');
   }
 
   /** The login button, visible when the user is not authenticated. */

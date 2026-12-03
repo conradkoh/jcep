@@ -35,7 +35,7 @@ tests/e2e/
     tags.ts                # TAG_UPSTREAM / TAG_DOWNSTREAM / TAG_AUTH / TAG_NAV / TAG_ADMIN
     upstream-flows.ts      # registry of upstream-owned routes (regression baseline)
     env.ts                 # shared .env.local reader
-    convex-client.ts       # ConvexHttpClient wrapper (promoteSessionToSystemAdmin)
+    convex-client.ts       # ConvexHttpClient wrapper (promoteSessionToSystemAdmin, ensureGoogleAuthConfig)
     seed-guard.ts          # fail-fast guard when E2E_SEEDING_ENABLED is missing
   pages/
     base.page.ts           # shared BasePage (do not modify)
@@ -111,7 +111,7 @@ test('shows dashboard when authenticated', async ({ authenticatedPage }) => {
 });
 ```
 
-`fixtures/admin.fixture.ts` provides `systemAdminPage` — anonymous login, promotion to `system_admin` (via the seeding mutation), a page reload, and a verification that `/app/admin` shows the `Admin Dashboard` heading before the test body runs:
+`fixtures/admin.fixture.ts` provides `systemAdminPage` — anonymous login, promotion to `system_admin` (via the seeding mutation), ensuring a Google provider configuration exists (never overwriting an existing one), a page reload, and a verification that `/app/admin` shows the `Admin Dashboard` heading before the test body runs:
 
 ```typescript
 import { test } from '../../fixtures/admin.fixture';
