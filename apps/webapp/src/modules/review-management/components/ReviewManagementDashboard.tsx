@@ -18,6 +18,7 @@ import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
+import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { useAllReviewFormsByYear } from '@/modules/review/hooks/useReviewForm';
 import { getDefaultRotationNumber } from '@/modules/review/utils/rotationUtils';
 import { useListRotations } from '@/modules/rotations/hooks/useRotations';
@@ -28,6 +29,7 @@ interface ReviewManagementDashboardProps {
   selectedRotationId: Id<'rotations'> | null;
 }
 
+// fallow-ignore-next-line complexity
 function BrowseFormsSection({
   selectedYear,
   selectedRotation,
@@ -57,12 +59,24 @@ function BrowseFormsSection({
     true
   );
 
-  if (isLoadingActive || isLoadingArchived) {
+  const ageGroups = useAgeGroupOptions();
+
+  if (isLoadingActive || isLoadingArchived || ageGroups.isLoading) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
+    );
+  }
+
+  if (ageGroups.error !== null) {
+    return (
+      <Card>
+        <CardContent className="py-8 text-center text-muted-foreground">
+          {ageGroups.error}
+        </CardContent>
+      </Card>
     );
   }
 
@@ -74,7 +88,11 @@ function BrowseFormsSection({
         onYearChange={onYearChange}
         onRotationChange={onRotationChange}
       />
-      <ReviewManagementFormTabs activeForms={activeForms} archivedForms={archivedForms} />
+      <ReviewManagementFormTabs
+        activeForms={activeForms}
+        archivedForms={archivedForms}
+        ageGroupOptions={ageGroups.options}
+      />
     </div>
   );
 }

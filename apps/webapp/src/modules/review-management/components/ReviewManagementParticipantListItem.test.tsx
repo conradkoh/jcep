@@ -10,6 +10,30 @@ vi.mock('@/modules/review/components/ReviewFormVisibilityToggle', () => ({
   ReviewFormVisibilityToggle: () => <div>Visibility Mock</div>,
 }));
 
+/** Deliberately suffixed: assertions fail if the component stops reading the projection. */
+const AGE_GROUP_OPTIONS = [
+  {
+    code: 'RK' as const,
+    reviewLabel: 'Ranger Kids (catalogue)',
+    applicationDescription: 'Rangers Kids',
+  },
+  {
+    code: 'DR' as const,
+    reviewLabel: 'Discovery Rangers (catalogue)',
+    applicationDescription: 'Discovery Rangers',
+  },
+  {
+    code: 'AR' as const,
+    reviewLabel: 'Adventure Rangers (catalogue)',
+    applicationDescription: 'Adventure Rangers',
+  },
+  {
+    code: 'ER' as const,
+    reviewLabel: 'Expedition Rangers (catalogue)',
+    applicationDescription: 'Expedition Rangers',
+  },
+];
+
 const mockParticipant: RotationParticipant = {
   _id: 'p1' as never,
   rotationId: 'r1' as never,
@@ -29,12 +53,14 @@ describe('ReviewManagementParticipantListItem', () => {
         participant={mockParticipant}
         form={undefined}
         onGenerate={onGenerate}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
       />
     );
 
     expect(screen.getByText('Alice Tan')).toBeInTheDocument();
     expect(screen.getByText('Buddy')).toBeInTheDocument();
     expect(screen.getByText('Age Group')).toBeInTheDocument();
+    expect(screen.getByText('Expedition Rangers (catalogue)')).toBeInTheDocument();
     expect(screen.getByText('Next Rotation Preference')).toBeInTheDocument();
     expect(screen.getByText('Buddy Sections')).toBeInTheDocument();
     expect(screen.getByText('JC Sections')).toBeInTheDocument();
@@ -67,6 +93,7 @@ describe('ReviewManagementParticipantListItem', () => {
         participant={mockParticipant}
         form={mockForm}
         onGenerate={onGenerate}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
       />
     );
 
@@ -106,10 +133,11 @@ describe('ReviewManagementParticipantListItem', () => {
         participant={mockParticipant}
         form={mockForm}
         onGenerate={vi.fn()}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
       />
     );
 
     expect(screen.getByText('Next Rotation Preference')).toBeInTheDocument();
-    expect(screen.getByText('Discovery Rangers')).toBeInTheDocument();
+    expect(screen.getByText('Discovery Rangers (catalogue)')).toBeInTheDocument();
   });
 });

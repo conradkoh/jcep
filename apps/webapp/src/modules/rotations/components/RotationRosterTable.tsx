@@ -28,14 +28,20 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface RotationRosterTableProps {
   currentRotationId: Id<'rotations'>;
   applicants: RosterApplicant[];
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
-export function RotationRosterTable({ currentRotationId, applicants }: RotationRosterTableProps) {
+export function RotationRosterTable({
+  currentRotationId,
+  applicants,
+  ageGroupOptions,
+}: RotationRosterTableProps) {
   const [filterTerm, setFilterTerm] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const setParticipantAgeGroup = useSetRotationParticipantAgeGroup();
@@ -45,6 +51,13 @@ export function RotationRosterTable({ currentRotationId, applicants }: RotationR
     if (!term) return applicants;
     return applicants.filter((a) => a.fullName.toLowerCase().includes(term));
   }, [applicants, filterTerm]);
+
+  // Built once: the catalogue is the same for every row's assignment control.
+  const ageGroupItems = ageGroupOptions.map((option) => (
+    <SelectItem key={option.code} value={option.code}>
+      {option.reviewLabel}
+    </SelectItem>
+  ));
 
   const handleAgeGroupChange = async (applicant: RosterApplicant, value: string) => {
     setUpdatingId(applicant.applicationId);
@@ -113,7 +126,9 @@ export function RotationRosterTable({ currentRotationId, applicants }: RotationR
                       {applicant.contactNumber}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline">{getAgeGroupLabel(applicant.ageGroupChoice1)}</Badge>
+                      <Badge variant="outline">
+                        {getAgeGroupLabel(ageGroupOptions, applicant.ageGroupChoice1)}
+                      </Badge>
                     </TableCell>
                     <TableCell className="w-[220px]">
                       <Select
@@ -128,10 +143,7 @@ export function RotationRosterTable({ currentRotationId, applicants }: RotationR
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value={UNASSIGNED_AGE_GROUP}>Unassigned</SelectItem>
-                          <SelectItem value="RK">{getAgeGroupLabel('RK')}</SelectItem>
-                          <SelectItem value="DR">{getAgeGroupLabel('DR')}</SelectItem>
-                          <SelectItem value="AR">{getAgeGroupLabel('AR')}</SelectItem>
-                          <SelectItem value="ER">{getAgeGroupLabel('ER')}</SelectItem>
+                          {ageGroupItems}
                         </SelectContent>
                       </Select>
                     </TableCell>
@@ -152,6 +164,7 @@ export function RotationRosterTable({ currentRotationId, applicants }: RotationR
                 selectValue={applicant.ageGroupOnRotation ?? UNASSIGNED_AGE_GROUP}
                 isUpdating={updatingId === applicant.applicationId}
                 onAgeGroupChange={handleAgeGroupChange}
+                ageGroupOptions={ageGroupOptions}
               />
             ))}
           </DataList>

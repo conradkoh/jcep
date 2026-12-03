@@ -22,6 +22,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { RequireLogin } from '@/modules/auth/RequireLogin';
+import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { formatRotationLabel } from '@/modules/review/utils/rotationUtils';
 import { RotationRosterTable } from '@/modules/rotations/components/RotationRosterTable';
 import { useDeleteRotation, useRotationRoster } from '@/modules/rotations/hooks/useRotations';
@@ -46,6 +47,7 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
   const isAdmin = useHasPermission(ROTATIONS_MANAGE_PERMISSION);
 
   const { data, isLoading } = useRotationRoster(rotationId, isAdmin);
+  const ageGroups = useAgeGroupOptions();
   const deleteRotation = useDeleteRotation();
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -217,7 +219,21 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
             Applicants submitted within 1 year of the evaluation date. Assign each to a rotation or
             leave unassigned.
           </p>
-          <RotationRosterTable currentRotationId={rotationId} applicants={applicants} />
+          {ageGroups.isLoading ? (
+            <Card className="p-8">
+              <p className="text-muted-foreground text-center">Loading age group options...</p>
+            </Card>
+          ) : ageGroups.error !== null ? (
+            <Card className="p-8">
+              <p className="text-muted-foreground text-center">{ageGroups.error}</p>
+            </Card>
+          ) : (
+            <RotationRosterTable
+              currentRotationId={rotationId}
+              applicants={applicants}
+              ageGroupOptions={ageGroups.options}
+            />
+          )}
         </div>
       </div>
     </div>

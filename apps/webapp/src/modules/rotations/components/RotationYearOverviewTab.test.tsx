@@ -1,8 +1,39 @@
 import { render, screen } from '@testing-library/react';
+import type * as ConvexReact from 'convex/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RotationYearOverviewTab } from './RotationYearOverviewTab';
 import type { RotationYearOverview } from '../types';
+
+// The year tab reads the public age-group catalogue through Convex. This component test does not
+// exercise that query, so stand in at the Convex adapter boundary with a ready catalogue.
+vi.mock('convex/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof ConvexReact>();
+  return {
+    ...actual,
+    useQuery: () => ({
+      ready: true,
+      value: [
+        { code: 'RK', reviewLabel: 'Ranger Kids', applicationDescription: 'Rangers Kids' },
+        {
+          code: 'DR',
+          reviewLabel: 'Discovery Rangers',
+          applicationDescription: 'Discovery Rangers',
+        },
+        {
+          code: 'AR',
+          reviewLabel: 'Adventure Rangers',
+          applicationDescription: 'Adventure Rangers',
+        },
+        {
+          code: 'ER',
+          reviewLabel: 'Expedition Rangers',
+          applicationDescription: 'Expedition Rangers',
+        },
+      ],
+    }),
+  };
+});
 
 const mockState = vi.hoisted(() => ({
   overview: null as RotationYearOverview | null,

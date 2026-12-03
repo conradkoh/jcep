@@ -10,7 +10,8 @@ import { AssociateReviewFormDialog } from './AssociateReviewFormDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface AddState {
   form: UnmatchedReviewForm;
@@ -31,7 +32,13 @@ function findTargetRotationId(
  * to the matching rotation. Actions are disabled until the rotation for that
  * quarter has been created.
  */
-export function UnmatchedReviewFormsPanel({ overview }: { overview: RotationYearOverview }) {
+export function UnmatchedReviewFormsPanel({
+  overview,
+  ageGroupOptions,
+}: {
+  overview: RotationYearOverview;
+  ageGroupOptions: readonly AgeGroupOption[];
+}) {
   const [associateForm, setAssociateForm] = useState<UnmatchedReviewForm | null>(null);
   const [addState, setAddState] = useState<AddState | null>(null);
 
@@ -62,7 +69,9 @@ export function UnmatchedReviewFormsPanel({ overview }: { overview: RotationYear
                     <p className="font-medium text-sm break-words">{form.juniorCommanderName}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
                       <Badge variant="secondary">Rotation {form.rotationNumber}</Badge>
-                      <Badge variant="outline">{getAgeGroupLabel(form.ageGroup)}</Badge>
+                      <Badge variant="outline">
+                        {getAgeGroupLabel(ageGroupOptions, form.ageGroup)}
+                      </Badge>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -110,6 +119,7 @@ export function UnmatchedReviewFormsPanel({ overview }: { overview: RotationYear
           onOpenChange={(open) => !open && setAddState(null)}
           form={addState.form}
           rotationId={addState.rotationId}
+          ageGroupOptions={ageGroupOptions}
         />
       )}
     </>

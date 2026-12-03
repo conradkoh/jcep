@@ -15,7 +15,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 import { useCreateReviewForm } from '@/modules/review/hooks/useReviewForm';
 import type { AgeGroup } from '@/modules/review/types';
 import type { Rotation } from '@/modules/rotations/types';
@@ -32,6 +33,7 @@ interface GenerateReviewFormDialogProps {
   rotation: Rotation;
   participant: GenerateReviewFormParticipant | null;
   onCreated?: () => void;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 /**
@@ -44,6 +46,7 @@ export function GenerateReviewFormDialog({
   rotation,
   participant,
   onCreated,
+  ageGroupOptions,
 }: GenerateReviewFormDialogProps) {
   const createForm = useCreateReviewForm();
   const [buddyName, setBuddyName] = useState('');
@@ -107,7 +110,7 @@ export function GenerateReviewFormDialog({
               <div className="flex justify-between gap-4">
                 <span className="text-muted-foreground">Age Group</span>
                 <span className="font-medium text-foreground">
-                  {getAgeGroupLabel(participant.ageGroup)}
+                  {getAgeGroupLabel(ageGroupOptions, participant.ageGroup)}
                 </span>
               </div>
             </div>
