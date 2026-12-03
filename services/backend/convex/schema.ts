@@ -293,6 +293,8 @@ export default defineSchema({
   reviewForms: defineTable({
     // Schema version for data migration and UI routing
     schemaVersion: v.number(),
+    /** Pinned wording revision; a row without the field reads as generation 1 (design A3). */
+    questionBankGeneration: v.optional(v.number()),
 
     // V2: Secret access tokens for anonymous access
     buddyAccessToken: v.string(), // Cryptographically secure token for buddy access
@@ -434,6 +436,8 @@ export default defineSchema({
     // Metadata
     submittedAt: v.number(), // Timestamp of submission
     submissionYear: v.number(), // Year of submission for grouping (e.g., 2025)
+    /** Programme copy revision the applicant assented to; absent means generation 1 (design A15). */
+    programmeContentGeneration: v.optional(v.number()),
     userId: v.optional(v.union(v.id('users'), v.null())), // User who submitted (if logged in)
 
     // Section 2: Personal Particulars

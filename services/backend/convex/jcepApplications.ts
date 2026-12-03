@@ -3,11 +3,16 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { mutation, query } from './_generated/server';
-import { getAuthUser, getAuthUserOptional } from '../modules/auth/getAuthUser';
+import {
+  BASELINE_PROGRAMME_CONTENT_GENERATION,
+  getPublishedProgrammeContent,
+} from './programmeApplicationContent';
+import { invalidReferenceInput } from './utils/referenceWrites';
 import {
   APPLICATIONS_MANAGE_PERMISSION,
   requireAuthenticatedPermission,
 } from '../application/auth';
+import { getAuthUser, getAuthUserOptional } from '../modules/auth/getAuthUser';
 
 /**
  * Public mutation to submit a JCEP application form.
@@ -26,6 +31,8 @@ export const submitApplication = mutation({
     ),
     reasonForChoice2: v.optional(v.string()),
     acknowledgedMottoAndPledge: v.boolean(),
+    /** The revision the applicant saw and assented to; absent means generation 1. */
+    programmeContentGeneration: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Validation
@@ -47,6 +54,13 @@ export const submitApplication = mutation({
       throw new Error('Reason for choice 2 is required when age group choice 2 is selected');
     }
 
+    if (args.programmeContentGeneration !== undefined) {
+      const revision = await getPublishedProgrammeContent(ctx, args.programmeContentGeneration);
+      if (revision === null) {
+        throw invalidReferenceInput('Unknown programme content revision');
+      }
+    }
+
     // Try to get user if sessionId provided (optional - don't fail if not logged in)
     let userId = null;
     if (args.sessionId) {
@@ -64,6 +78,8 @@ export const submitApplication = mutation({
     const applicationId = await ctx.db.insert('jcepApplications', {
       submittedAt: now,
       submissionYear,
+      programmeContentGeneration:
+        args.programmeContentGeneration ?? BASELINE_PROGRAMME_CONTENT_GENERATION,
       userId,
       fullName: args.fullName.trim(),
       contactNumber: args.contactNumber.trim(),
