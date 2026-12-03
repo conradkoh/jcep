@@ -17,10 +17,7 @@ import {
   BASELINE_QUESTION_BANK_GENERATION,
   CURRENT_REVIEW_SCHEMA_VERSION,
 } from '../application/review/contract';
-import {
-  getSectionCompletionSummary,
-  isFormFullyComplete,
-} from '../application/review/sectionCompletion';
+import { getSectionCompletionSummary } from '../application/review/sectionCompletion';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
 // Schema version constant
@@ -32,6 +29,7 @@ const questionBankProtocolValidator = v.optional(v.literal(1));
 /**
  * A legacy caller (no protocol) is refused only when the resolved form is pinned above the
  * baseline wording. Checked after the existing auth/token checks so it never leaks existence.
+ * Also guards writes a cached client could reach without a fresh detail read.
  */
 function requireLegacyReadableBank(form: Doc<'reviewForms'> | null, protocol: 1 | undefined): void {
   if (form === null || protocol === 1) return;
@@ -39,11 +37,6 @@ function requireLegacyReadableBank(form: Doc<'reviewForms'> | null, protocol: 1 
   if (generation > BASELINE_QUESTION_BANK_GENERATION) {
     throw new ConvexError({ code: 'UPGRADE_REQUIRED', message: 'This form needs a newer client' });
   }
-}
-
-/** Same rule for writes that a cached client could reach without a fresh detail read. */
-function requireLegacyWritableBank(form: Doc<'reviewForms'> | null, protocol: 1 | undefined): void {
-  requireLegacyReadableBank(form, protocol);
 }
 
 // Age group validator
@@ -171,8 +164,8 @@ function calculateFormStatus(
 
   const summary = getSectionCompletionSummary(form);
 
-  // Both buddy and JC are complete
-  if (isFormFullyComplete(form)) {
+  // Both buddy and JC are complete; `allComplete` carries the same rule the old predicate did.
+  if (summary.allComplete) {
     return 'complete';
   }
 
@@ -784,7 +777,7 @@ export const updateBuddyEvaluation = mutation({
       throw new Error('Not authorized to update buddy evaluation');
     }
 
-    requireLegacyWritableBank(form, args.questionBankProtocol);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       buddyEvaluation: {
@@ -845,7 +838,7 @@ export const updateJCReflection = mutation({
       throw new Error('Not authorized to update JC reflection');
     }
 
-    requireLegacyWritableBank(form, args.questionBankProtocol);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       nextRotationPreference: args.nextRotationPreference,
@@ -904,7 +897,7 @@ export const updateJCFeedback = mutation({
       throw new Error('Not authorized to update JC feedback');
     }
 
-    requireLegacyWritableBank(form, args.questionBankProtocol);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       jcFeedback: {
@@ -1228,7 +1221,7 @@ export const updateBuddyEvaluationByToken = mutation({
   handler: async (ctx, args) => {
     const form = await ctx.db.get('reviewForms', args.formId);
     _validateTokenAccess(form, args.accessToken, form?.buddyAccessToken ?? null);
-    requireLegacyWritableBank(form, args.questionBankProtocol);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       buddyEvaluation: {
@@ -1294,7 +1287,7 @@ export const updateJCReflectionByToken = mutation({
   handler: async (ctx, args) => {
     const form = await ctx.db.get('reviewForms', args.formId);
     _validateTokenAccess(form, args.accessToken, form?.jcAccessToken ?? null);
-    requireLegacyWritableBank(form, args.questionBankProtocol);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       nextRotationPreference: args.nextRotationPreference,
@@ -1353,7 +1346,7 @@ export const updateJCFeedbackByToken = mutation({
   handler: async (ctx, args) => {
     const form = await ctx.db.get('reviewForms', args.formId);
     _validateTokenAccess(form, args.accessToken, form?.jcAccessToken ?? null);
-    requireLegacyWritableBank(form, args.questionBankProtocol);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       jcFeedback: {

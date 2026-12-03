@@ -73,12 +73,6 @@ function isAnswered(answer: ReviewAnswer): boolean {
   return answer.answer.trim() !== '';
 }
 
-export function isFormFullyComplete(form: CompletionForm): boolean {
-  return (
-    isBuddyEvaluationComplete(form) && isJCReflectionComplete(form) && isJCFeedbackComplete(form)
-  );
-}
-
 export function getSectionCompletionSummary(form: CompletionForm): SectionCompletionSummary {
   const buddyEvaluation = isBuddyEvaluationComplete(form);
   const jcReflection = isJCReflectionComplete(form);
