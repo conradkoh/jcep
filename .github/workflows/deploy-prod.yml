@@ -34,6 +34,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
+      - name: Verify reference seed before deploy
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PROD }}
+        timeout-minutes: 5
+        run: bun scripts/migrate.ts --verify-reference-seed
+
       - name: Deploy Backend to Convex
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PROD }}
