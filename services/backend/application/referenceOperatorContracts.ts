@@ -37,17 +37,14 @@ export interface ListInputMap {
   'programme-candidates': { cursor: string | null; batchYear?: number };
 }
 
-// fallow-ignore-next-line unused-type
 export type ListInput<K extends Resource> = ListInputMap[K];
 
-// fallow-ignore-next-line unused-type
 export type ListResult<K extends Resource> = Page<RowMap[K]>;
 
 type PublishVariant<K extends WritableResource> = K extends 'review-questions' | 'programme-content'
   ? { operation: 'publish'; id: string; expectedRevision: number }
   : never;
 
-// fallow-ignore-next-line unused-type
 export type WriteInput<K extends WritableResource> =
   | { operation: 'create'; id: string; value: CreateMap[K] }
   | { operation: 'update'; id: string; expectedRevision: number; value: UpdateMap[K] }
@@ -60,5 +57,4 @@ export interface DeletedRow {
   revision: RowRevision;
 }
 
-// fallow-ignore-next-line unused-type
 export type WriteResult<K extends WritableResource> = RowMap[K] | DeletedRow;
