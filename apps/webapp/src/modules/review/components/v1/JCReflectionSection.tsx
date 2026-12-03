@@ -15,7 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { AgeGroupSelect } from '@/modules/jcep/components/AgeGroupSelect';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 // Public interfaces and types
 /**
@@ -46,16 +47,15 @@ export interface JCReflectionSectionProps {
     whatToDoDifferently: QuestionResponse;
     goalsForNextRotation: QuestionResponse;
   }) => Promise<void>;
+  /** The resolved age-group catalogue; review surfaces read `reviewLabel`. */
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 /**
  * Field names available in the JC reflection section (excluding nextRotationPreference which is handled separately).
  */
 export type FieldName =
-  | 'activitiesParticipated'
-  | 'learningsFromJCEP'
-  | 'whatToDoDifferently'
-  | 'goalsForNextRotation';
+  'activitiesParticipated' | 'learningsFromJCEP' | 'whatToDoDifferently' | 'goalsForNextRotation';
 
 // Internal types
 type _SaveStatus = 'saved' | 'modified' | 'none';
@@ -73,7 +73,12 @@ interface _FieldData {
  * Allows Junior Commanders to reflect on their rotation experience and set preferences for their next rotation.
  * Changes are automatically saved after 1.5 seconds of inactivity.
  */
-export function JCReflectionSection({ form, canEdit, onUpdate }: JCReflectionSectionProps) {
+export function JCReflectionSection({
+  form,
+  canEdit,
+  onUpdate,
+  ageGroupOptions,
+}: JCReflectionSectionProps) {
   const [isEditing, setIsEditing] = useState(!form.jcReflection);
 
   const [nextRotationPreference, setNextRotationPreference] = useState<AgeGroup>(
@@ -388,7 +393,7 @@ export function JCReflectionSection({ form, canEdit, onUpdate }: JCReflectionSec
             </Label>
             <p className="mt-1 text-foreground">
               {form.nextRotationPreference
-                ? getAgeGroupLabel(form.nextRotationPreference)
+                ? getAgeGroupLabel(ageGroupOptions, form.nextRotationPreference)
                 : 'Not specified'}
             </p>
           </div>

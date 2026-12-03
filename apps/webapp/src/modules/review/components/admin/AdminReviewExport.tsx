@@ -7,14 +7,16 @@ import { toast } from 'sonner';
 import type { ReviewForm } from '../../types';
 
 import { Button } from '@/components/ui/button';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface AdminReviewExportProps {
   forms: ReviewForm[];
   year: number;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
-export function AdminReviewExport({ forms, year }: AdminReviewExportProps) {
+export function AdminReviewExport({ forms, year, ageGroupOptions }: AdminReviewExportProps) {
   const handleExport = () => {
     if (forms.length === 0) {
       toast.error('No forms to export');
@@ -42,10 +44,12 @@ export function AdminReviewExport({ forms, year }: AdminReviewExportProps) {
         form.rotationYear,
         form.juniorCommanderName,
         form.buddyName,
-        getAgeGroupLabel(form.ageGroup),
+        getAgeGroupLabel(ageGroupOptions, form.ageGroup),
         DateTime.fromMillis(form.evaluationDate).toFormat('yyyy-MM-dd'),
         form.status,
-        form.nextRotationPreference ? getAgeGroupLabel(form.nextRotationPreference) : '',
+        form.nextRotationPreference
+          ? getAgeGroupLabel(ageGroupOptions, form.nextRotationPreference)
+          : '',
         form.buddyEvaluation ? 'Yes' : 'No',
         form.jcReflection ? 'Yes' : 'No',
         form.jcFeedback ? 'Yes' : 'No',
@@ -92,7 +96,11 @@ export function AdminReviewExport({ forms, year }: AdminReviewExportProps) {
   };
 
   return (
-    <Button onClick={handleExport} variant="outline" disabled={forms.length === 0}>
+    <Button
+      onClick={handleExport}
+      variant="outline"
+      disabled={forms.length === 0 || ageGroupOptions.length === 0}
+    >
       <Download className="mr-2 h-4 w-4" />
       Export to CSV ({forms.length} forms)
     </Button>

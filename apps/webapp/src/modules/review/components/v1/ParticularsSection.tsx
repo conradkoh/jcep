@@ -24,7 +24,8 @@ import {
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { AgeGroupSelect } from '@/modules/jcep/components/AgeGroupSelect';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface ParticularsSectionProps {
   form: ReviewForm;
@@ -41,6 +42,7 @@ interface ParticularsSectionProps {
   juniorCommanderName: string;
   ageGroup: AgeGroup;
   isSubmitted: boolean;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 type EditableField =
@@ -60,6 +62,7 @@ export function ParticularsSection({
   juniorCommanderName: juniorCommanderNameProp,
   ageGroup: ageGroupProp,
   isSubmitted,
+  ageGroupOptions,
 }: ParticularsSectionProps) {
   const [editingField, setEditingField] = useState<EditableField>(null);
   const [rotationYear, setRotationYear] = useState(form.rotationYear);
@@ -159,7 +162,8 @@ export function ParticularsSection({
             {formatRotationLabel(form.rotationYear, getReviewFormRotationNumber(form))}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {buddyNameProp} & {juniorCommanderNameProp} ({getAgeGroupLabel(ageGroupProp)})
+            {buddyNameProp} & {juniorCommanderNameProp} (
+            {getAgeGroupLabel(ageGroupOptions, ageGroupProp)})
           </p>
         </div>
         {isSubmitted && (
@@ -372,7 +376,9 @@ export function ParticularsSection({
                 </div>
               </div>
             ) : (
-              <p className="font-medium text-foreground">{getAgeGroupLabel(form.ageGroup)}</p>
+              <p className="font-medium text-foreground">
+                {getAgeGroupLabel(ageGroupOptions, form.ageGroup)}
+              </p>
             )}
           </div>
           {isEditable && editingField !== 'ageGroup' && (

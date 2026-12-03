@@ -19,7 +19,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { RequireLogin } from '@/modules/auth/RequireLogin';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel, useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { useReviewFormsByBuddy } from '@/modules/review/hooks/useReviewForm';
 import type { ReviewForm } from '@/modules/review/types';
 import { getSectionCompletionSummary } from '@/modules/review/utils/sectionCompletionHelpers';
@@ -35,6 +35,7 @@ function BuddyDashboardContent() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const { forms, isLoading } = useReviewFormsByBuddy(selectedYear);
+  const ageGroups = useAgeGroupOptions();
 
   // Filter forms based on status and search
   const filteredForms = useMemo(() => {
@@ -236,7 +237,7 @@ function BuddyDashboardContent() {
       </Card>
 
       {/* Forms Grid */}
-      {isLoading ? (
+      {isLoading || ageGroups.isLoading ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((i) => (
             <Card key={i}>
@@ -250,6 +251,12 @@ function BuddyDashboardContent() {
             </Card>
           ))}
         </div>
+      ) : ageGroups.error !== null ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center p-8">
+            <p className="text-sm text-muted-foreground">{ageGroups.error}</p>
+          </CardContent>
+        </Card>
       ) : filteredForms.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center p-8">
@@ -269,7 +276,9 @@ function BuddyDashboardContent() {
                 <div className="flex items-start justify-between">
                   <div>
                     <CardTitle className="text-lg">{form.juniorCommanderName}</CardTitle>
-                    <CardDescription>{getAgeGroupLabel(form.ageGroup)}</CardDescription>
+                    <CardDescription>
+                      {getAgeGroupLabel(ageGroups.options, form.ageGroup)}
+                    </CardDescription>
                   </div>
                   {getStatusBadge(form.status)}
                 </div>

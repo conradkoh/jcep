@@ -14,18 +14,20 @@ import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface ReviewFormCardProps {
   form: ReviewForm;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
-export function ReviewFormCard({ form }: ReviewFormCardProps) {
+export function ReviewFormCard({ form, ageGroupOptions }: ReviewFormCardProps) {
   const { completedCount, totalSections } = getSectionCompletionSummary(form);
   const progressPercentage = Math.round((completedCount / totalSections) * 100);
 
   const formatDate = (timestamp: number) => DateTime.fromMillis(timestamp).toFormat('dd MMM yyyy');
-  const ageGroupLabel = getAgeGroupLabel(form.ageGroup);
+  const ageGroupLabel = getAgeGroupLabel(ageGroupOptions, form.ageGroup);
 
   const titleId = useId();
   const statusId = useId();

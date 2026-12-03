@@ -10,6 +10,7 @@ import type { AgeGroup, ReviewFormStatus } from '../../types';
 
 import { Card, CardContent } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
+import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 
 export function AdminReviewDashboard() {
   const currentYear = new Date().getFullYear();
@@ -26,6 +27,8 @@ export function AdminReviewDashboard() {
     statusFilter === 'all' ? undefined : statusFilter,
     ageGroupFilter === 'all' ? undefined : ageGroupFilter
   );
+
+  const ageGroups = useAgeGroupOptions();
 
   // Apply client-side search filter
   const filteredForms = useMemo(() => {
@@ -68,7 +71,7 @@ export function AdminReviewDashboard() {
           <h1 className="text-3xl font-bold text-foreground">Review Forms Dashboard</h1>
           <p className="text-sm text-muted-foreground">View and manage all JCEP review forms</p>
         </div>
-        <AdminReviewExport forms={filteredForms} year={year} />
+        <AdminReviewExport forms={filteredForms} year={year} ageGroupOptions={ageGroups.options} />
       </div>
 
       <div className="grid gap-4 md:grid-cols-5">
@@ -118,14 +121,23 @@ export function AdminReviewDashboard() {
         onAgeGroupChange={setAgeGroupFilter}
         onSearchChange={setSearchQuery}
         onClearFilters={handleClearFilters}
+        ageGroupOptions={ageGroups.options}
       />
 
-      {isLoading ? (
+      {isLoading || ageGroups.isLoading ? (
         <div className="flex items-center justify-center p-8">
           <p className="text-muted-foreground">Loading forms...</p>
         </div>
+      ) : ageGroups.error !== null ? (
+        <div className="flex items-center justify-center p-8">
+          <p className="text-muted-foreground">{ageGroups.error}</p>
+        </div>
       ) : (
-        <AdminReviewTable forms={filteredForms} onFormDeleted={() => {}} />
+        <AdminReviewTable
+          forms={filteredForms}
+          onFormDeleted={() => {}}
+          ageGroupOptions={ageGroups.options}
+        />
       )}
     </div>
   );

@@ -36,6 +36,33 @@ vi.mock('convex/react', async (importOriginal) => {
   };
 });
 
+/**
+ * Deliberately suffixed: the read-only assertions fail if the section stops reading the
+ * projection prop. `AgeGroupSelect` still reads the catalogue through the Convex mock above.
+ */
+const AGE_GROUP_OPTIONS = [
+  {
+    code: 'RK' as const,
+    reviewLabel: 'Ranger Kids (catalogue)',
+    applicationDescription: 'Rangers Kids',
+  },
+  {
+    code: 'DR' as const,
+    reviewLabel: 'Discovery Rangers (catalogue)',
+    applicationDescription: 'Discovery Rangers',
+  },
+  {
+    code: 'AR' as const,
+    reviewLabel: 'Adventure Rangers (catalogue)',
+    applicationDescription: 'Adventure Rangers',
+  },
+  {
+    code: 'ER' as const,
+    reviewLabel: 'Expedition Rangers (catalogue)',
+    applicationDescription: 'Expedition Rangers',
+  },
+];
+
 const createMockForm = (overrides?: Partial<ReviewForm>): ReviewForm => ({
   // biome-ignore lint/suspicious/noExplicitAny: Test mock requires type assertion
   _id: 'test-form-id' as any,
@@ -91,7 +118,14 @@ describe('JCReflectionSection', () => {
         },
       });
 
-      render(<JCReflectionSection form={form} canEdit={true} onUpdate={mockUpdate} />);
+      render(
+        <JCReflectionSection
+          form={form}
+          canEdit={true}
+          onUpdate={mockUpdate}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+        />
+      );
 
       // Click edit button
       const editButton = screen.getByRole('button', { name: /edit/i });
@@ -134,9 +168,16 @@ describe('JCReflectionSection', () => {
         },
       });
 
-      render(<JCReflectionSection form={form} canEdit={false} onUpdate={vi.fn()} />);
+      render(
+        <JCReflectionSection
+          form={form}
+          canEdit={false}
+          onUpdate={vi.fn()}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+        />
+      );
 
-      expect(screen.getByText('Discovery Rangers')).toBeInTheDocument();
+      expect(screen.getByText('Discovery Rangers (catalogue)')).toBeInTheDocument();
     });
 
     it('should not show nextRotationPreference when null', () => {
@@ -145,7 +186,14 @@ describe('JCReflectionSection', () => {
         jcReflection: null,
       });
 
-      render(<JCReflectionSection form={form} canEdit={false} onUpdate={vi.fn()} />);
+      render(
+        <JCReflectionSection
+          form={form}
+          canEdit={false}
+          onUpdate={vi.fn()}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+        />
+      );
 
       expect(
         screen.queryByText(/Discovery Rangers|Ranger Kids|Adventure Rangers|Expedition Rangers/)

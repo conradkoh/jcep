@@ -30,14 +30,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface AdminReviewTableProps {
   forms: ReviewForm[];
   onFormDeleted?: () => void;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
-export function AdminReviewTable({ forms, onFormDeleted }: AdminReviewTableProps) {
+export function AdminReviewTable({ forms, onFormDeleted, ageGroupOptions }: AdminReviewTableProps) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [formToDelete, setFormToDelete] = useState<ReviewForm | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -135,7 +137,7 @@ export function AdminReviewTable({ forms, onFormDeleted }: AdminReviewTableProps
             <TableRow key={form._id}>
               <TableCell className="font-medium">{form.juniorCommanderName}</TableCell>
               <TableCell>{form.buddyName}</TableCell>
-              <TableCell>{getAgeGroupLabel(form.ageGroup)}</TableCell>
+              <TableCell>{getAgeGroupLabel(ageGroupOptions, form.ageGroup)}</TableCell>
               <TableCell>{formatDate(form.evaluationDate)}</TableCell>
               <TableCell>{getStatusBadge(form.status)}</TableCell>
               <TableCell>{getCompletionStatus(form)}</TableCell>
