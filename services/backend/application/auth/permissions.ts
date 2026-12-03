@@ -26,6 +26,17 @@ export type Permission = keyof typeof permissions;
 
 export const allPermissions = Object.keys(permissions) as Permission[];
 
+export interface PermissionDefinition {
+  key: Permission;
+  description: string;
+}
+
+/** Registry order and descriptions, for the `permissions` operator contract. */
+export const permissionDefinitions: readonly PermissionDefinition[] = allPermissions.map((key) => ({
+  key,
+  description: permissions[key].description,
+}));
+
 /** Configure authentication providers — use instead of checking roles in handlers. */
 export const AUTH_PROVIDER_MANAGE_PERMISSION = 'auth:provider:manage' as const satisfies Permission;
 export const REVIEWS_MANAGE_PERMISSION = 'reviews:manage' as const satisfies Permission;

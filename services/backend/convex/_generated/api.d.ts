@@ -35,7 +35,6 @@ import type * as system_auth_google from "../system/auth/google.js";
 import type * as system_invites from "../system/invites.js";
 import type * as system_users from "../system/users.js";
 import type * as utils_referenceWrites from "../utils/referenceWrites.js";
-import type * as utils_sectionCompletionHelpers from "../utils/sectionCompletionHelpers.js";
 import type * as utils_tokenUtils from "../utils/tokenUtils.js";
 
 import type {
@@ -72,7 +71,6 @@ declare const fullApi: ApiFromModules<{
   "system/invites": typeof system_invites;
   "system/users": typeof system_users;
   "utils/referenceWrites": typeof utils_referenceWrites;
-  "utils/sectionCompletionHelpers": typeof utils_sectionCompletionHelpers;
   "utils/tokenUtils": typeof utils_tokenUtils;
 }>;
 

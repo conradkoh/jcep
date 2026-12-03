@@ -7,7 +7,7 @@ export type RolePermissionGrant = Permission | WildcardGrant;
 
 /**
  * Explicit permission set for system administrators (no wildcard).
- * Must include every key in `permissions` — update when adding new permissions.
+ * Derived from `allPermissions`, so it stays complete automatically; keep it that way.
  */
 export const systemAdminPermissions = [...allPermissions] as const satisfies readonly Permission[];
 

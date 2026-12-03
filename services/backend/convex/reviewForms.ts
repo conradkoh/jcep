@@ -10,13 +10,13 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, mutation, query } from './_generated/server';
+import { generateSecureToken, isTokenExpired } from './utils/tokenUtils';
+import { hasPermission, REVIEWS_MANAGE_PERMISSION } from '../application/auth';
 import {
   isBuddyEvaluationComplete,
   isJCFeedbackComplete,
   isJCReflectionComplete,
-} from './utils/sectionCompletionHelpers';
-import { generateSecureToken, isTokenExpired } from './utils/tokenUtils';
-import { hasPermission, REVIEWS_MANAGE_PERMISSION } from '../application/auth';
+} from '../application/review/sectionCompletion';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
 // Schema version constant

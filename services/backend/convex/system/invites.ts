@@ -3,6 +3,7 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { INVITES_MANAGE_PERMISSION, requireAuthenticatedPermission } from '../../application/auth';
+import { DEFAULT_EXPIRY_DAYS, type InviteStatus } from '../../application/auth/inviteContract';
 import { isInviteSignupAllowed } from '../../config/signupMethods';
 import { generateLoginCode } from '../../modules/auth/codeUtils';
 import { getAuthUser } from '../../modules/auth/session';
@@ -13,11 +14,10 @@ import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
-const DEFAULT_EXPIRY_DAYS = 30;
 const MAX_CODE_GENERATION_ATTEMPTS = 5;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-export type InviteStatus = 'active' | 'disabled' | 'expired' | 'used';
+export type { InviteStatus } from '../../application/auth/inviteContract';
 
 export interface InviteSummary {
   _id: Id<'invites'>;
