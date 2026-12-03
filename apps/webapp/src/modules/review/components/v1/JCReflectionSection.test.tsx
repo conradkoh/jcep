@@ -1,9 +1,40 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type * as ConvexReact from 'convex/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { JCReflectionSection } from './JCReflectionSection';
 import type { ReviewForm } from '../../types';
+
+// `AgeGroupSelect` reads the public option catalogue through Convex. This section test does not
+// exercise that query, so stand in at the Convex adapter boundary with a ready catalogue.
+vi.mock('convex/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof ConvexReact>();
+  return {
+    ...actual,
+    useQuery: () => ({
+      ready: true,
+      value: [
+        { code: 'RK', reviewLabel: 'Ranger Kids', applicationDescription: 'Rangers Kids' },
+        {
+          code: 'DR',
+          reviewLabel: 'Discovery Rangers',
+          applicationDescription: 'Discovery Rangers',
+        },
+        {
+          code: 'AR',
+          reviewLabel: 'Adventure Rangers',
+          applicationDescription: 'Adventure Rangers',
+        },
+        {
+          code: 'ER',
+          reviewLabel: 'Expedition Rangers',
+          applicationDescription: 'Expedition Rangers',
+        },
+      ],
+    }),
+  };
+});
 
 const createMockForm = (overrides?: Partial<ReviewForm>): ReviewForm => ({
   // biome-ignore lint/suspicious/noExplicitAny: Test mock requires type assertion

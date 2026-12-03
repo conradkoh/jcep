@@ -1,7 +1,7 @@
 'use client';
 
+import { useAgeGroupOptions } from '../hooks/useAgeGroupOptions';
 import type { AgeGroup } from '../types';
-import { AGE_GROUP_LABELS } from '../utils/ageGroupLabels';
 
 import {
   Select,
@@ -26,16 +26,22 @@ export function AgeGroupSelect({
   className,
   disabled,
 }: AgeGroupSelectProps) {
+  const { options, isReady } = useAgeGroupOptions();
   return (
-    <Select value={value} onValueChange={(v) => onValueChange(v as AgeGroup)} disabled={disabled}>
+    <Select
+      value={value}
+      onValueChange={(v) => onValueChange(v as AgeGroup)}
+      disabled={disabled || !isReady}
+    >
       <SelectTrigger className={className}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="RK">{AGE_GROUP_LABELS.RK}</SelectItem>
-        <SelectItem value="DR">{AGE_GROUP_LABELS.DR}</SelectItem>
-        <SelectItem value="AR">{AGE_GROUP_LABELS.AR}</SelectItem>
-        <SelectItem value="ER">{AGE_GROUP_LABELS.ER}</SelectItem>
+        {options.map((option) => (
+          <SelectItem key={option.code} value={option.code}>
+            {option.reviewLabel}
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
   );
