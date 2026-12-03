@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +70,9 @@ function readServerState(): ServerStateFile {
 
 interface ServerStateFile {
   applications: { _id: string; archivedAt: number | null; archivedBy: string | null }[];
+  candidates?: { id: string; fullName: string; birthYear: number; deleted: boolean }[];
+  questionBanks?: { id: string; state: string }[];
+  referenceWritesEnabled?: boolean;
   sessions: Record<string, unknown>;
   codes: Record<string, unknown>;
 }
@@ -394,5 +397,138 @@ describe('jcep cli e2e: applications', () => {
       error: { code: 'USAGE_TARGET_REQUIRED' },
     });
     expect(readFileSync(serverStatePath, 'utf8')).toBe(before);
+  });
+});
+
+describe('jcep cli e2e: programme candidates', () => {
+  async function loginDev(): Promise<void> {
+    const result = await runJcep(['auth', 'login', '--dev', '--code', E2E_LOGIN_CODE]);
+    expect(result.code).toBe(0);
+  }
+
+  it('creates a candidate from an input file and reads the persisted row back', async () => {
+    await loginDev();
+    const inputPath = join(workDir, 'candidate.json');
+    writeFileSync(inputPath, JSON.stringify({ fullName: 'Zoe Lim', birthYear: 2008 }));
+
+    const created = await runJcep([
+      'programme-candidates',
+      'create',
+      'cand-040',
+      '--input',
+      inputPath,
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(created.code).toBe(0);
+    expect(created.stderr).toBe('');
+    expect(jsonLine(created.stdout)).toMatchObject({
+      ok: true,
+      target: 'dev',
+      command: 'programme-candidates.create',
+      data: { id: 'cand-040', fullName: 'Zoe Lim', birthYear: 2008, revision: 1 },
+    });
+
+    const shown = await runJcep(['programme-candidates', 'show', 'cand-040', '--dev', '--json']);
+    expect(shown.code).toBe(0);
+    expect(shown.stderr).toBe('');
+    expect(jsonLine(shown.stdout)).toMatchObject({
+      ok: true,
+      command: 'programme-candidates.show',
+      data: { id: 'cand-040', fullName: 'Zoe Lim', birthYear: 2008, revision: 1 },
+    });
+    expect(readServerState().candidates?.some((row) => row.id === 'cand-040')).toBe(true);
+  });
+
+  it('refuses a missing input path without echoing the path', async () => {
+    await loginDev();
+    const missingPath = join(workDir, 'does-not-exist.json');
+    const result = await runJcep([
+      'programme-candidates',
+      'create',
+      'cand-040',
+      '--input',
+      missingPath,
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toBe('');
+    const envelope = jsonLine(result.stdout);
+    expect(envelope).toMatchObject({
+      ok: false,
+      command: 'programme-candidates.create',
+      error: {
+        code: 'INVALID_INPUT',
+        message: 'Could not read the input file. Use a readable UTF-8 file under 64 KiB.',
+      },
+    });
+    expect(result.stdout).not.toContain(missingPath);
+  });
+
+  it('lists candidates as one JSON line with nothing on stderr', async () => {
+    await loginDev();
+    const result = await runJcep(['programme-candidates', 'list', '--dev', '--json']);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    const envelope = jsonLine(result.stdout);
+    expect(envelope).toMatchObject({
+      ok: true,
+      target: 'dev',
+      command: 'programme-candidates.list',
+    });
+    const data = envelope.data as { items: { id: string }[]; nextCursor: string | null };
+    expect(data.nextCursor).toBeNull();
+    expect(data.items.map((row) => row.id)).toContain('cand-008');
+    expect(data.items.map((row) => row.id)).toContain('cand-039');
+  });
+});
+
+describe('jcep cli e2e: versioned content and contracts', () => {
+  async function loginDev(): Promise<void> {
+    const result = await runJcep(['auth', 'login', '--dev', '--code', E2E_LOGIN_CODE]);
+    expect(result.code).toBe(0);
+  }
+
+  it('reads the candidate-batch contract and publishes a review bank across the process boundary', async () => {
+    await loginDev();
+
+    const contract = await runJcep([
+      'reference-contracts',
+      'show',
+      'candidate-batch',
+      '--dev',
+      '--json',
+    ]);
+    expect(contract.code).toBe(0);
+    expect(contract.stderr).toBe('');
+    const contractEnvelope = jsonLine(contract.stdout);
+    const contractData = contractEnvelope.data as {
+      value: { offset: number };
+    };
+    expect(contractData.value.offset).toBe(19);
+
+    const publish = await runJcep([
+      'review-questions',
+      'update',
+      '1:2',
+      '--publish',
+      '--expect-revision',
+      '1',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(publish.code).toBe(0);
+    expect(publish.stderr).toBe('');
+    const publishEnvelope = jsonLine(publish.stdout);
+    expect((publishEnvelope.data as { state: string }).state).toBe('published');
+    expect(readServerState().questionBanks?.find((bank) => bank.id === '1:2')?.state).toBe(
+      'published'
+    );
   });
 });

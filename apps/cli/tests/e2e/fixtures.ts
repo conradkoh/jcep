@@ -3,7 +3,13 @@ import { join } from 'node:path';
 
 import { sampleApplications } from '../support/applicationFixtures';
 import { createEmptyFakeState } from '../support/fakeBackend';
-import type { FakeIdentity, FakeServerState } from '../support/fakeBackend';
+import type {
+  FakeCandidate,
+  FakeContract,
+  FakeIdentity,
+  FakeQuestionBank,
+  FakeServerState,
+} from '../support/fakeBackend';
 
 export { ACTIVE_2025_ID, ACTIVE_2026_ID, ARCHIVED_2025_ID } from '../support/applicationFixtures';
 
@@ -19,11 +25,60 @@ export const E2E_IDENTITY: FakeIdentity = {
   permissions: ['applications:manage'],
 };
 
+export function e2eCandidates(): FakeCandidate[] {
+  return [
+    { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1, deleted: false },
+    { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1, deleted: false },
+    { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1, deleted: false },
+  ];
+}
+
+export function e2eContracts(): FakeContract[] {
+  return [
+    {
+      id: 'candidate-batch',
+      title: 'Candidate batch year rule',
+      value: { offset: 19 },
+    },
+  ];
+}
+
+export function e2eQuestionBanks(): FakeQuestionBank[] {
+  return [
+    {
+      id: '1:2',
+      schemaVersion: 1,
+      generation: 2,
+      state: 'draft',
+      revision: 1,
+      content: {
+        buddyEvaluation: {
+          tasksParticipated: 'Tasks?',
+          strengths: 'Strengths?',
+          areasForImprovement: 'Areas?',
+          wordsOfEncouragement: 'Encouragement?',
+        },
+        jcReflection: {
+          activitiesParticipated: 'Activities?',
+          learningsFromJCEP: 'Learnings?',
+          whatToDoDifferently: 'Differently?',
+          goalsForNextRotation: 'Goals?',
+        },
+        jcFeedback: { gratitudeToBuddy: 'Gratitude?', programFeedback: 'Feedback?' },
+      },
+    },
+  ];
+}
+
 export function e2eServerState(): FakeServerState {
   return {
     ...createEmptyFakeState(),
     codes: { [E2E_PLAIN_CODE]: { outcome: 'grant', identity: E2E_IDENTITY } },
     applications: sampleApplications(),
+    candidates: e2eCandidates(),
+    contracts: e2eContracts(),
+    questionBanks: e2eQuestionBanks(),
+    referenceWritesEnabled: true,
   };
 }
 

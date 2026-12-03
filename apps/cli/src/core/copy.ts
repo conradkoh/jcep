@@ -79,7 +79,7 @@ export const ROOT_HELP_GLOBAL_OPTIONS: readonly string[] = [
   '  --prod          Target production. Default for reads.',
   '  --dev           Target the dev deployment, with its own stored login.',
   '  --json          Print one JSON line on stdout. Nothing on stderr.',
-  '  --yes           Skip the write confirmation. Archive and unarchive only.',
+  '  --yes           Skip the write confirmation. Any command that writes.',
   '  -h, --help      Show help.',
   '',
 ];
@@ -132,4 +132,121 @@ export function forbidden(targetLabel: TargetLabel, permission: string, devFlag:
 
 export function unavailable(targetLabel: TargetLabel): string {
   return `Error: Could not reach ${targetLabel}. Try again when the network is available.`;
+}
+
+// ─── Reference-data commands ─────────────────────────────────────────────────
+
+export function writeDisabled(targetLabel: TargetLabel): string {
+  return `Error: Reference data writes are disabled on ${targetLabel}. Nothing was changed.`;
+}
+
+export function writeDisabledHint(targetLabel: TargetLabel): string {
+  return `An operator enables them by setting JCEP_REFERENCE_WRITES_ENABLED=true on ${targetLabel}.`;
+}
+
+export function writeConflict(expectedRevision: number, currentRevision: number): string {
+  return `Error: Revision mismatch: you expected revision ${expectedRevision}, the row is at ${currentRevision}. Nothing was changed.`;
+}
+
+export function invalidInput(): string {
+  return 'Error: The target rejected the value. Nothing was changed.';
+}
+
+export function invalidPayloadField(field: string): string {
+  return `Error: Invalid "${sanitizeInline(field)}" in the input file.`;
+}
+
+export function inputFileUnreadable(): string {
+  return 'Error: Could not read the input file. Use a readable UTF-8 file under 64 KiB.';
+}
+
+export function inputFileMalformed(): string {
+  return 'Error: The input file is not valid JSON.';
+}
+
+export function usageFlagRequired(flag: string, command: string, moduleName: string): string {
+  return `Error: ${sanitizeInline(command)} needs ${sanitizeInline(flag)}. Run: pnpm jcep ${moduleName} --help`;
+}
+
+export function usageBadFlagValue(flag: string, expected: string, moduleName: string): string {
+  return `Error: Invalid ${sanitizeInline(flag)}. ${expected} Run: pnpm jcep ${moduleName} --help`;
+}
+
+export function referenceListProgress(nounPlural: string, targetLabel: TargetLabel): string {
+  return `Loading ${nounPlural} from ${targetLabel}...`;
+}
+
+export function referenceListHeading(
+  title: string,
+  count: number,
+  targetLabel: TargetLabel
+): string {
+  return `${title} on ${targetLabel}: ${count}`;
+}
+
+export function referenceListEmpty(nounPlural: string, targetLabel: TargetLabel): string {
+  return `No ${nounPlural} on ${targetLabel}.`;
+}
+
+export function referenceCursorHint(moduleName: string, cursor: string, devFlag: string): string {
+  return `More rows: pnpm jcep ${moduleName} list --cursor "${sanitizeInline(cursor)}"${devFlag}`;
+}
+
+export function referenceNotFound(noun: string, id: string, targetLabel: TargetLabel): string {
+  return `Error: No ${noun} ${sanitizeInline(id)} on ${targetLabel}. Check the ID and the target (--prod or --dev).`;
+}
+
+export function referenceShowProgress(noun: string, targetLabel: TargetLabel): string {
+  return `Loading ${noun} from ${targetLabel}...`;
+}
+
+export function referenceWriteProgress(noun: string, targetLabel: TargetLabel): string {
+  return `Checking ${noun} on ${targetLabel}...`;
+}
+
+export function referenceWriteConfirmationLines(options: {
+  verb: string;
+  noun: string;
+  targetLabel: TargetLabel;
+  id: string;
+  expectedRevision: number | null;
+}): string[] {
+  const lines = [
+    `${options.verb} ${options.noun} on ${options.targetLabel.toUpperCase()}?`,
+    confirmField('ID', sanitizeInline(options.id)),
+  ];
+  if (options.expectedRevision !== null) {
+    lines.push(confirmField('Expected rev', String(options.expectedRevision)));
+  }
+  return lines;
+}
+
+function confirmField(label: string, value: string): string {
+  return `  ${label.padEnd(14)}  ${value}`;
+}
+
+export function writeConfirmationPrompt(): string {
+  return 'Type y or yes to continue. Anything else cancels: ';
+}
+
+export function writeCancelledNotice(): string {
+  return 'Cancelled. Nothing was changed.';
+}
+
+export function referenceWriteResult(
+  targetLabel: TargetLabel,
+  verb: string,
+  noun: string,
+  id: string
+): string {
+  return `${verb} ${noun} ${sanitizeInline(id)} on ${targetLabel}.`;
+}
+
+export function referenceWriteOutcomeUnknown(options: {
+  targetLabel: TargetLabel;
+  moduleName: string;
+  id: string;
+  devFlag: string;
+}): string {
+  return `Error: Could not confirm the change on ${options.targetLabel}. It may or may not have been applied. Check with: pnpm jcep ${options.moduleName} show ${sanitizeInline(options.id)}${options.devFlag}`;
 }

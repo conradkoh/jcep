@@ -28,6 +28,7 @@ export interface CliDeps {
   credentials: CredentialStore;
   createTerminal(options: { json: boolean }): TerminalPort;
   clock: Clock;
+  readInput(path: string): Promise<string>;
 }
 
 /** The per-invocation state shared by the steps after parsing. */
@@ -139,6 +140,7 @@ function buildContext(options: {
     json,
     interactive,
     yes: globals.yes,
+    readInput: deps.readInput,
     note: (line) => {
       if (!json) terminal.err(line);
     },

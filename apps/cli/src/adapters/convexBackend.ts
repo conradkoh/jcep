@@ -1,3 +1,12 @@
+import type {
+  ListInput,
+  ListResult,
+  Resource,
+  RowMap,
+  WritableResource,
+  WriteInput,
+  WriteResult,
+} from '@workspace/backend/application/referenceOperatorContracts';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { ConvexHttpClient } from 'convex/browser';
@@ -9,6 +18,7 @@ import type {
   ApplicationRecord,
   ApplicationRow,
   AuthState,
+  BackendFailureDetails,
   BackendFailureKind,
   JcepBackend,
   VerifyLoginCodeResult,
@@ -28,6 +38,14 @@ const UNAUTHENTICATED_REASONS = [
   'session_deauthorized',
   'user_not_found',
 ] as const;
+const REFERENCE_PAGE_SIZE = 50;
+const REFERENCE_ERROR_KINDS: Record<string, BackendFailureKind> = {
+  WRITE_DISABLED: 'write_disabled',
+  CONFLICT: 'conflict',
+  NOT_FOUND: 'not_found',
+  INVALID_INPUT: 'invalid_input',
+  REFERENCE_IN_USE: 'reference_in_use',
+};
 
 /** The fields the adapter reads from an application document, before projection. */
 interface ApplicationSource {
@@ -82,15 +100,333 @@ export function createConvexBackend(options: {
       return await work();
     } catch (error) {
       if (error instanceof BackendError) throw error;
-      const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
-      const kind: BackendFailureKind =
-        code === 'FORBIDDEN'
-          ? 'forbidden'
-          : code === 'UNAUTHORIZED'
-            ? 'unauthenticated'
-            : 'function_error';
-      throw new BackendError(kind, { cause: error });
+      const data = (error as { data?: ReferenceErrorData } | null)?.data;
+      const code = data?.code;
+      if (code === 'FORBIDDEN') {
+        throw new BackendError('forbidden', { cause: error, details: readRevisionDetails(data) });
+      }
+      if (code === 'UNAUTHORIZED') {
+        throw new BackendError('unauthenticated', {
+          cause: error,
+          details: readRevisionDetails(data),
+        });
+      }
+      if (typeof code === 'string') {
+        const kind = REFERENCE_ERROR_KINDS[code];
+        if (kind !== undefined) {
+          throw new BackendError(kind, { cause: error, details: readRevisionDetails(data) });
+        }
+      }
+      throw new BackendError('function_error', { cause: error });
     }
+  }
+
+  // Bounded reads return a complete array from Convex; the port always sees a Page.
+  async function listBounded<T>(
+    read: () => Promise<T[]>
+  ): Promise<{ items: T[]; nextCursor: null }> {
+    return { items: await call(read), nextCursor: null };
+  }
+
+  async function listAgeGroups(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.ageGroups.list, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getAgeGroup(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.ageGroups.show, { sessionId: sessionId as SessionId, code: id })
+    );
+  }
+
+  async function writeAgeGroup(sessionId: string, input: WriteInput<'age-groups'>) {
+    if (input.operation === 'create') {
+      return await client.mutation(api.ageGroups.create, {
+        sessionId: sessionId as SessionId,
+        code: input.id,
+        reviewLabel: input.value.reviewLabel,
+        applicationDescriptionOverride: input.value.applicationDescriptionOverride,
+      });
+    }
+    if (input.operation === 'update') {
+      return await client.mutation(api.ageGroups.update, {
+        sessionId: sessionId as SessionId,
+        code: input.id,
+        expectedRevision: input.expectedRevision,
+        reviewLabel: input.value.reviewLabel,
+        applicationDescriptionOverride: input.value.applicationDescriptionOverride,
+      });
+    }
+    return await client.mutation(api.ageGroups.deleteAgeGroup, {
+      sessionId: sessionId as SessionId,
+      code: input.id,
+      expectedRevision: input.expectedRevision,
+    });
+  }
+
+  async function listProgrammeSchedules(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.programmeSchedule.list, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getProgrammeSchedule(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.programmeSchedule.show, { sessionId: sessionId as SessionId, key: id })
+    );
+  }
+
+  async function writeProgrammeSchedule(
+    sessionId: string,
+    input: WriteInput<'programme-schedule'>
+  ) {
+    switch (input.operation) {
+      case 'create':
+        return await client.mutation(api.programmeSchedule.create, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          url: input.value.url,
+          title: input.value.title,
+          description: input.value.description,
+        });
+      case 'update':
+        return await client.mutation(api.programmeSchedule.update, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          expectedRevision: input.expectedRevision,
+          url: input.value.url,
+          title: input.value.title,
+          description: input.value.description,
+        });
+      case 'delete':
+        return await client.mutation(api.programmeSchedule.deleteSchedule, {
+          sessionId: sessionId as SessionId,
+          key: input.id,
+          expectedRevision: input.expectedRevision,
+        });
+    }
+  }
+
+  async function listCandidates(sessionId: string, input: ListInput<'programme-candidates'>) {
+    const page = await client.query(api.programmeAdministration.listCandidates, {
+      sessionId: sessionId as SessionId,
+      batchYear: input.batchYear,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getCandidate(sessionId: string, id: string) {
+    return await client.query(api.programmeAdministration.getCandidate, {
+      sessionId: sessionId as SessionId,
+      id,
+    });
+  }
+
+  async function writeCandidate(sessionId: string, input: WriteInput<'programme-candidates'>) {
+    switch (input.operation) {
+      case 'create':
+        return await client.mutation(api.programmeAdministration.createCandidate, {
+          sessionId: sessionId as SessionId,
+          candidateId: input.id,
+          fullName: input.value.fullName,
+          birthYear: input.value.birthYear,
+        });
+      case 'update':
+        return await client.mutation(api.programmeAdministration.updateCandidate, {
+          sessionId: sessionId as SessionId,
+          candidateId: input.id,
+          expectedRevision: input.expectedRevision,
+          fullName: input.value.fullName,
+          birthYear: input.value.birthYear,
+        });
+      case 'delete':
+        return await client.mutation(api.programmeAdministration.deleteCandidate, {
+          sessionId: sessionId as SessionId,
+          candidateId: input.id,
+          expectedRevision: input.expectedRevision,
+        });
+    }
+  }
+
+  async function listQuestionBanks(sessionId: string, input: ListInput<'review-questions'>) {
+    const page = await client.query(api.reviewQuestionBanks.list, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+      drafts: input.drafts,
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getQuestionBank(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.reviewQuestionBanks.show, { sessionId: sessionId as SessionId, id })
+    );
+  }
+
+  async function writeQuestionBank(sessionId: string, input: WriteInput<'review-questions'>) {
+    const handlers = {
+      create: () =>
+        client.mutation(api.reviewQuestionBanks.create, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          content: (input as { operation: 'create'; value: unknown }).value as never,
+        }),
+      update: () =>
+        client.mutation(api.reviewQuestionBanks.update, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+          content: (input as { operation: 'update'; value: unknown }).value as never,
+        }),
+      delete: () =>
+        client.mutation(api.reviewQuestionBanks.deleteBank, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+      publish: () =>
+        client.mutation(api.reviewQuestionBanks.publish, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+    };
+    return await handlers[input.operation]();
+  }
+
+  async function listProgrammeContent(sessionId: string, input: ListInput<'programme-content'>) {
+    const page = await client.query(api.programmeApplicationContent.list, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+      drafts: input.drafts,
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getProgrammeContent(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.programmeApplicationContent.show, {
+        sessionId: sessionId as SessionId,
+        id,
+      })
+    );
+  }
+
+  async function writeProgrammeContent(sessionId: string, input: WriteInput<'programme-content'>) {
+    const handlers = {
+      create: () =>
+        client.mutation(api.programmeApplicationContent.create, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          content: (input as { operation: 'create'; value: unknown }).value as never,
+        }),
+      update: () =>
+        client.mutation(api.programmeApplicationContent.update, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+          content: (input as { operation: 'update'; value: unknown }).value as never,
+        }),
+      delete: () =>
+        client.mutation(api.programmeApplicationContent.deleteContent, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+      publish: () =>
+        client.mutation(api.programmeApplicationContent.publish, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+    };
+    return await handlers[input.operation]();
+  }
+
+  async function listRotationsForOperator(sessionId: string, input: ListInput<'rotations'>) {
+    const page = await client.query(api.rotations.listForOperator, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+      year: input.year,
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getRotationForOperator(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.rotations.getForOperator, { sessionId: sessionId as SessionId, id })
+    );
+  }
+
+  async function listContracts(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.referenceContracts.list, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getContract(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.referenceContracts.show, { sessionId: sessionId as SessionId, id })
+    );
+  }
+
+  async function listReferenceFor(
+    sessionId: string,
+    resource: Resource,
+    input: ListInput<Resource>
+  ): Promise<ListResult<Resource>> {
+    const handlers: Record<Resource, () => Promise<unknown>> = {
+      'programme-candidates': () =>
+        call(() => listCandidates(sessionId, input as ListInput<'programme-candidates'>)),
+      'age-groups': () => call(() => listAgeGroups(sessionId)),
+      'review-questions': () =>
+        call(() => listQuestionBanks(sessionId, input as ListInput<'review-questions'>)),
+      'programme-schedule': () => call(() => listProgrammeSchedules(sessionId)),
+      'programme-content': () =>
+        call(() => listProgrammeContent(sessionId, input as ListInput<'programme-content'>)),
+      rotations: () =>
+        call(() => listRotationsForOperator(sessionId, input as ListInput<'rotations'>)),
+      'reference-contracts': () => call(() => listContracts(sessionId)),
+    };
+    return (await handlers[resource]()) as ListResult<Resource>;
+  }
+
+  async function getReferenceFor(
+    sessionId: string,
+    resource: Resource,
+    id: string
+  ): Promise<RowMap[Resource] | null> {
+    const handlers: Record<Resource, () => Promise<unknown>> = {
+      'programme-candidates': () => call(() => getCandidate(sessionId, id)),
+      'age-groups': () => call(() => getAgeGroup(sessionId, id)),
+      'review-questions': () => call(() => getQuestionBank(sessionId, id)),
+      'programme-schedule': () => call(() => getProgrammeSchedule(sessionId, id)),
+      'programme-content': () => call(() => getProgrammeContent(sessionId, id)),
+      rotations: () => call(() => getRotationForOperator(sessionId, id)),
+      'reference-contracts': () => call(() => getContract(sessionId, id)),
+    };
+    return (await handlers[resource]()) as RowMap[Resource] | null;
+  }
+
+  async function writeReferenceFor(
+    sessionId: string,
+    resource: WritableResource,
+    input: WriteInput<WritableResource>
+  ): Promise<WriteResult<WritableResource>> {
+    const handlers: Record<WritableResource, () => Promise<unknown>> = {
+      'programme-candidates': () =>
+        call(() => writeCandidate(sessionId, input as WriteInput<'programme-candidates'>)),
+      'age-groups': () => call(() => writeAgeGroup(sessionId, input as WriteInput<'age-groups'>)),
+      'review-questions': () =>
+        call(() => writeQuestionBank(sessionId, input as WriteInput<'review-questions'>)),
+      'programme-schedule': () =>
+        call(() => writeProgrammeSchedule(sessionId, input as WriteInput<'programme-schedule'>)),
+      'programme-content': () =>
+        call(() => writeProgrammeContent(sessionId, input as WriteInput<'programme-content'>)),
+    };
+    return (await handlers[resource]()) as WriteResult<WritableResource>;
   }
 
   return {
@@ -186,7 +522,37 @@ export function createConvexBackend(options: {
           applicationId: applicationId as Id<'jcepApplications'>,
         });
       }),
+
+    // The per-resource helpers branch exhaustively; these casts adapt them to the generic port.
+    listReference: listReferenceFor as JcepBackend['listReference'],
+    getReference: getReferenceFor as JcepBackend['getReference'],
+    writeReference: writeReferenceFor as JcepBackend['writeReference'],
   };
+}
+
+/** The typed error body a failed Convex function returns. */
+interface ReferenceErrorData {
+  code?: unknown;
+  expectedRevision?: unknown;
+  currentRevision?: unknown;
+}
+
+/** Copies only finite integer revisions; nothing else from the server body crosses this seam. */
+// fallow-ignore-next-line complexity
+function readRevisionDetails(
+  data: ReferenceErrorData | undefined
+): BackendFailureDetails | undefined {
+  const expected = finiteRevision(data?.expectedRevision);
+  const current = finiteRevision(data?.currentRevision);
+  if (expected === undefined && current === undefined) return undefined;
+  return {
+    ...(expected === undefined ? {} : { expectedRevision: expected }),
+    ...(current === undefined ? {} : { currentRevision: current }),
+  };
+}
+
+function finiteRevision(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
 }
 
 function unauthenticatedReason(
