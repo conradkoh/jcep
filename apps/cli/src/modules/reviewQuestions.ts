@@ -1,5 +1,10 @@
 import { REVIEWS_MANAGE_PERMISSION } from '@workspace/backend/application/auth/permissions';
 import type { Questions } from '@workspace/backend/application/referenceOperatorContracts';
+import {
+  buddyEvaluationQuestionKeys,
+  jcFeedbackQuestionKeys,
+  jcReflectionQuestionKeys,
+} from '@workspace/backend/application/review/contract';
 
 import {
   invalidPayload,
@@ -12,31 +17,14 @@ import { detailLine, tableLines } from './referenceFormat';
 import { sanitizeInline } from '../core/terminalSafe';
 
 const SECTION_KEYS = ['buddyEvaluation', 'jcReflection', 'jcFeedback'] as const;
-const BUDDY_KEYS = [
-  'tasksParticipated',
-  'strengths',
-  'areasForImprovement',
-  'wordsOfEncouragement',
-] as const;
-const REFLECTION_KEYS = [
-  'activitiesParticipated',
-  'learningsFromJCEP',
-  'whatToDoDifferently',
-  'goalsForNextRotation',
-] as const;
-const FEEDBACK_KEYS = ['gratitudeToBuddy', 'programFeedback'] as const;
-
 type SectionKey = (typeof SECTION_KEYS)[number];
-type SectionSpec = {
-  buddyEvaluation: typeof BUDDY_KEYS;
-  jcReflection: typeof REFLECTION_KEYS;
-  jcFeedback: typeof FEEDBACK_KEYS;
-};
-const SECTION_FIELDS: SectionSpec = {
-  buddyEvaluation: BUDDY_KEYS,
-  jcReflection: REFLECTION_KEYS,
-  jcFeedback: FEEDBACK_KEYS,
-};
+
+/** Field order per section comes from the review contract, not from this module. */
+const SECTION_FIELDS = {
+  buddyEvaluation: buddyEvaluationQuestionKeys,
+  jcReflection: jcReflectionQuestionKeys,
+  jcFeedback: jcFeedbackQuestionKeys,
+} as const satisfies Record<SectionKey, readonly string[]>;
 
 function readSection<K extends SectionKey>(
   record: Record<string, unknown>,
