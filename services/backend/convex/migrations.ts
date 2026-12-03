@@ -1,7 +1,18 @@
 import { Migrations } from '@convex-dev/migrations';
+import type { MigrationFunctionReference, MigrationStatus } from '@convex-dev/migrations';
+import { getFunctionName } from 'convex/server';
 
 import { components, internal } from './_generated/api.js';
 import type { DataModel } from './_generated/dataModel.js';
+import { internalMutation, internalQuery } from './_generated/server.js';
+import type { MutationCtx } from './_generated/server.js';
+import {
+  candidateSeedCountsByBirthYear,
+  candidateSeedRows,
+  REFERENCE_SEED_KEY,
+  SEED_GROUPS,
+  type SeedGroup,
+} from './migrationData/auditedDataV1.js';
 
 export const migrations = new Migrations<DataModel>(components.migrations);
 
@@ -137,6 +148,121 @@ export const clearMisassignedBuddyOnReviewForms = migrations.define({
   },
 });
 
+// ========================================
+// Reference data bootstrap
+// ========================================
+
+/** Idempotent first row for an otherwise empty new table; must run before `runAll`. */
+export const ensureReferenceSeedAnchor = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const existing = await ctx.db
+      .query('referenceDataBootstrap')
+      .withIndex('by_key', (q) => q.eq('key', REFERENCE_SEED_KEY))
+      .first();
+    if (existing !== null) return null;
+    await ctx.db.insert('referenceDataBootstrap', {
+      key: REFERENCE_SEED_KEY,
+      completed: [],
+    });
+    return null;
+  },
+});
+
+/**
+ * Seeds every audited candidate in one transaction. The anchor marker makes the group a no-op on a
+ * rerun, so operator edits and deletions made after seeding survive both a rerun and a reset.
+ */
+export const seedCandidates = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('candidates')) return;
+    await seedCandidateGroup(ctx);
+    return { completed: [...anchor.completed, 'candidates'] };
+  },
+});
+
+export const SEED_GROUP_MIGRATIONS: Record<SeedGroup, MigrationFunctionReference> = {
+  candidates: internal.migrations.seedCandidates,
+};
+
+export const getReferenceSeedStatus = internalQuery({
+  args: {},
+  handler: async (
+    ctx
+  ): Promise<{ completed: SeedGroup[]; pending: SeedGroup[]; failed: SeedGroup[] }> => {
+    const anchor = await ctx.db
+      .query('referenceDataBootstrap')
+      .withIndex('by_key', (q) => q.eq('key', REFERENCE_SEED_KEY))
+      .first();
+    const completed = SEED_GROUPS.filter((group) => anchor?.completed.includes(group) ?? false);
+    const statuses = await migrations.getStatus(ctx, {
+      migrations: SEED_GROUPS.map((group) => SEED_GROUP_MIGRATIONS[group]),
+    });
+    const stateByName = new Map<string, MigrationStatus['state']>(
+      statuses.map((status): [string, MigrationStatus['state']] => [status.name, status.state])
+    );
+    const failed = SEED_GROUPS.filter((group) => {
+      const name = getFunctionName(SEED_GROUP_MIGRATIONS[group]);
+      const state = stateByName.get(name);
+      return state === 'failed' || state === 'canceled';
+    });
+    const pending = SEED_GROUPS.filter((group) => !completed.includes(group));
+    return { completed, pending, failed };
+  },
+});
+
+/** Accepts matching baseline rows, inserts missing ones, fails on anything else. Runs atomically. */
+// fallow-ignore-next-line complexity
+async function seedCandidateGroup(ctx: MutationCtx): Promise<void> {
+  for (const row of candidateSeedRows) {
+    const existing = await ctx.db
+      .query('programmeCandidates')
+      .withIndex('by_candidate_id', (q) => q.eq('candidateId', row.candidateId))
+      .first();
+    if (existing === null) {
+      await ctx.db.insert('programmeCandidates', {
+        candidateId: row.candidateId,
+        fullName: row.fullName,
+        birthYear: row.birthYear,
+        revision: 1,
+        deleted: false,
+      });
+      continue;
+    }
+    if (
+      existing.fullName !== row.fullName ||
+      existing.birthYear !== row.birthYear ||
+      existing.deleted
+    ) {
+      throw new Error(`Reference seed conflict for ${row.candidateId}`);
+    }
+  }
+  // Nothing outside the frozen snapshot may exist before the group completes.
+  const seeded = await ctx.db.query('programmeCandidates').take(candidateSeedRows.length + 1);
+  if (seeded.length !== candidateSeedRows.length) {
+    throw new Error('Reference seed found unexpected candidate rows');
+  }
+  for (const [birthYear, expectedCount] of candidateSeedCountsByBirthYear) {
+    const existing = await ctx.db
+      .query('programmeCandidateBatches')
+      .withIndex('by_birth_year', (q) => q.eq('birthYear', birthYear))
+      .first();
+    if (existing === null) {
+      await ctx.db.insert('programmeCandidateBatches', {
+        birthYear,
+        activeCount: expectedCount,
+      });
+      continue;
+    }
+    if (existing.activeCount !== expectedCount) {
+      throw new Error(`Reference seed count conflict for birth year ${birthYear}`);
+    }
+  }
+}
+
 export const runAll = migrations.runner([
   internal.migrations.unsetSessionExpiration,
   internal.migrations.setUserAccessLevelDefault,
@@ -145,4 +271,5 @@ export const runAll = migrations.runner([
   internal.migrations.backfillReviewFormRotationNumber,
   internal.migrations.verifyReviewFormRotationNumber,
   internal.migrations.clearMisassignedBuddyOnReviewForms,
+  internal.migrations.seedCandidates,
 ]);
