@@ -6,10 +6,10 @@
  */
 import { v } from 'convex/values';
 
-export const effectiveRoleKeys = ['standard_user', 'jcep_admin', 'system_admin'] as const;
+const effectiveRoleKeys = ['standard_user', 'jcep_admin', 'system_admin'] as const;
 export type EffectiveRole = (typeof effectiveRoleKeys)[number];
 
-export const userTypeKeys = ['full', 'anonymous'] as const;
+const userTypeKeys = ['full', 'anonymous'] as const;
 export type UserType = (typeof userTypeKeys)[number];
 
 /** Presets first, then user types — the order every catalogue reader returns. */

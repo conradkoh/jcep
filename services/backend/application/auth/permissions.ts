@@ -28,11 +28,8 @@ export const allPermissions = Object.keys(permissions) as Permission[];
 
 /** Configure authentication providers — use instead of checking roles in handlers. */
 export const AUTH_PROVIDER_MANAGE_PERMISSION = 'auth:provider:manage' as const satisfies Permission;
-// fallow-ignore-next-line unused-export
 export const REVIEWS_MANAGE_PERMISSION = 'reviews:manage' as const satisfies Permission;
-// fallow-ignore-next-line unused-export
 export const ROTATIONS_MANAGE_PERMISSION = 'rotations:manage' as const satisfies Permission;
-// fallow-ignore-next-line unused-export
 export const APPLICATIONS_MANAGE_PERMISSION = 'applications:manage' as const satisfies Permission;
 
 export const INVITES_MANAGE_PERMISSION = 'invites:manage' as const satisfies Permission;

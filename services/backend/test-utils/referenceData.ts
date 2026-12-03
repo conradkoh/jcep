@@ -5,6 +5,8 @@ import { convexTest } from 'convex-test';
 
 import { api, components, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
+import { SEED_GROUPS } from '../convex/migrationData/auditedDataV1';
+import { SEED_GROUP_MIGRATIONS } from '../convex/migrations';
 import schema from '../convex/schema';
 import { modules } from '../test.setup';
 
@@ -36,6 +38,32 @@ export async function reseedAuditedData(
   });
 }
 
+/** Anchor first, then every seed group in `SEED_GROUPS` order, exactly as `pnpm migrate` does. */
+export async function seedAllAuditedData(
+  t: ReturnType<typeof createReferenceTestConvex>
+): Promise<void> {
+  await t.mutation(internal.migrations.ensureReferenceSeedAnchor, {});
+  const migrations = SEED_GROUPS.map((group) => SEED_GROUP_MIGRATIONS[group]);
+  for (const migration of migrations) {
+    await t.run(async (ctx) => {
+      await runToCompletion(ctx, components.migrations, migration);
+    });
+  }
+}
+
+/** Restart every group from the beginning: the anchor marker makes each one an early return. */
+export async function reseedAllAuditedData(
+  t: ReturnType<typeof createReferenceTestConvex>
+): Promise<void> {
+  for (const group of SEED_GROUPS) {
+    await t.run(async (ctx) => {
+      await runToCompletion(ctx, components.migrations, SEED_GROUP_MIGRATIONS[group], {
+        cursor: null,
+      });
+    });
+  }
+}
+
 /** Login plus `jcep_admin` on a caller-owned instance. */
 export async function loginAsAdmin(
   t: ReturnType<typeof createReferenceTestConvex>
@@ -48,6 +76,20 @@ export async function loginAsAdmin(
   const userId = login.userId as Id<'users'>;
   await t.run(async (ctx) => {
     await ctx.db.patch('users', userId, { roleNames: ['jcep_admin'] });
+  });
+  return { sessionId, userId };
+}
+
+/** Login plus `system_admin` — the only role holding `settings:read` / `settings:write`. */
+export async function loginAsSystemAdmin(
+  t: ReturnType<typeof createReferenceTestConvex>
+): Promise<{ sessionId: SessionId; userId: Id<'users'> }> {
+  const sessionId = `reference-system-admin-${Date.now()}-${Math.random()}` as SessionId;
+  const login = await t.mutation(api.auth.loginAnon, { sessionId });
+  if (login.success !== true) throw new Error('Reference test login failed');
+  const userId = login.userId as Id<'users'>;
+  await t.run(async (ctx) => {
+    await ctx.db.patch('users', userId, { accessLevel: 'system_admin' });
   });
   return { sessionId, userId };
 }

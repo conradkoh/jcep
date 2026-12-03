@@ -2,9 +2,27 @@ import { ConvexError, v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { requireAuthenticatedPermission } from '../../application/auth';
+import { directoryLabelKeys, isDirectoryLabelKey } from '../../application/auth/directoryContract';
+import type {
+  DirectoryLabelKey,
+  EffectiveRole as EffectiveRoleKey,
+} from '../../application/auth/directoryContract';
+import {
+  SETTINGS_READ_PERMISSION,
+  SETTINGS_WRITE_PERMISSION,
+} from '../../application/auth/permissions';
+import type { DirectoryLabel } from '../../application/referenceOperatorContracts';
 import { getAuthUser } from '../../modules/auth/session';
 import type { Doc, Id } from '../_generated/dataModel';
-import { mutation, query, type MutationCtx } from '../_generated/server';
+import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import {
+  invalidReferenceInput,
+  referenceInUse,
+  referenceRowNotFound,
+  requireExpectedRevision,
+  requireReferenceRead,
+  requireReferenceWrite,
+} from '../utils/referenceWrites';
 
 /**
  * System User Role Management
@@ -21,7 +39,7 @@ const USERS_LIST = 'users:list' as const;
 const USERS_WRITE = 'users:write' as const;
 
 /** Effective role preset — maps to the built-in starter roles plus the JCEP fork role */
-export type EffectiveRole = 'standard_user' | 'jcep_admin' | 'system_admin';
+export type EffectiveRole = EffectiveRoleKey;
 
 export interface UserSummary {
   _id: Id<'users'>;
@@ -137,3 +155,104 @@ export const updateUserRoles = mutation({
     await ctx.db.patch('users', args.userId, presetToStorage(args.effectiveRole));
   },
 });
+
+const MAX_CONFIG_ROWS = 16;
+const MAX_LABEL_LENGTH = 128;
+
+/** Complete catalogue read: presets first, then user types, bounded. */
+export const listDirectoryLabels = query({
+  args: { ...SessionIdArg },
+  handler: async (ctx, args): Promise<DirectoryLabel[]> => {
+    await requireReferenceRead(ctx, args, SETTINGS_READ_PERMISSION);
+    const rows = await ctx.db.query('userDirectoryLabels').take(MAX_CONFIG_ROWS);
+    return rows
+      .sort((left, right) => keyOrder(left.key) - keyOrder(right.key))
+      .map(toDirectoryLabel);
+  },
+});
+
+export const getDirectoryLabel = query({
+  args: { ...SessionIdArg, key: v.string() },
+  handler: async (ctx, args): Promise<DirectoryLabel | null> => {
+    await requireReferenceRead(ctx, args, SETTINGS_READ_PERMISSION);
+    const row = await findLabel(ctx, args.key);
+    return row === null ? null : toDirectoryLabel(row);
+  },
+});
+
+export const createDirectoryLabel = mutation({
+  args: { ...SessionIdArg, key: v.string(), label: v.string() },
+  handler: async (ctx, args): Promise<DirectoryLabel> => {
+    await requireReferenceWrite(ctx, args, SETTINGS_WRITE_PERMISSION);
+    const key = requireDirectoryKey(args.key);
+    const label = validateLabel(args.label);
+    const existing = await findLabel(ctx, key);
+    if (existing !== null) {
+      if (existing.label === label) return toDirectoryLabel(existing);
+      throw new ConvexError({
+        code: 'CONFLICT',
+        message: 'Directory label already exists',
+        currentRevision: existing.revision,
+      });
+    }
+    await ctx.db.insert('userDirectoryLabels', { key, label, revision: 1 });
+    return { id: key, label, revision: 1 };
+  },
+});
+
+export const updateDirectoryLabel = mutation({
+  args: { ...SessionIdArg, key: v.string(), expectedRevision: v.number(), label: v.string() },
+  handler: async (ctx, args): Promise<DirectoryLabel> => {
+    await requireReferenceWrite(ctx, args, SETTINGS_WRITE_PERMISSION);
+    const key = requireDirectoryKey(args.key);
+    const existing = await findLabel(ctx, key);
+    if (existing === null) throw referenceRowNotFound('Directory label not found');
+    requireExpectedRevision(existing.revision, args.expectedRevision);
+    const label = validateLabel(args.label);
+    if (label === existing.label) return toDirectoryLabel(existing);
+    const revision = existing.revision + 1;
+    await ctx.db.patch('userDirectoryLabels', existing._id, { label, revision });
+    return { id: existing.key, label, revision };
+  },
+});
+
+/** Every directory key is required, so no label row can be deleted. */
+export const deleteDirectoryLabel = mutation({
+  args: { ...SessionIdArg, key: v.string(), expectedRevision: v.number() },
+  handler: async (ctx, args): Promise<never> => {
+    await requireReferenceWrite(ctx, args, SETTINGS_WRITE_PERMISSION);
+    requireDirectoryKey(args.key);
+    throw referenceInUse('Directory labels are required');
+  },
+});
+
+function keyOrder(key: DirectoryLabelKey): number {
+  return directoryLabelKeys.indexOf(key);
+}
+
+function requireDirectoryKey(value: string): DirectoryLabelKey {
+  if (!isDirectoryLabelKey(value)) throw invalidReferenceInput('Unknown directory key');
+  return value;
+}
+
+function validateLabel(value: string): string {
+  const label = value.trim();
+  if (label === '' || Array.from(label).length > MAX_LABEL_LENGTH) {
+    throw invalidReferenceInput('Invalid label');
+  }
+  return label;
+}
+
+async function findLabel(
+  ctx: QueryCtx | MutationCtx,
+  key: string
+): Promise<Doc<'userDirectoryLabels'> | null> {
+  return await ctx.db
+    .query('userDirectoryLabels')
+    .withIndex('by_key', (q) => q.eq('key', key as DirectoryLabelKey))
+    .first();
+}
+
+function toDirectoryLabel(doc: Doc<'userDirectoryLabels'>): DirectoryLabel {
+  return { id: doc.key, label: doc.label, revision: doc.revision };
+}

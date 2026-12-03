@@ -8,6 +8,8 @@
  * @module
  */
 
+import type * as ageGroups from "../ageGroups.js";
+import type * as anonymousNameWords from "../anonymousNameWords.js";
 import type * as appinfo from "../appinfo.js";
 import type * as attendance from "../attendance.js";
 import type * as auth from "../auth.js";
@@ -23,10 +25,12 @@ import type * as migrationData_auditedDataV1 from "../migrationData/auditedDataV
 import type * as migrations from "../migrations.js";
 import type * as presentations from "../presentations.js";
 import type * as programmeAdministration from "../programmeAdministration.js";
+import type * as programmeSchedule from "../programmeSchedule.js";
 import type * as reviewForms from "../reviewForms.js";
 import type * as rotations from "../rotations.js";
 import type * as serviceDesk from "../serviceDesk.js";
 import type * as sessions from "../sessions.js";
+import type * as signupSettings from "../signupSettings.js";
 import type * as system_auth_google from "../system/auth/google.js";
 import type * as system_invites from "../system/invites.js";
 import type * as system_users from "../system/users.js";
@@ -41,6 +45,8 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  ageGroups: typeof ageGroups;
+  anonymousNameWords: typeof anonymousNameWords;
   appinfo: typeof appinfo;
   attendance: typeof attendance;
   auth: typeof auth;
@@ -56,10 +62,12 @@ declare const fullApi: ApiFromModules<{
   migrations: typeof migrations;
   presentations: typeof presentations;
   programmeAdministration: typeof programmeAdministration;
+  programmeSchedule: typeof programmeSchedule;
   reviewForms: typeof reviewForms;
   rotations: typeof rotations;
   serviceDesk: typeof serviceDesk;
   sessions: typeof sessions;
+  signupSettings: typeof signupSettings;
   "system/auth/google": typeof system_auth_google;
   "system/invites": typeof system_invites;
   "system/users": typeof system_users;

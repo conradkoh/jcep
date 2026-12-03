@@ -20,10 +20,3 @@ export const ageGroupValidator = v.union(
 export function isAgeGroup(value: string): value is AgeGroup {
   return (ageGroupCodes as readonly string[]).includes(value);
 }
-
-/** Presentation projection: the review label plus the context-specific application description. */
-export interface AgeGroupPresentation {
-  code: AgeGroup;
-  reviewLabel: string;
-  applicationDescription: string;
-}

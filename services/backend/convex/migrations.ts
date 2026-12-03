@@ -2,15 +2,22 @@ import { Migrations } from '@convex-dev/migrations';
 import type { MigrationFunctionReference, MigrationStatus } from '@convex-dev/migrations';
 import { getFunctionName } from 'convex/server';
 
+import { sameSignupMethods } from '../config/signupMethods';
 import { components, internal } from './_generated/api.js';
-import type { DataModel } from './_generated/dataModel.js';
+import type { DataModel, Doc } from './_generated/dataModel.js';
 import { internalMutation, internalQuery } from './_generated/server.js';
 import type { MutationCtx } from './_generated/server.js';
 import {
+  ageGroupOptionSeedRows,
+  anonymousNameWordSeedRows,
   candidateSeedCountsByBirthYear,
   candidateSeedRows,
+  directoryLabelSeedRows,
+  FALLBACK_APP_VERSION,
+  programmeScheduleSeed,
   REFERENCE_SEED_KEY,
   SEED_GROUPS,
+  signupSettingsSeedMethods,
   type SeedGroup,
 } from './migrationData/auditedDataV1.js';
 
@@ -184,8 +191,80 @@ export const seedCandidates = migrations.define({
   },
 });
 
+export const seedAgeGroupOptions = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('age-groups')) return;
+    await seedAgeGroupOptionGroup(ctx);
+    return { completed: [...anchor.completed, 'age-groups'] };
+  },
+});
+
+export const seedDirectoryLabels = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('directory-labels')) return;
+    await seedDirectoryLabelGroup(ctx);
+    return { completed: [...anchor.completed, 'directory-labels'] };
+  },
+});
+
+export const seedAnonymousNameWords = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('anonymous-name-words')) return;
+    await seedAnonymousNameWordGroup(ctx);
+    return { completed: [...anchor.completed, 'anonymous-name-words'] };
+  },
+});
+
+export const seedSignupSettings = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('signup-settings')) return;
+    await seedSignupSettingsGroup(ctx);
+    return { completed: [...anchor.completed, 'signup-settings'] };
+  },
+});
+
+export const seedProgrammeSchedule = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('programme-schedule')) return;
+    await seedProgrammeScheduleGroup(ctx);
+    return { completed: [...anchor.completed, 'programme-schedule'] };
+  },
+});
+
+export const seedAppVersion = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('app-version')) return;
+    await seedAppVersionGroup(ctx);
+    return { completed: [...anchor.completed, 'app-version'] };
+  },
+});
+
 export const SEED_GROUP_MIGRATIONS: Record<SeedGroup, MigrationFunctionReference> = {
   candidates: internal.migrations.seedCandidates,
+  'age-groups': internal.migrations.seedAgeGroupOptions,
+  'directory-labels': internal.migrations.seedDirectoryLabels,
+  'anonymous-name-words': internal.migrations.seedAnonymousNameWords,
+  'signup-settings': internal.migrations.seedSignupSettings,
+  'programme-schedule': internal.migrations.seedProgrammeSchedule,
+  'app-version': internal.migrations.seedAppVersion,
 };
 
 export const getReferenceSeedStatus = internalQuery({
@@ -263,6 +342,220 @@ async function seedCandidateGroup(ctx: MutationCtx): Promise<void> {
   }
 }
 
+/** Seed one fixed catalogue atomically; matching rows are accepted and anything else fails. */
+async function seedAgeGroupOptionGroup(ctx: MutationCtx): Promise<void> {
+  for (const row of ageGroupOptionSeedRows) {
+    await seedAgeGroupOptionRow(ctx, row);
+  }
+  const seeded = await ctx.db.query('ageGroupOptions').take(ageGroupOptionSeedRows.length + 1);
+  if (seeded.length !== ageGroupOptionSeedRows.length) {
+    throw new Error('Reference seed found unexpected age group rows');
+  }
+}
+
+async function seedAgeGroupOptionRow(
+  ctx: MutationCtx,
+  row: (typeof ageGroupOptionSeedRows)[number]
+): Promise<void> {
+  const existing = await ctx.db
+    .query('ageGroupOptions')
+    .withIndex('by_code', (q) => q.eq('code', row.code))
+    .first();
+  if (existing === null) {
+    await ctx.db.insert('ageGroupOptions', {
+      code: row.code,
+      reviewLabel: row.reviewLabel,
+      applicationDescriptionOverride: row.applicationDescriptionOverride ?? undefined,
+      revision: 1,
+    });
+    return;
+  }
+  if (!matchesAgeGroupOption(existing, row)) {
+    throw new Error(`Reference seed conflict for age group ${row.code}`);
+  }
+}
+
+function matchesAgeGroupOption(
+  existing: { reviewLabel: string; applicationDescriptionOverride?: string },
+  row: (typeof ageGroupOptionSeedRows)[number]
+): boolean {
+  return (
+    existing.reviewLabel === row.reviewLabel &&
+    (existing.applicationDescriptionOverride ?? null) === row.applicationDescriptionOverride
+  );
+}
+
+/** Seed one fixed catalogue atomically; matching rows are accepted and anything else fails. */
+async function seedDirectoryLabelGroup(ctx: MutationCtx): Promise<void> {
+  for (const row of directoryLabelSeedRows) {
+    await seedDirectoryLabelRow(ctx, row);
+  }
+  const seeded = await ctx.db.query('userDirectoryLabels').take(directoryLabelSeedRows.length + 1);
+  if (seeded.length !== directoryLabelSeedRows.length) {
+    throw new Error('Reference seed found unexpected directory label rows');
+  }
+}
+
+async function seedDirectoryLabelRow(
+  ctx: MutationCtx,
+  row: (typeof directoryLabelSeedRows)[number]
+): Promise<void> {
+  const existing = await ctx.db
+    .query('userDirectoryLabels')
+    .withIndex('by_key', (q) => q.eq('key', row.key))
+    .first();
+  if (existing === null) {
+    await ctx.db.insert('userDirectoryLabels', { key: row.key, label: row.label, revision: 1 });
+    return;
+  }
+  if (existing.label !== row.label) {
+    throw new Error(`Reference seed conflict for directory label ${row.key}`);
+  }
+}
+
+/** Seed one fixed lexicon atomically; matching rows are accepted and anything else fails. */
+async function seedAnonymousNameWordGroup(ctx: MutationCtx): Promise<void> {
+  for (const row of anonymousNameWordSeedRows) {
+    await seedAnonymousNameWordRow(ctx, row);
+  }
+  const seeded = await ctx.db
+    .query('anonymousNameWords')
+    .take(anonymousNameWordSeedRows.length + 1);
+  if (seeded.length !== anonymousNameWordSeedRows.length) {
+    throw new Error('Reference seed found unexpected word rows');
+  }
+}
+
+async function seedAnonymousNameWordRow(
+  ctx: MutationCtx,
+  row: (typeof anonymousNameWordSeedRows)[number]
+): Promise<void> {
+  const existing = await ctx.db
+    .query('anonymousNameWords')
+    .withIndex('by_key', (q) => q.eq('key', row.key))
+    .first();
+  if (existing === null) {
+    await ctx.db.insert('anonymousNameWords', {
+      key: row.key,
+      kind: row.kind,
+      word: row.word,
+      revision: 1,
+      deleted: false,
+    });
+    return;
+  }
+  if (!matchesAnonymousWord(existing, row)) {
+    throw new Error(`Reference seed conflict for word ${row.key}`);
+  }
+}
+
+function matchesAnonymousWord(
+  existing: { kind: 'adjective' | 'noun'; word: string; deleted: boolean },
+  row: (typeof anonymousNameWordSeedRows)[number]
+): boolean {
+  return existing.kind === row.kind && existing.word === row.word && !existing.deleted;
+}
+
+/** Seed the signup policy singleton; array order is not part of the comparison. */
+async function seedSignupSettingsGroup(ctx: MutationCtx): Promise<void> {
+  const existing = await ctx.db
+    .query('signupSettings')
+    .withIndex('by_key', (q) => q.eq('key', 'signup'))
+    .first();
+  if (existing === null) {
+    await ctx.db.insert('signupSettings', {
+      key: 'signup',
+      allowedMethods: [...signupSettingsSeedMethods],
+      revision: 1,
+    });
+  } else if (!sameSignupMethods(existing.allowedMethods, signupSettingsSeedMethods)) {
+    throw new Error('Reference seed conflict for signup settings');
+  }
+  const seeded = await ctx.db
+    .query('signupSettings')
+    .withIndex('by_key', (q) => q.eq('key', 'signup'))
+    .take(2);
+  if (seeded.length !== 1) throw new Error('Reference seed found duplicate signup rows');
+}
+
+/** Seed the schedule singleton, preserving an operator-identical row. */
+async function seedProgrammeScheduleGroup(ctx: MutationCtx): Promise<void> {
+  const existing = await ctx.db
+    .query('programmeSchedule')
+    .withIndex('by_key', (q) => q.eq('key', programmeScheduleSeed.key))
+    .first();
+  if (existing === null) {
+    await ctx.db.insert('programmeSchedule', {
+      key: programmeScheduleSeed.key,
+      url: programmeScheduleSeed.url,
+      title: programmeScheduleSeed.title,
+      description: programmeScheduleSeed.description,
+      revision: 1,
+    });
+  } else if (!matchesProgrammeSchedule(existing)) {
+    throw new Error('Reference seed conflict for programme schedule');
+  }
+  const seeded = await ctx.db
+    .query('programmeSchedule')
+    .withIndex('by_key', (q) => q.eq('key', programmeScheduleSeed.key))
+    .take(2);
+  if (seeded.length !== 1) throw new Error('Reference seed found duplicate schedule rows');
+}
+
+function matchesProgrammeSchedule(existing: {
+  url: string;
+  title: string;
+  description: string;
+}): boolean {
+  return (
+    existing.url === programmeScheduleSeed.url &&
+    existing.title === programmeScheduleSeed.title &&
+    existing.description === programmeScheduleSeed.description
+  );
+}
+
+/**
+ * Adopts the row the legacy `first()` lookup reads, so `appinfo.get` keeps returning the same
+ * value. A keyed version row wins; other pre-existing rows keep their data and stay inert.
+ */
+async function seedAppVersionGroup(ctx: MutationCtx): Promise<void> {
+  const keyed = await ctx.db
+    .query('appInfo')
+    .withIndex('by_key', (q) => q.eq('key', 'version'))
+    .take(2);
+  if (keyed.length > 1) throw new Error('Reference seed found duplicate app version rows');
+  if (keyed.length === 1) {
+    requireNonEmptyVersion(keyed[0]);
+    return; // an effective version already exists: preserve it and the rest of the table
+  }
+  await adoptLegacyVersionRow(ctx);
+}
+
+function requireNonEmptyVersion(row: Doc<'appInfo'> | undefined): void {
+  if ((row?.latestVersion ?? '').trim() === '') {
+    throw new Error('Reference seed found an empty app version');
+  }
+}
+
+async function adoptLegacyVersionRow(ctx: MutationCtx): Promise<void> {
+  const earliest = (await ctx.db.query('appInfo').take(1))[0];
+  if (earliest === undefined) {
+    await ctx.db.insert('appInfo', {
+      key: 'version',
+      latestVersion: FALLBACK_APP_VERSION,
+      revision: 1,
+    });
+    return;
+  }
+  const version =
+    earliest.latestVersion.trim() === '' ? FALLBACK_APP_VERSION : earliest.latestVersion;
+  await ctx.db.patch('appInfo', earliest._id, {
+    key: 'version',
+    revision: earliest.revision ?? 1,
+    latestVersion: version,
+  });
+}
+
 export const runAll = migrations.runner([
   internal.migrations.unsetSessionExpiration,
   internal.migrations.setUserAccessLevelDefault,
@@ -272,4 +565,10 @@ export const runAll = migrations.runner([
   internal.migrations.verifyReviewFormRotationNumber,
   internal.migrations.clearMisassignedBuddyOnReviewForms,
   internal.migrations.seedCandidates,
+  internal.migrations.seedAgeGroupOptions,
+  internal.migrations.seedDirectoryLabels,
+  internal.migrations.seedAnonymousNameWords,
+  internal.migrations.seedSignupSettings,
+  internal.migrations.seedProgrammeSchedule,
+  internal.migrations.seedAppVersion,
 ]);

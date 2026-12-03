@@ -2,6 +2,8 @@ import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
 import { REFERENCE_SEED_KEY } from './migrationData/auditedDataV1';
+import { directoryLabelKeyValidator } from '../application/auth/directoryContract';
+import { ageGroupValidator } from '../application/programme/ageGroups';
 
 /**
  * Database schema definition for the application.
@@ -511,6 +513,60 @@ export default defineSchema({
     birthYear: v.number(),
     activeCount: v.number(),
   }).index('by_birth_year', ['birthYear']),
+
+  /**
+   * Age-group display catalogue — one row per protocol code (design A4/A5, C1).
+   * `applicationDescriptionOverride` carries the context-specific RK spelling; absent = use the
+   * review label. Read by the reference CLI; web readers switch over at cutover.
+   */
+  ageGroupOptions: defineTable({
+    code: ageGroupValidator,
+    reviewLabel: v.string(),
+    applicationDescriptionOverride: v.optional(v.string()),
+    revision: v.number(),
+  }).index('by_code', ['code']),
+
+  /**
+   * Directory display labels — three effective-role presets then two user types (design A7).
+   */
+  userDirectoryLabels: defineTable({
+    key: directoryLabelKeyValidator,
+    label: v.string(),
+    revision: v.number(),
+  }).index('by_key', ['key']),
+
+  /**
+   * Anonymous-name lexicon (design A10). Keys are `adjective:001`…`noun:015`; new words get
+   * operator-assigned keys. Soft-deleted rows keep their key so ids never recycle.
+   */
+  anonymousNameWords: defineTable({
+    key: v.string(),
+    kind: v.union(v.literal('adjective'), v.literal('noun')),
+    word: v.string(),
+    revision: v.number(),
+    deleted: v.boolean(),
+  })
+    .index('by_key', ['key'])
+    .index('by_kind_active', ['kind', 'deleted', 'key'])
+    .index('by_active_key', ['deleted', 'key']),
+
+  /**
+   * Allowed signup policy singleton (design A11). An empty array deliberately disables signup.
+   */
+  signupSettings: defineTable({
+    key: v.literal('signup'),
+    allowedMethods: v.array(v.union(v.literal('self'), v.literal('invite'))),
+    revision: v.number(),
+  }).index('by_key', ['key']),
+
+  /** Programme schedule metadata singleton (design A12/A13). Google Sheets owns the contents. */
+  programmeSchedule: defineTable({
+    key: v.literal('schedule'),
+    url: v.string(),
+    title: v.string(),
+    description: v.string(),
+    revision: v.number(),
+  }).index('by_key', ['key']),
 
   /**
    * Migration bootstrap anchor: one row per frozen reference snapshot.

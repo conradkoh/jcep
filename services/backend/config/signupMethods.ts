@@ -26,6 +26,13 @@ export function normalizeSignupMethods(methods: readonly SignupMethod[]): Signup
   return SIGNUP_METHODS.filter((method) => unique.has(method));
 }
 
+/** Order-insensitive set equality over the two supported signup tokens. */
+export function sameSignupMethods(left: readonly string[], right: readonly string[]): boolean {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  return leftSet.size === rightSet.size && [...leftSet].every((method) => rightSet.has(method));
+}
+
 export function isSignupAllowed(
   methods: readonly SignupMethod[] = getAllowedSignupMethods()
 ): boolean {
