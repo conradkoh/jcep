@@ -18,6 +18,7 @@ export interface HarnessOptions {
   backend?: JcepBackend;
   credentials?: FakeCredentialStore;
   clock?: FakeClock;
+  inputFiles?: Record<string, string>;
 }
 
 export interface BackendCall {
@@ -35,6 +36,7 @@ export interface HarnessResult {
   credentialCalls: CredentialCall[];
   credentials: FakeCredentialStore;
   resolveDeploymentCalls: Target[];
+  inputReadCalls: string[];
 }
 
 /** Runs the real dispatcher against fakes and returns everything a test asserts on. */
@@ -49,6 +51,7 @@ export async function runCli(
   const backendCalls: BackendCall[] = [];
   const createBackendCalls: Deployment[] = [];
   const resolveDeploymentCalls: Target[] = [];
+  const inputReadCalls: string[] = [];
 
   const record = <T>(method: string, args: unknown[], work: () => Promise<T>): Promise<T> => {
     backendCalls.push({ method, args });
@@ -97,6 +100,21 @@ export async function runCli(
         if (delegate === undefined) throw unexpected('unarchiveApplication');
         return delegate.unarchiveApplication(sessionId, applicationId);
       }),
+    listReference: (sessionId, resource, input) =>
+      record('listReference', [sessionId, resource, input], () => {
+        if (delegate === undefined) throw unexpected('listReference');
+        return delegate.listReference(sessionId, resource, input);
+      }),
+    getReference: (sessionId, resource, id) =>
+      record('getReference', [sessionId, resource, id], () => {
+        if (delegate === undefined) throw unexpected('getReference');
+        return delegate.getReference(sessionId, resource, id);
+      }),
+    writeReference: (sessionId, resource, input) =>
+      record('writeReference', [sessionId, resource, input], () => {
+        if (delegate === undefined) throw unexpected('writeReference');
+        return delegate.writeReference(sessionId, resource, input);
+      }),
   };
 
   let terminal = createFakeTerminal({ stdinIsTTY: options.stdinIsTTY, inputs: options.inputs });
@@ -122,6 +140,12 @@ export async function runCli(
       return terminal;
     },
     clock,
+    readInput: async (path) => {
+      inputReadCalls.push(path);
+      const text = options.inputFiles?.[path];
+      if (text === undefined) throw new Error(`no input file mapped: ${path}`);
+      return text;
+    },
   };
 
   const exitCode = await run(argv, deps);
@@ -135,5 +159,6 @@ export async function runCli(
     credentialCalls: credentials.calls,
     credentials,
     resolveDeploymentCalls,
+    inputReadCalls,
   };
 }

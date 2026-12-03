@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { moduleHelp, rootHelp } from './help';
 import { fixtureModule, secondFixtureModule } from '../../tests/support/fixtureModule';
+import { MODULES } from '../modules/index';
 
 describe('rootHelp', () => {
   it('renders the fixed root help byte for byte when no modules are registered', () => {
@@ -21,6 +22,21 @@ describe('rootHelp', () => {
       '',
       'Run "pnpm jcep <module> --help" for a module\'s commands.',
     ]);
+  });
+
+  it('lists the production reference module after applications and nothing else', () => {
+    expect(MODULES.map((module) => module.name)).toEqual([
+      'auth',
+      'applications',
+      'programme-candidates',
+    ]);
+    const lines = rootHelp(MODULES);
+    const applicationsIndex = lines.indexOf(
+      '  applications    List, show, count, archive, and unarchive applications.'
+    );
+    expect(lines[applicationsIndex + 1]).toBe(
+      '  programme-candidates List, show, create, update, and delete programme candidates.'
+    );
   });
 
   it('lists registered modules between the intro and the global options', () => {

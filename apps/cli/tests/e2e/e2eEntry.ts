@@ -6,6 +6,7 @@ import {
   createFileCredentialStore,
   defaultCredentialsDir,
 } from '../../src/adapters/fileCredentialStore';
+import { readInputFile } from '../../src/adapters/inputFile';
 import { createNodeTerminal } from '../../src/adapters/nodeTerminal';
 import { systemClock } from '../../src/adapters/systemClock';
 import { run } from '../../src/core/run';
@@ -53,6 +54,7 @@ const deps: CliDeps = {
   credentials: createFileCredentialStore({ dir: defaultCredentialsDir(process.env, homedir()) }),
   createTerminal: createNodeTerminal,
   clock: systemClock,
+  readInput: readInputFile,
 };
 
 process.exitCode = await run(process.argv.slice(2), deps);

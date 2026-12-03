@@ -26,7 +26,11 @@ const MODULE_HELP = [
 
 describe('applications module registration', () => {
   it('registers applications after auth', () => {
-    expect(MODULES.map((module) => module.name)).toEqual(['auth', 'applications']);
+    expect(MODULES.map((module) => module.name)).toEqual([
+      'auth',
+      'applications',
+      'programme-candidates',
+    ]);
   });
 
   it('reproduces the module help screen', () => {

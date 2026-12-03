@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { sampleApplications } from '../support/applicationFixtures';
 import { createEmptyFakeState } from '../support/fakeBackend';
-import type { FakeIdentity, FakeServerState } from '../support/fakeBackend';
+import type { FakeCandidate, FakeIdentity, FakeServerState } from '../support/fakeBackend';
 
 export { ACTIVE_2025_ID, ACTIVE_2026_ID, ARCHIVED_2025_ID } from '../support/applicationFixtures';
 
@@ -19,11 +19,21 @@ export const E2E_IDENTITY: FakeIdentity = {
   permissions: ['applications:manage'],
 };
 
+export function e2eCandidates(): FakeCandidate[] {
+  return [
+    { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1, deleted: false },
+    { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1, deleted: false },
+    { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1, deleted: false },
+  ];
+}
+
 export function e2eServerState(): FakeServerState {
   return {
     ...createEmptyFakeState(),
     codes: { [E2E_PLAIN_CODE]: { outcome: 'grant', identity: E2E_IDENTITY } },
     applications: sampleApplications(),
+    candidates: e2eCandidates(),
+    referenceWritesEnabled: true,
   };
 }
 

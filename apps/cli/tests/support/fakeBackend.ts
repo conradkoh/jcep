@@ -1,3 +1,14 @@
+import { jcepBatchYearToBirthYear } from '@workspace/backend/application/programme/candidateBatches';
+import type {
+  ListInput,
+  ListResult,
+  Resource,
+  RowMap,
+  WritableResource,
+  WriteInput,
+  WriteResult,
+} from '@workspace/backend/application/referenceOperatorContracts';
+
 import type {
   AgeGroup,
   ApplicationRecord,
@@ -9,6 +20,8 @@ import type {
 } from '../../src/ports/JcepBackend';
 import { BackendError } from '../../src/ports/JcepBackend';
 
+const REFERENCE_PAGE_SIZE = 50;
+
 export type FakeBackendMethod =
   | 'getState'
   | 'verifyLoginCode'
@@ -17,7 +30,10 @@ export type FakeBackendMethod =
   | 'getApplication'
   | 'getApplicationsCountByYear'
   | 'archiveApplication'
-  | 'unarchiveApplication';
+  | 'unarchiveApplication'
+  | 'listReference'
+  | 'getReference'
+  | 'writeReference';
 
 export interface FakeIdentity {
   userId: string;
@@ -52,11 +68,21 @@ export interface FakeApplication {
   userId: string | null;
 }
 
+export interface FakeCandidate {
+  id: string;
+  fullName: string;
+  birthYear: number;
+  revision: number;
+  deleted: boolean;
+}
+
 /** The server state a real deployment would hold. Serialisable so the spawned e2e can persist it. */
 export interface FakeServerState {
   sessions: Record<string, FakeIdentity>;
   codes: Record<string, FakeLoginCode>;
   applications: FakeApplication[];
+  candidates: FakeCandidate[];
+  referenceWritesEnabled: boolean;
   unknownSessionReason: 'session_not_found' | 'session_deauthorized' | 'user_not_found';
 }
 
@@ -80,7 +106,14 @@ export interface FakeBackendOptions {
 export const DEFAULT_FAKE_NOW = 1_800_000_000_000;
 
 export function createEmptyFakeState(): FakeServerState {
-  return { sessions: {}, codes: {}, applications: [], unknownSessionReason: 'session_not_found' };
+  return {
+    sessions: {},
+    codes: {},
+    applications: [],
+    candidates: [],
+    referenceWritesEnabled: true,
+    unknownSessionReason: 'session_not_found',
+  };
 }
 
 export function parseFakeServerState(text: string): FakeServerState {
@@ -91,6 +124,8 @@ export function parseFakeServerState(text: string): FakeServerState {
     sessions: parsed.sessions ?? empty.sessions,
     codes: parsed.codes ?? empty.codes,
     applications: parsed.applications ?? empty.applications,
+    candidates: parsed.candidates ?? empty.candidates,
+    referenceWritesEnabled: parsed.referenceWritesEnabled ?? empty.referenceWritesEnabled,
     unknownSessionReason: parsed.unknownSessionReason ?? empty.unknownSessionReason,
   };
 }
@@ -145,6 +180,124 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     archivedBy: application.archivedBy,
     userId: application.userId,
   });
+
+  const toCandidateRow = (candidate: FakeCandidate): RowMap['programme-candidates'] => ({
+    id: candidate.id,
+    fullName: candidate.fullName,
+    birthYear: candidate.birthYear,
+    revision: candidate.revision,
+  });
+
+  const compareDescendingId = (left: string, right: string): number => {
+    if (left === right) return 0;
+    return left < right ? 1 : -1;
+  };
+
+  const listReferenceFor = async (
+    sessionId: string,
+    resource: Resource,
+    input: ListInput<Resource>
+  ): Promise<ListResult<Resource>> => {
+    record('listReference', [sessionId, resource, input]);
+    requireIdentity(sessionId);
+    if (resource !== 'programme-candidates') throw new BackendError('function_error');
+    const specific = input as ListInput<'programme-candidates'>;
+    const rows = state.candidates
+      .filter(
+        (candidate) =>
+          !candidate.deleted &&
+          (specific.batchYear === undefined ||
+            candidate.birthYear === jcepBatchYearToBirthYear(specific.batchYear))
+      )
+      .sort(
+        (left, right) => right.birthYear - left.birthYear || compareDescendingId(left.id, right.id)
+      );
+    const start = specific.cursor === null ? 0 : Number(specific.cursor);
+    if (!Number.isInteger(start) || start < 0) throw new BackendError('function_error');
+    const end = Math.min(start + REFERENCE_PAGE_SIZE, rows.length);
+    return {
+      items: rows.slice(start, end).map(toCandidateRow),
+      nextCursor: end < rows.length ? String(end) : null,
+    };
+  };
+
+  const getReferenceFor = async (
+    sessionId: string,
+    resource: Resource,
+    id: string
+  ): Promise<RowMap[Resource] | null> => {
+    record('getReference', [sessionId, resource, id]);
+    requireIdentity(sessionId);
+    if (resource !== 'programme-candidates') throw new BackendError('function_error');
+    const found = state.candidates.find((candidate) => candidate.id === id && !candidate.deleted);
+    return found === undefined ? null : toCandidateRow(found);
+  };
+
+  const writeReferenceFor = async (
+    sessionId: string,
+    resource: WritableResource,
+    input: WriteInput<WritableResource>
+  ): Promise<WriteResult<WritableResource>> => {
+    record('writeReference', [sessionId, resource, input]);
+    requireIdentity(sessionId);
+    if (resource !== 'programme-candidates') throw new BackendError('function_error');
+    if (!state.referenceWritesEnabled) throw new BackendError('write_disabled');
+    return writeCandidate(input as WriteInput<'programme-candidates'>);
+  };
+
+  const writeCandidate = (
+    input: WriteInput<'programme-candidates'>
+  ): RowMap['programme-candidates'] | WriteResult<'programme-candidates'> => {
+    const existing = state.candidates.find((candidate) => candidate.id === input.id);
+    switch (input.operation) {
+      case 'create': {
+        if (existing !== undefined) {
+          if (
+            !existing.deleted &&
+            existing.fullName === input.value.fullName &&
+            existing.birthYear === input.value.birthYear
+          ) {
+            return toCandidateRow(existing);
+          }
+          throw new BackendError('conflict', {
+            details: { currentRevision: existing.revision },
+          });
+        }
+        const created: FakeCandidate = {
+          id: input.id,
+          fullName: input.value.fullName,
+          birthYear: input.value.birthYear,
+          revision: 1,
+          deleted: false,
+        };
+        state.candidates.push(created);
+        return toCandidateRow(created);
+      }
+      case 'update': {
+        if (existing === undefined || existing.deleted) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        const fullName = input.value.fullName ?? existing.fullName;
+        const birthYear = input.value.birthYear ?? existing.birthYear;
+        if (fullName === existing.fullName && birthYear === existing.birthYear) {
+          return toCandidateRow(existing);
+        }
+        existing.fullName = fullName;
+        existing.birthYear = birthYear;
+        existing.revision += 1;
+        return toCandidateRow(existing);
+      }
+      case 'delete': {
+        if (existing === undefined) throw new BackendError('not_found');
+        requireRevision(existing.revision, input.expectedRevision);
+        if (existing.deleted) {
+          return { id: existing.id, deleted: true, revision: existing.revision };
+        }
+        existing.deleted = true;
+        existing.revision += 1;
+        return { id: existing.id, deleted: true, revision: existing.revision };
+      }
+    }
+  };
 
   return {
     state,
@@ -234,7 +387,17 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
       application.archivedAt = null;
       application.archivedBy = null;
     },
+    listReference: listReferenceFor as JcepBackend['listReference'],
+    getReference: getReferenceFor as JcepBackend['getReference'],
+    writeReference: writeReferenceFor as JcepBackend['writeReference'],
   };
+}
+
+function requireRevision(current: number, expected: number): void {
+  if (current === expected) return;
+  throw new BackendError('conflict', {
+    details: { expectedRevision: expected, currentRevision: current },
+  });
 }
 
 function normaliseCode(code: string): string {

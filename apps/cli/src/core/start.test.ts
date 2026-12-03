@@ -49,6 +49,9 @@ function depsFor(options: {
     credentials: createFakeCredentialStore(),
     createTerminal: () => options.terminal,
     clock: createFakeClock(),
+    readInput: async () => {
+      throw new Error('readInput must not be called');
+    },
   };
 }
 
