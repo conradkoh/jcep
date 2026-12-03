@@ -20,6 +20,7 @@ export const SEED_GROUPS = [
   'signup-settings',
   'programme-schedule',
   'app-version',
+  'review-questions',
 ] as const;
 export type SeedGroup = (typeof SEED_GROUPS)[number];
 
@@ -159,6 +160,35 @@ export const programmeScheduleSeed = {
   url: 'https://docs.google.com/spreadsheets/d/1oCii9CYZiTNhEi9IEkRD_40eTTzl4EAuyJPR9aBnZKI/edit?usp=drivesdk',
   title: 'JCEP 2026 Schedule',
   description: 'View the programme schedule and important dates',
+} as const;
+
+/**
+ * Copied verbatim from `apps/webapp/src/modules/review/components/v1/formQuestions.ts` at
+ * e9d167d: ten prompts, exact punctuation and order (design A3).
+ */
+export const reviewQuestionBankSeed = {
+  schemaVersion: 1,
+  generation: 1,
+  content: {
+    buddyEvaluation: {
+      tasksParticipated: 'What were some tasks that the Junior Commander participated in?',
+      strengths:
+        "What are some of the Junior Commander's strengths, and which areas did they perform well in?",
+      areasForImprovement: 'What are some areas of improvement for the Junior Commander?',
+      wordsOfEncouragement: 'Any words of encouragement for the Junior Commander?',
+    },
+    jcReflection: {
+      activitiesParticipated: 'What were some activities that you participated in?',
+      learningsFromJCEP: 'What have you learned in your experience during the JCEP?',
+      whatToDoDifferently: 'Is there anything you would have done differently in this rotation?',
+      goalsForNextRotation:
+        'What are some things you would do differently in your next rotation? Any areas that you need encouragement in / prayer for?',
+    },
+    jcFeedback: {
+      gratitudeToBuddy: 'Any words of encouragement / gratitude to your buddy? :)',
+      programFeedback: 'Any feedback for the JCEP programme?',
+    },
+  },
 } as const;
 
 /** The literal the legacy `appinfo.get` query used when no `appInfo` row had a version. */

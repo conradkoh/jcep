@@ -6,6 +6,7 @@
  * no data registry, no domain calls belong here.
  */
 import type { EffectiveRole, UserType } from './auth/directoryContract';
+import type { Lifecycle } from './lifecycle';
 import type { AgeGroup } from './programme/ageGroups';
 import type { SignupMethod } from '../config/signupMethods';
 
@@ -62,6 +63,32 @@ export interface AppVersion {
   id: 'version';
   version: string;
   revision: RowRevision;
+}
+
+export interface Questions {
+  buddyEvaluation: {
+    tasksParticipated: string;
+    strengths: string;
+    areasForImprovement: string;
+    wordsOfEncouragement: string;
+  };
+  jcReflection: {
+    activitiesParticipated: string;
+    learningsFromJCEP: string;
+    whatToDoDifferently: string;
+    goalsForNextRotation: string;
+  };
+  jcFeedback: { gratitudeToBuddy: string; programFeedback: string };
+}
+
+export interface QuestionBank {
+  /** `schemaVersion:generation`, e.g. `1:1`. */
+  id: string;
+  schemaVersion: number;
+  generation: number;
+  state: Lifecycle;
+  revision: RowRevision;
+  content: Questions;
 }
 
 /** One entry per operator resource. Later packages add keys; the generic surface stays fixed. */

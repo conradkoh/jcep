@@ -16,6 +16,7 @@ import {
   FALLBACK_APP_VERSION,
   programmeScheduleSeed,
   REFERENCE_SEED_KEY,
+  reviewQuestionBankSeed,
   SEED_GROUPS,
   signupSettingsSeedMethods,
   type SeedGroup,
@@ -257,6 +258,17 @@ export const seedAppVersion = migrations.define({
   },
 });
 
+export const seedReviewQuestionBanks = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('review-questions')) return;
+    await seedReviewQuestionBankGroup(ctx);
+    return { completed: [...anchor.completed, 'review-questions'] };
+  },
+});
+
 export const SEED_GROUP_MIGRATIONS: Record<SeedGroup, MigrationFunctionReference> = {
   candidates: internal.migrations.seedCandidates,
   'age-groups': internal.migrations.seedAgeGroupOptions,
@@ -265,6 +277,7 @@ export const SEED_GROUP_MIGRATIONS: Record<SeedGroup, MigrationFunctionReference
   'signup-settings': internal.migrations.seedSignupSettings,
   'programme-schedule': internal.migrations.seedProgrammeSchedule,
   'app-version': internal.migrations.seedAppVersion,
+  'review-questions': internal.migrations.seedReviewQuestionBanks,
 };
 
 export const getReferenceSeedStatus = internalQuery({
@@ -537,6 +550,52 @@ function requireNonEmptyVersion(row: Doc<'appInfo'> | undefined): void {
   }
 }
 
+/** Seed one published baseline prompt bank atomically; extra rows or other content fail. */
+async function seedReviewQuestionBankGroup(ctx: MutationCtx): Promise<void> {
+  const existing = await ctx.db
+    .query('reviewQuestionBanks')
+    .withIndex('by_schema_generation', (q) =>
+      q
+        .eq('schemaVersion', reviewQuestionBankSeed.schemaVersion)
+        .eq('generation', reviewQuestionBankSeed.generation)
+    )
+    .first();
+  if (existing === null) {
+    await ctx.db.insert('reviewQuestionBanks', {
+      schemaVersion: reviewQuestionBankSeed.schemaVersion,
+      generation: reviewQuestionBankSeed.generation,
+      state: 'published',
+      revision: 1,
+      content: reviewQuestionBankSeed.content,
+    });
+  } else if (
+    existing.state !== 'published' ||
+    !sameQuestionContent(existing.content, reviewQuestionBankSeed.content)
+  ) {
+    throw new Error('Reference seed conflict for review question bank');
+  }
+  const seeded = await ctx.db.query('reviewQuestionBanks').take(2);
+  if (seeded.length !== 1) throw new Error('Reference seed found unexpected review bank rows');
+}
+
+function sameQuestionContent(
+  left: Doc<'reviewQuestionBanks'>['content'],
+  right: typeof reviewQuestionBankSeed.content
+): boolean {
+  return (
+    left.buddyEvaluation.tasksParticipated === right.buddyEvaluation.tasksParticipated &&
+    left.buddyEvaluation.strengths === right.buddyEvaluation.strengths &&
+    left.buddyEvaluation.areasForImprovement === right.buddyEvaluation.areasForImprovement &&
+    left.buddyEvaluation.wordsOfEncouragement === right.buddyEvaluation.wordsOfEncouragement &&
+    left.jcReflection.activitiesParticipated === right.jcReflection.activitiesParticipated &&
+    left.jcReflection.learningsFromJCEP === right.jcReflection.learningsFromJCEP &&
+    left.jcReflection.whatToDoDifferently === right.jcReflection.whatToDoDifferently &&
+    left.jcReflection.goalsForNextRotation === right.jcReflection.goalsForNextRotation &&
+    left.jcFeedback.gratitudeToBuddy === right.jcFeedback.gratitudeToBuddy &&
+    left.jcFeedback.programFeedback === right.jcFeedback.programFeedback
+  );
+}
+
 async function adoptLegacyVersionRow(ctx: MutationCtx): Promise<void> {
   const earliest = (await ctx.db.query('appInfo').take(1))[0];
   if (earliest === undefined) {
@@ -571,4 +630,5 @@ export const runAll = migrations.runner([
   internal.migrations.seedSignupSettings,
   internal.migrations.seedProgrammeSchedule,
   internal.migrations.seedAppVersion,
+  internal.migrations.seedReviewQuestionBanks,
 ]);

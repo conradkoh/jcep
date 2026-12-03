@@ -3,7 +3,9 @@ import { v } from 'convex/values';
 
 import { REFERENCE_SEED_KEY } from './migrationData/auditedDataV1';
 import { directoryLabelKeyValidator } from '../application/auth/directoryContract';
+import { lifecycleValidator } from '../application/lifecycle';
 import { ageGroupValidator } from '../application/programme/ageGroups';
+import { questionsValidator } from '../application/review/contract';
 
 /**
  * Database schema definition for the application.
@@ -268,7 +270,8 @@ export default defineSchema({
     usedByUserId: v.optional(v.id('users')),
   })
     .index('by_code', ['code'])
-    .index('by_createdBy', ['createdBy']),
+    .index('by_createdBy', ['createdBy'])
+    .index('by_created_at', ['createdAt']),
 
   auth_connectRequests: defineTable({
     sessionId: v.string(), // Session initiating the connect
@@ -567,6 +570,19 @@ export default defineSchema({
     description: v.string(),
     revision: v.number(),
   }).index('by_key', ['key']),
+
+  /**
+   * Published review prompt revisions (design A3). `id` on the wire is `schemaVersion:generation`.
+   */
+  reviewQuestionBanks: defineTable({
+    schemaVersion: v.number(),
+    generation: v.number(),
+    state: lifecycleValidator,
+    revision: v.number(),
+    content: questionsValidator,
+  })
+    .index('by_schema_generation', ['schemaVersion', 'generation'])
+    .index('by_schema_state_generation', ['schemaVersion', 'state', 'generation']),
 
   /**
    * Migration bootstrap anchor: one row per frozen reference snapshot.
