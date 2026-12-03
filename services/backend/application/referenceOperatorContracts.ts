@@ -1,10 +1,14 @@
 /**
  * Browser-free typed projections shared by the Convex reference wrappers and the operator CLI.
  *
- * P2 lands the slice for the candidate resource. Later packages extend `RowMap`, `CreateMap` and
- * `ListInputMap` with new keys and touch nothing else: no runtime code, no data registry, no domain
- * calls belong in this module.
+ * Every operator resource is one entry in `RowMap`; `CreateMap`, `ListInputMap` and the
+ * discriminated write input follow the same keys. This module is types only: no runtime code,
+ * no data registry, no domain calls belong here.
  */
+import type { EffectiveRole, UserType } from './auth/directoryContract';
+import type { AgeGroup } from './programme/ageGroups';
+import type { SignupMethod } from '../config/signupMethods';
+
 export type RowRevision = number;
 
 export interface Page<T> {
@@ -19,9 +23,56 @@ export interface Candidate {
   revision: RowRevision;
 }
 
+export interface AgeOption {
+  id: AgeGroup;
+  reviewLabel: string;
+  /** `null` means "no override": the review label is also the application description. */
+  applicationDescriptionOverride: string | null;
+  revision: RowRevision;
+}
+
+export interface DirectoryLabel {
+  id: EffectiveRole | UserType;
+  label: string;
+  revision: RowRevision;
+}
+
+export interface AnonymousWord {
+  id: string;
+  kind: 'adjective' | 'noun';
+  word: string;
+  revision: RowRevision;
+}
+
+export interface Signup {
+  id: 'signup';
+  allowedMethods: SignupMethod[];
+  revision: RowRevision;
+}
+
+export interface Schedule {
+  id: 'schedule';
+  url: string;
+  title: string;
+  description: string;
+  revision: RowRevision;
+}
+
+export interface AppVersion {
+  id: 'version';
+  version: string;
+  revision: RowRevision;
+}
+
 /** One entry per operator resource. Later packages add keys; the generic surface stays fixed. */
 export interface RowMap {
   'programme-candidates': Candidate;
+  'age-groups': AgeOption;
+  'directory-labels': DirectoryLabel;
+  'anonymous-name-words': AnonymousWord;
+  'signup-settings': Signup;
+  'programme-schedule': Schedule;
+  'app-version': AppVersion;
 }
 
 export type Resource = keyof RowMap;
@@ -29,16 +80,27 @@ export type WritableResource = Exclude<Resource, 'rotations' | 'invites' | 'refe
 
 export interface CreateMap {
   'programme-candidates': Pick<Candidate, 'fullName' | 'birthYear'>;
+  'age-groups': Omit<AgeOption, 'id' | 'revision'>;
+  'directory-labels': { label: string };
+  'anonymous-name-words': { word: string };
+  'signup-settings': { allowedMethods: SignupMethod[] };
+  'programme-schedule': Omit<Schedule, 'id' | 'revision'>;
+  'app-version': { version: string };
 }
 
 export type UpdateMap = { [K in WritableResource]: Partial<CreateMap[K]> };
 
 export interface ListInputMap {
   'programme-candidates': { cursor: string | null; batchYear?: number };
+  'age-groups': { cursor: string | null };
+  'directory-labels': { cursor: string | null };
+  'anonymous-name-words': { cursor: string | null };
+  'signup-settings': { cursor: string | null };
+  'programme-schedule': { cursor: string | null };
+  'app-version': { cursor: string | null };
 }
 
 export type ListInput<K extends Resource> = ListInputMap[K];
-
 export type ListResult<K extends Resource> = Page<RowMap[K]>;
 
 type PublishVariant<K extends WritableResource> = K extends 'review-questions' | 'programme-content'

@@ -6,6 +6,8 @@ import {
   isInviteSignupAllowed,
   isSelfSignupAllowed,
   isSignupAllowed,
+  isSignupMethod,
+  normalizeSignupMethods,
   SignupMethod,
 } from './signupMethods';
 
@@ -69,6 +71,30 @@ describe('signup method helpers', () => {
     mockAllowedSignupMethods.value = ['invite'];
     expect(isInviteSignupAllowed()).toBe(true);
     expect(isSelfSignupAllowed()).toBe(false);
+  });
+});
+
+describe('array-form policy helpers', () => {
+  it('normalises duplicates and ordering to self then invite', () => {
+    expect(normalizeSignupMethods(['invite', 'self', 'invite'])).toEqual([
+      SignupMethod.Self,
+      SignupMethod.Invite,
+    ]);
+    expect(normalizeSignupMethods([])).toEqual([]);
+  });
+
+  it('accepts only the two supported tokens', () => {
+    expect(isSignupMethod('self')).toBe(true);
+    expect(isSignupMethod('invite')).toBe(true);
+    expect(isSignupMethod('magic')).toBe(false);
+  });
+
+  it('reads predicates from an explicit method list', () => {
+    expect(isSignupAllowed([])).toBe(false);
+    expect(isSelfSignupAllowed(['invite'])).toBe(false);
+    expect(isInviteSignupAllowed(['self', 'invite'])).toBe(true);
+    expect(getSignupConfigLabel([])).toBe('Disabled');
+    expect(getSignupConfigLabel(['invite', 'self'])).toBe('Self + Invite');
   });
 });
 

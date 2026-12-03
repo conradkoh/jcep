@@ -8,6 +8,7 @@ import {
   referenceModule,
   rejectUnknownPayloadKeys,
 } from './referenceCommands';
+import { LIST_GAP, detailLine } from './referenceFormat';
 import { usageBadFlagValue } from '../core/copy';
 import { CliFailure } from '../core/failure';
 import { fitColumn, sanitizeInline } from '../core/terminalSafe';
@@ -15,8 +16,6 @@ import { fitColumn, sanitizeInline } from '../core/terminalSafe';
 const BATCH_YEAR_PATTERN = /^\d{4}$/;
 const ID_WIDTH = 10;
 const NAME_WIDTH = 24;
-const LIST_GAP = '  ';
-const DETAIL_LABEL_WIDTH = 18;
 const CREATE_KEYS = ['fullName', 'birthYear'] as const;
 
 export const programmeCandidatesModule = referenceModule({
@@ -88,7 +87,3 @@ export const programmeCandidatesModule = referenceModule({
     detailLine('Revision', String(row.revision)),
   ],
 });
-
-function detailLine(label: string, value: string): string {
-  return `${label.padEnd(DETAIL_LABEL_WIDTH)}${value}`;
-}

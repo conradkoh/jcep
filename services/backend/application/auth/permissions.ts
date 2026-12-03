@@ -36,3 +36,6 @@ export const ROTATIONS_MANAGE_PERMISSION = 'rotations:manage' as const satisfies
 export const APPLICATIONS_MANAGE_PERMISSION = 'applications:manage' as const satisfies Permission;
 
 export const INVITES_MANAGE_PERMISSION = 'invites:manage' as const satisfies Permission;
+
+export const SETTINGS_READ_PERMISSION = 'settings:read' as const satisfies Permission;
+export const SETTINGS_WRITE_PERMISSION = 'settings:write' as const satisfies Permission;

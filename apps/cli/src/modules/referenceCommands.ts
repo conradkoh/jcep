@@ -60,6 +60,8 @@ export interface ReferenceModuleConfig<K extends Resource> {
   nounPlural: string;
   readPermission: Permission;
   writePermission?: Permission;
+  /** `true` ⇒ one complete read: no `--cursor`, no continuation hint, `nextCursor` is null. */
+  bounded?: boolean;
   listFlags?: readonly FlagSpec[];
   listHelpLines?: readonly string[];
   readListFilter?(input: CommandInput): Omit<ListInput<K>, 'cursor'>;
@@ -96,6 +98,7 @@ export function referenceModule<K extends Resource>(config: ReferenceModuleConfi
       deleteCommand(config, permission)
     );
   }
+  const paged = config.bounded !== true;
   return {
     name: config.name,
     summary: config.summary,
@@ -103,18 +106,25 @@ export function referenceModule<K extends Resource>(config: ReferenceModuleConfi
     helpFooter: [
       `Needs the ${config.readPermission} permission.`,
       'Writes ask for confirmation in a terminal. Without a terminal, add --yes.',
-      'Every list prints one page of 50 rows. Continue with --cursor.',
+      paged
+        ? 'Every list prints one page of 50 rows. Continue with --cursor.'
+        : 'The list returns every row at once; there is no --cursor.',
     ],
   };
 }
 
 // ─── Commands ────────────────────────────────────────────────────────────────
 
+function pagedFlags<K extends Resource>(config: ReferenceModuleConfig<K>): readonly FlagSpec[] {
+  const own = config.listFlags ?? [];
+  return config.bounded === true ? own : [CURSOR_FLAG, ...own];
+}
+
 function listCommand<K extends Resource>(config: ReferenceModuleConfig<K>): CommandSpec {
   return {
     name: 'list',
     summary: `List ${config.nounPlural}. One page per run.`,
-    flags: [CURSOR_FLAG, ...(config.listFlags ?? [])],
+    flags: pagedFlags(config),
     helpLines: config.listHelpLines,
     changesData: false,
     run: (ctx, input) => runList(ctx, input, config),
@@ -181,7 +191,8 @@ async function runList<K extends Resource>(
   input: CommandInput,
   config: ReferenceModuleConfig<K>
 ): Promise<CommandResult> {
-  const cursor = readCursor(input, config);
+  const paged = config.bounded !== true;
+  const cursor = paged ? readCursor(input, config) : null;
   const filter = config.readListFilter?.(input) ?? ({} as Omit<ListInput<K>, 'cursor'>);
   const page = await ctx.withProgress(
     referenceListProgress(config.nounPlural, ctx.targetLabel),
@@ -208,7 +219,7 @@ async function runList<K extends Resource>(
           '',
           ...config.formatList(page.items),
         ];
-  if (page.nextCursor !== null) {
+  if (paged && page.nextCursor !== null) {
     ctx.note(referenceCursorHint(config.name, page.nextCursor, ctx.devFlag));
   }
   return { data: page, stdout };
@@ -541,6 +552,26 @@ export function readPayloadInteger(record: Record<string, unknown>, key: string)
   const value = record[key];
   if (typeof value !== 'number' || !Number.isInteger(value)) throw invalidPayload(key);
   return value;
+}
+
+/** `null` and a missing key both mean "no value"; any other type is invalid. */
+export function readPayloadNullableString(
+  record: Record<string, unknown>,
+  key: string
+): string | null {
+  const value = record[key];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw invalidPayload(key);
+  return value;
+}
+
+/** Strings only; the server owns value validation (tokens, lengths, formats). */
+export function readPayloadStringArray(record: Record<string, unknown>, key: string): string[] {
+  const value = record[key];
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    throw invalidPayload(key);
+  }
+  return value as string[];
 }
 
 export function rejectUnknownPayloadKeys(

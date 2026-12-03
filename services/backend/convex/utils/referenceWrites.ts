@@ -5,7 +5,7 @@ import { requireAuthenticatedPermission } from '../../application/auth';
 import type { Permission } from '../../application/auth';
 import { featureFlags } from '../../config/featureFlags';
 import { getAuthUser } from '../../modules/auth/session';
-import type { MutationCtx } from '../_generated/server';
+import type { MutationCtx, QueryCtx } from '../_generated/server';
 
 const REFERENCE_WRITES_ENV = 'JCEP_REFERENCE_WRITES_ENABLED';
 const WRITE_DISABLED_MESSAGE = 'Reference data writes are disabled';
@@ -31,6 +31,32 @@ export async function requireReferenceWrite(
   if (!isReferenceWriteEnabled()) {
     throw new ConvexError({ code: 'WRITE_DISABLED', message: WRITE_DISABLED_MESSAGE });
   }
+}
+
+/** Read-side twin of `requireReferenceWrite`: authentication and permission, no write gate. */
+export async function requireReferenceRead(
+  ctx: QueryCtx | MutationCtx,
+  args: { sessionId: SessionId },
+  permission: Permission
+): Promise<void> {
+  const user = await getAuthUser(ctx, args);
+  requireAuthenticatedPermission(user, permission);
+}
+
+export function invalidReferenceInput(
+  message: string
+): ConvexError<{ code: string; message: string }> {
+  return new ConvexError({ code: 'INVALID_INPUT', message });
+}
+
+export function referenceInUse(message: string): ConvexError<{ code: string; message: string }> {
+  return new ConvexError({ code: 'REFERENCE_IN_USE', message });
+}
+
+export function referenceRowNotFound(
+  message = 'Reference row not found'
+): ConvexError<{ code: string; message: string }> {
+  return new ConvexError({ code: 'NOT_FOUND', message });
 }
 
 /** Typed CAS failure; the domain owns the record lookup, comparison and atomic mutation. */
