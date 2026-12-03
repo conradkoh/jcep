@@ -35,7 +35,7 @@ describe('rootHelp', () => {
       '  applications    List, show, count, archive, and unarchive applications.'
     );
     expect(lines[applicationsIndex + 1]).toBe(
-      '  programme-candidates List, show, create, update, and delete programme candidates.'
+      '  programme-candidates List, show, create, update, and delete candidates.'
     );
   });
 

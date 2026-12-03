@@ -22,7 +22,7 @@ const CREATE_KEYS = ['fullName', 'birthYear'] as const;
 export const programmeCandidatesModule = referenceModule({
   resource: 'programme-candidates',
   name: 'programme-candidates',
-  summary: 'List, show, create, update, and delete programme candidates.',
+  summary: 'List, show, create, update, and delete candidates.',
   title: 'Candidates',
   noun: 'candidate',
   nounPlural: 'candidates',
