@@ -55,7 +55,8 @@
     "**/*.spec.{ts,tsx}",
     "**/__tests__/**",
     "**/tests/**",
-    "**/test-utils/**",
+    // Backend test support helpers, imported only by the excluded *.spec.ts files
+    "services/backend/test-utils/**",
     "**/test.setup.{ts,mts}",
     "**/test-utils.{ts,tsx}",
     "**/vitest.config.{ts,mts}",
