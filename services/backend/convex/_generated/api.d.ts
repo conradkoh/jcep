@@ -19,6 +19,7 @@ import type * as discussions from "../discussions.js";
 import type * as e2e from "../e2e.js";
 import type * as jcepApplications from "../jcepApplications.js";
 import type * as migration from "../migration.js";
+import type * as migrationData_auditedDataV1 from "../migrationData/auditedDataV1.js";
 import type * as migrations from "../migrations.js";
 import type * as presentations from "../presentations.js";
 import type * as programmeAdministration from "../programmeAdministration.js";
@@ -29,6 +30,7 @@ import type * as sessions from "../sessions.js";
 import type * as system_auth_google from "../system/auth/google.js";
 import type * as system_invites from "../system/invites.js";
 import type * as system_users from "../system/users.js";
+import type * as utils_referenceWrites from "../utils/referenceWrites.js";
 import type * as utils_sectionCompletionHelpers from "../utils/sectionCompletionHelpers.js";
 import type * as utils_tokenUtils from "../utils/tokenUtils.js";
 
@@ -50,6 +52,7 @@ declare const fullApi: ApiFromModules<{
   e2e: typeof e2e;
   jcepApplications: typeof jcepApplications;
   migration: typeof migration;
+  "migrationData/auditedDataV1": typeof migrationData_auditedDataV1;
   migrations: typeof migrations;
   presentations: typeof presentations;
   programmeAdministration: typeof programmeAdministration;
@@ -60,6 +63,7 @@ declare const fullApi: ApiFromModules<{
   "system/auth/google": typeof system_auth_google;
   "system/invites": typeof system_invites;
   "system/users": typeof system_users;
+  "utils/referenceWrites": typeof utils_referenceWrites;
   "utils/sectionCompletionHelpers": typeof utils_sectionCompletionHelpers;
   "utils/tokenUtils": typeof utils_tokenUtils;
 }>;
