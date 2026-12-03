@@ -30,11 +30,16 @@ describe('rootHelp', () => {
       'applications',
       'programme-candidates',
       'age-groups',
+      'review-questions',
       'directory-labels',
       'anonymous-name-words',
       'signup-settings',
       'programme-schedule',
+      'programme-content',
       'app-version',
+      'rotations',
+      'invites',
+      'reference-contracts',
     ]);
     const lines = rootHelp(MODULES);
     const applicationsIndex = lines.indexOf(

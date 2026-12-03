@@ -14,6 +14,7 @@ import {
 import { fitColumn, sanitizeBlock, sanitizeInline, wrapText } from '../../core/terminalSafe';
 import type { TargetLabel } from '../../core/types';
 import type { ApplicationRecord, ApplicationRow } from '../../ports/JcepBackend';
+import { formatUtcDate, formatUtcDateTime } from '../utcDate';
 
 const LIST_ID_MIN_WIDTH = 32;
 const LIST_SUBMITTED_WIDTH = 10;
@@ -211,19 +212,4 @@ function summaryHeader(): string {
 
 function summaryRow(year: number, count: number): string {
   return `${String(year).padEnd(6)}  ${String(count).padStart(5)}`;
-}
-
-/** UTC so a row can never contradict the server's UTC `submissionYear`. */
-function formatUtcDate(timestamp: number): string {
-  const date = new Date(timestamp);
-  return `${date.getUTCFullYear()}-${twoDigits(date.getUTCMonth() + 1)}-${twoDigits(date.getUTCDate())}`;
-}
-
-function formatUtcDateTime(timestamp: number): string {
-  const date = new Date(timestamp);
-  return `${formatUtcDate(timestamp)} ${twoDigits(date.getUTCHours())}:${twoDigits(date.getUTCMinutes())}`;
-}
-
-function twoDigits(value: number): string {
-  return String(value).padStart(2, '0');
 }

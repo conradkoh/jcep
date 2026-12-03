@@ -62,13 +62,15 @@ export interface ReferenceModuleConfig<K extends Resource> {
   nounPlural: string;
   readPermission: Permission;
   writePermission?: Permission;
+  /** `true` ⇒ `update` accepts `--publish` and publishes a draft without reading a file. */
+  publishable?: boolean;
   /** `true` ⇒ one complete read: no `--cursor`, no continuation hint, `nextCursor` is null. */
   bounded?: boolean;
   listFlags?: readonly FlagSpec[];
   listHelpLines?: readonly string[];
   readListFilter?(input: CommandInput): Omit<ListInput<K>, 'cursor'>;
-  parseCreate(payload: unknown): CreateMap[K];
-  parseUpdate(payload: unknown): UpdateMap[K];
+  parseCreate?(payload: unknown): CreateMap[K];
+  parseUpdate?(payload: unknown): UpdateMap[K];
   formatList(rows: ListRow<K>[]): string[];
   formatDetail(row: RowMap[K]): string[];
 }
@@ -88,6 +90,11 @@ const CURSOR_FLAG: FlagSpec = {
   value: { placeholder: 'token' },
   summary: 'Continue from the previous page.',
 };
+const PUBLISH_FLAG: FlagSpec = {
+  name: '--publish',
+  summary: 'Publish this draft revision. No --input needed.',
+};
+const PUBLISH_HELP = ['Publishing is one-way: published rows cannot change.'];
 
 /** Builds the command surface every operator resource shares. */
 export function referenceModule<K extends Resource>(config: ReferenceModuleConfig<K>): ModuleSpec {
@@ -107,7 +114,9 @@ export function referenceModule<K extends Resource>(config: ReferenceModuleConfi
     commands,
     helpFooter: [
       `Needs the ${config.readPermission} permission.`,
-      'Writes ask for confirmation in a terminal. Without a terminal, add --yes.',
+      ...(config.writePermission === undefined
+        ? []
+        : ['Writes ask for confirmation in a terminal. Without a terminal, add --yes.']),
       paged
         ? 'Every list prints one page of 50 rows. Continue with --cursor.'
         : 'The list returns every row at once; there is no --cursor.',
@@ -161,11 +170,17 @@ function updateCommand<K extends Resource>(
   config: ReferenceModuleConfig<K>,
   permission: Permission
 ): CommandSpec {
+  const publishable = config.publishable === true;
   return {
     name: 'update',
-    summary: `Update one ${config.noun} from --input.`,
+    summary: publishable
+      ? `Update one ${config.noun} from --input, or publish.`
+      : `Update one ${config.noun} from --input.`,
     positional: { name: 'id', label: `${config.noun} ID`, usageName: 'id' },
-    flags: [INPUT_FLAG, EXPECT_REVISION_FLAG],
+    flags: publishable
+      ? [INPUT_FLAG, EXPECT_REVISION_FLAG, PUBLISH_FLAG]
+      : [INPUT_FLAG, EXPECT_REVISION_FLAG],
+    helpLines: publishable ? PUBLISH_HELP : undefined,
     changesData: true,
     run: (ctx, input) => runUpdate(ctx, input, config, permission),
   };
@@ -262,7 +277,7 @@ async function runCreate<K extends Resource>(
 ): Promise<CommandResult> {
   const id = input.positional ?? '';
   const payload = await readPayload(ctx, input, config, 'create');
-  const value = config.parseCreate(payload);
+  const value = parseCreateValue(config, payload);
   if (!(await confirmWrite(ctx, config, 'Create', id, null))) {
     return cancelledWrite(ctx, id);
   }
@@ -281,8 +296,46 @@ async function runUpdate<K extends Resource>(
 ): Promise<CommandResult> {
   const id = input.positional ?? '';
   const expectedRevision = readExpectedRevision(input, config, 'update');
+  if (input.flags.get('--publish') === true) {
+    return await runPublishUpdate(ctx, input, config, permission, id, expectedRevision);
+  }
+  return await runInputUpdate(ctx, input, config, permission, id, expectedRevision);
+}
+
+async function runPublishUpdate<K extends Resource>(
+  ctx: CommandContext,
+  input: CommandInput,
+  config: ReferenceModuleConfig<K>,
+  permission: Permission,
+  id: string,
+  expectedRevision: number
+): Promise<CommandResult> {
+  if (input.flags.has('--input')) {
+    throw new CliFailure(
+      'USAGE_INVALID_ARGUMENT',
+      usageBadFlagValue('--publish', 'Do not pass --input when publishing.', config.name)
+    );
+  }
+  if (!(await confirmWrite(ctx, config, 'Publish', id, expectedRevision))) {
+    return cancelledWrite(ctx, id);
+  }
+  return finishWrite(ctx, config, permission, id, 'Published', {
+    operation: 'publish',
+    id,
+    expectedRevision,
+  } as WriteInput<WritableResource>);
+}
+
+async function runInputUpdate<K extends Resource>(
+  ctx: CommandContext,
+  input: CommandInput,
+  config: ReferenceModuleConfig<K>,
+  permission: Permission,
+  id: string,
+  expectedRevision: number
+): Promise<CommandResult> {
   const payload = await readPayload(ctx, input, config, 'update');
-  const value = config.parseUpdate(payload);
+  const value = parseUpdateValue(config, payload);
   if (!(await confirmWrite(ctx, config, 'Update', id, expectedRevision))) {
     return cancelledWrite(ctx, id);
   }
@@ -348,6 +401,22 @@ async function executeWrite<K extends Resource, T>(
       });
     }
   });
+}
+
+function parseCreateValue<K extends Resource>(
+  config: ReferenceModuleConfig<K>,
+  payload: unknown
+): CreateMap[K] {
+  if (config.parseCreate === undefined) throw new CliFailure('INTERNAL', internal());
+  return config.parseCreate(payload);
+}
+
+function parseUpdateValue<K extends Resource>(
+  config: ReferenceModuleConfig<K>,
+  payload: unknown
+): UpdateMap[K] {
+  if (config.parseUpdate === undefined) throw new CliFailure('INTERNAL', internal());
+  return config.parseUpdate(payload);
 }
 
 // ─── Argument and payload reading ────────────────────────────────────────────

@@ -3,7 +3,13 @@ import { join } from 'node:path';
 
 import { sampleApplications } from '../support/applicationFixtures';
 import { createEmptyFakeState } from '../support/fakeBackend';
-import type { FakeCandidate, FakeIdentity, FakeServerState } from '../support/fakeBackend';
+import type {
+  FakeCandidate,
+  FakeContract,
+  FakeIdentity,
+  FakeQuestionBank,
+  FakeServerState,
+} from '../support/fakeBackend';
 
 export { ACTIVE_2025_ID, ACTIVE_2026_ID, ARCHIVED_2025_ID } from '../support/applicationFixtures';
 
@@ -27,12 +33,56 @@ export function e2eCandidates(): FakeCandidate[] {
   ];
 }
 
+export function e2eContracts(): FakeContract[] {
+  return [
+    {
+      id: 'permissions',
+      title: 'Permission keys',
+      value: {
+        permissions: Array.from({ length: 14 }, (_, index) => ({
+          key: `permission:${index}`,
+          description: `Permission ${index}`,
+        })),
+      },
+    },
+  ];
+}
+
+export function e2eQuestionBanks(): FakeQuestionBank[] {
+  return [
+    {
+      id: '1:2',
+      schemaVersion: 1,
+      generation: 2,
+      state: 'draft',
+      revision: 1,
+      content: {
+        buddyEvaluation: {
+          tasksParticipated: 'Tasks?',
+          strengths: 'Strengths?',
+          areasForImprovement: 'Areas?',
+          wordsOfEncouragement: 'Encouragement?',
+        },
+        jcReflection: {
+          activitiesParticipated: 'Activities?',
+          learningsFromJCEP: 'Learnings?',
+          whatToDoDifferently: 'Differently?',
+          goalsForNextRotation: 'Goals?',
+        },
+        jcFeedback: { gratitudeToBuddy: 'Gratitude?', programFeedback: 'Feedback?' },
+      },
+    },
+  ];
+}
+
 export function e2eServerState(): FakeServerState {
   return {
     ...createEmptyFakeState(),
     codes: { [E2E_PLAIN_CODE]: { outcome: 'grant', identity: E2E_IDENTITY } },
     applications: sampleApplications(),
     candidates: e2eCandidates(),
+    contracts: e2eContracts(),
+    questionBanks: e2eQuestionBanks(),
     referenceWritesEnabled: true,
   };
 }

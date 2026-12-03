@@ -2,6 +2,8 @@ import { jcepBatchYearToBirthYear } from '@workspace/backend/application/program
 import type {
   ListInput,
   ListResult,
+  ProgrammeApplicationCopy,
+  Questions,
   Resource,
   RowMap,
   WritableResource,
@@ -117,6 +119,44 @@ export interface FakeAppVersion {
   revision: number;
 }
 
+export interface FakeQuestionBank {
+  id: string;
+  schemaVersion: number;
+  generation: number;
+  state: 'draft' | 'published' | 'deleted';
+  revision: number;
+  content: Questions;
+}
+
+export interface FakeProgrammeContent {
+  id: string;
+  generation: number;
+  state: 'draft' | 'published' | 'deleted';
+  revision: number;
+  content: ProgrammeApplicationCopy;
+}
+
+export interface FakeRotation {
+  id: string;
+  year: number;
+  slot: number;
+  evaluationDate: number;
+  label: string | null;
+}
+
+export interface FakeInvite {
+  id: string;
+  createdAt: number;
+  expiresAt: number | null;
+  status: 'active' | 'disabled' | 'expired' | 'used';
+}
+
+export interface FakeContract {
+  id: string;
+  title: string;
+  value: unknown;
+}
+
 /** The server state a real deployment would hold. Serialisable so the spawned e2e can persist it. */
 export interface FakeServerState {
   sessions: Record<string, FakeIdentity>;
@@ -130,6 +170,11 @@ export interface FakeServerState {
   signupSettings?: FakeSignup[];
   programmeSchedules?: FakeSchedule[];
   appVersions?: FakeAppVersion[];
+  questionBanks?: FakeQuestionBank[];
+  programmeContent?: FakeProgrammeContent[];
+  rotations?: FakeRotation[];
+  invites?: FakeInvite[];
+  contracts?: FakeContract[];
   referenceWritesEnabled: boolean;
   unknownSessionReason: 'session_not_found' | 'session_deauthorized' | 'user_not_found';
 }
@@ -165,6 +210,11 @@ export function createEmptyFakeState(): FakeServerState {
     signupSettings: [],
     programmeSchedules: [],
     appVersions: [],
+    questionBanks: [],
+    programmeContent: [],
+    rotations: [],
+    invites: [],
+    contracts: [],
     referenceWritesEnabled: true,
     unknownSessionReason: 'session_not_found',
   };
@@ -185,6 +235,11 @@ export function parseFakeServerState(text: string): FakeServerState {
     signupSettings: parsed.signupSettings ?? empty.signupSettings,
     programmeSchedules: parsed.programmeSchedules ?? empty.programmeSchedules,
     appVersions: parsed.appVersions ?? empty.appVersions,
+    questionBanks: parsed.questionBanks ?? empty.questionBanks,
+    programmeContent: parsed.programmeContent ?? empty.programmeContent,
+    rotations: parsed.rotations ?? empty.rotations,
+    invites: parsed.invites ?? empty.invites,
+    contracts: parsed.contracts ?? empty.contracts,
     referenceWritesEnabled: parsed.referenceWritesEnabled ?? empty.referenceWritesEnabled,
     unknownSessionReason: parsed.unknownSessionReason ?? empty.unknownSessionReason,
   };
@@ -203,6 +258,11 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   const signupSettings = (state.signupSettings ??= []);
   const programmeSchedules = (state.programmeSchedules ??= []);
   const appVersions = (state.appVersions ??= []);
+  const questionBanks = (state.questionBanks ??= []);
+  const programmeContent = (state.programmeContent ??= []);
+  const rotations = (state.rotations ??= []);
+  const invites = (state.invites ??= []);
+  const contracts = (state.contracts ??= []);
 
   const record = (method: FakeBackendMethod, args: unknown[]): void => {
     calls.push({ method, args });
@@ -312,6 +372,19 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     revision: version.revision,
   });
 
+  function paginate<T>(
+    rows: T[],
+    cursor: string | null
+  ): { items: T[]; nextCursor: string | null } {
+    const start = cursor === null ? 0 : Number(cursor);
+    if (!Number.isInteger(start) || start < 0) throw new BackendError('function_error');
+    const end = Math.min(start + REFERENCE_PAGE_SIZE, rows.length);
+    return {
+      items: rows.slice(start, end),
+      nextCursor: end < rows.length ? String(end) : null,
+    };
+  }
+
   const compareDescendingId = (left: string, right: string): number => {
     if (left === right) return 0;
     return left < right ? 1 : -1;
@@ -377,6 +450,39 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
         return { items: programmeSchedules.map(toScheduleRow), nextCursor: null };
       case 'app-version':
         return { items: appVersions.map(toAppVersionRow), nextCursor: null };
+      case 'review-questions': {
+        const specific = input as ListInput<'review-questions'>;
+        const state = specific.drafts === true ? 'draft' : 'published';
+        const rows = questionBanks
+          .filter((bank) => bank.state === state)
+          .sort((left, right) => right.generation - left.generation);
+        return paginate(rows, specific.cursor);
+      }
+      case 'programme-content': {
+        const specific = input as ListInput<'programme-content'>;
+        const state = specific.drafts === true ? 'draft' : 'published';
+        const rows = programmeContent
+          .filter((row) => row.state === state)
+          .sort((left, right) => right.generation - left.generation);
+        return paginate(rows, specific.cursor);
+      }
+      case 'rotations': {
+        const specific = input as ListInput<'rotations'>;
+        const rows = rotations
+          .filter((rotation) => specific.year === undefined || rotation.year === specific.year)
+          .sort((left, right) => right.year - left.year || right.slot - left.slot);
+        return paginate(rows, specific.cursor);
+      }
+      case 'invites':
+        return paginate(
+          [...invites].sort((left, right) => right.createdAt - left.createdAt),
+          input.cursor
+        );
+      case 'reference-contracts':
+        return {
+          items: contracts.map((contract) => ({ id: contract.id, title: contract.title })),
+          nextCursor: null,
+        } as ListResult<'reference-contracts'>;
       default:
         throw new BackendError('function_error');
     }
@@ -423,6 +529,26 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
         const found = appVersions[0];
         return found === undefined ? null : toAppVersionRow(found);
       }
+      case 'review-questions': {
+        const found = questionBanks.find((bank) => bank.id === id && bank.state !== 'deleted');
+        return found === undefined ? null : found;
+      }
+      case 'programme-content': {
+        const found = programmeContent.find((row) => row.id === id && row.state !== 'deleted');
+        return found === undefined ? null : found;
+      }
+      case 'rotations': {
+        const found = rotations.find((rotation) => rotation.id === id);
+        return found === undefined ? null : found;
+      }
+      case 'invites': {
+        const found = invites.find((invite) => invite.id === id);
+        return found === undefined ? null : found;
+      }
+      case 'reference-contracts': {
+        const found = contracts.find((contract) => contract.id === id);
+        return found === undefined ? null : (found as RowMap['reference-contracts']);
+      }
       default:
         throw new BackendError('function_error');
     }
@@ -451,6 +577,10 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
         return writeProgrammeSchedule(input as WriteInput<'programme-schedule'>);
       case 'app-version':
         return writeAppVersion(input as WriteInput<'app-version'>);
+      case 'review-questions':
+        return writeQuestionBank(input as WriteInput<'review-questions'>);
+      case 'programme-content':
+        return writeProgrammeContent(input as WriteInput<'programme-content'>);
       default:
         throw new BackendError('function_error');
     }
@@ -725,6 +855,136 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     }
   };
 
+  const writeQuestionBank = (
+    input: WriteInput<'review-questions'>
+  ): RowMap['review-questions'] | WriteResult<'review-questions'> => {
+    const existing = questionBanks.find((bank) => bank.id === input.id);
+    switch (input.operation) {
+      case 'create': {
+        if (existing !== undefined) {
+          if (
+            existing.state === 'draft' &&
+            existing.revision === 1 &&
+            sameJson(existing.content, input.value)
+          ) {
+            return existing;
+          }
+          throw new BackendError('conflict', { details: { currentRevision: existing.revision } });
+        }
+        const generation = Number(input.id.split(':')[1] ?? '0');
+        if (!Number.isInteger(generation) || generation < 2) {
+          throw new BackendError('conflict');
+        }
+        const created: FakeQuestionBank = {
+          id: input.id,
+          schemaVersion: 1,
+          generation,
+          state: 'draft',
+          revision: 1,
+          content: input.value,
+        };
+        questionBanks.push(created);
+        return created;
+      }
+      case 'update': {
+        const draft = requireDraftRow(existing);
+        requireRevision(draft.revision, input.expectedRevision);
+        const content = { ...draft.content, ...input.value };
+        if (sameJson(content, draft.content)) return draft;
+        draft.content = content;
+        draft.revision += 1;
+        return draft;
+      }
+      case 'delete': {
+        if (existing === undefined) throw new BackendError('not_found');
+        if (existing.state === 'published') throw new BackendError('reference_in_use');
+        requireRevision(existing.revision, input.expectedRevision);
+        if (existing.state === 'deleted') {
+          return { id: existing.id, deleted: true, revision: existing.revision };
+        }
+        existing.state = 'deleted';
+        existing.revision += 1;
+        return { id: existing.id, deleted: true, revision: existing.revision };
+      }
+      case 'publish': {
+        const draft = requireDraftRow(existing);
+        requireRevision(draft.revision, input.expectedRevision);
+        const publishedHead = questionBanks
+          .filter((bank) => bank.state === 'published')
+          .reduce((highest, bank) => Math.max(highest, bank.generation), 0);
+        if (publishedHead >= draft.generation) throw new BackendError('conflict');
+        draft.state = 'published';
+        draft.revision += 1;
+        return draft;
+      }
+    }
+  };
+
+  const writeProgrammeContent = (
+    input: WriteInput<'programme-content'>
+  ): RowMap['programme-content'] | WriteResult<'programme-content'> => {
+    const existing = programmeContent.find((row) => row.id === input.id);
+    switch (input.operation) {
+      case 'create': {
+        if (existing !== undefined) {
+          if (
+            existing.state === 'draft' &&
+            existing.revision === 1 &&
+            sameJson(existing.content, input.value)
+          ) {
+            return existing;
+          }
+          throw new BackendError('conflict', { details: { currentRevision: existing.revision } });
+        }
+        const generation = Number(input.id);
+        if (!Number.isInteger(generation) || generation < 2) {
+          throw new BackendError('conflict');
+        }
+        const created: FakeProgrammeContent = {
+          id: input.id,
+          generation,
+          state: 'draft',
+          revision: 1,
+          content: input.value,
+        };
+        programmeContent.push(created);
+        return created;
+      }
+      case 'update': {
+        const draft = requireDraftRow(existing);
+        requireRevision(draft.revision, input.expectedRevision);
+        const content = { ...draft.content, ...input.value };
+        if (sameJson(content, draft.content)) return draft;
+        draft.content = content;
+        draft.revision += 1;
+        return draft;
+      }
+      case 'delete': {
+        if (existing === undefined) throw new BackendError('not_found');
+        if (existing.state === 'published') throw new BackendError('reference_in_use');
+        if (existing.state === 'deleted') {
+          requireRevision(existing.revision, input.expectedRevision);
+          return { id: existing.id, deleted: true, revision: existing.revision };
+        }
+        requireRevision(existing.revision, input.expectedRevision);
+        existing.state = 'deleted';
+        existing.revision += 1;
+        return { id: existing.id, deleted: true, revision: existing.revision };
+      }
+      case 'publish': {
+        const draft = requireDraftRow(existing);
+        requireRevision(draft.revision, input.expectedRevision);
+        const publishedHead = programmeContent
+          .filter((row) => row.state === 'published')
+          .reduce((highest, row) => Math.max(highest, row.generation), 0);
+        if (publishedHead >= draft.generation) throw new BackendError('conflict');
+        draft.state = 'published';
+        draft.revision += 1;
+        return draft;
+      }
+    }
+  };
+
   const writeCandidate = (
     input: WriteInput<'programme-candidates'>
   ): RowMap['programme-candidates'] | WriteResult<'programme-candidates'> => {
@@ -871,6 +1131,18 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     getReference: getReferenceFor as JcepBackend['getReference'],
     writeReference: writeReferenceFor as JcepBackend['writeReference'],
   };
+}
+
+function requireDraftRow<T extends { state: 'draft' | 'published' | 'deleted'; revision: number }>(
+  existing: T | undefined
+): T {
+  if (existing === undefined || existing.state === 'deleted') throw new BackendError('not_found');
+  if (existing.state === 'published') throw new BackendError('reference_in_use');
+  return existing;
+}
+
+function sameJson(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function requireRevision(current: number, expected: number): void {

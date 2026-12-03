@@ -71,6 +71,7 @@ function readServerState(): ServerStateFile {
 interface ServerStateFile {
   applications: { _id: string; archivedAt: number | null; archivedBy: string | null }[];
   candidates?: { id: string; fullName: string; birthYear: number; deleted: boolean }[];
+  questionBanks?: { id: string; state: string }[];
   referenceWritesEnabled?: boolean;
   sessions: Record<string, unknown>;
   codes: Record<string, unknown>;
@@ -484,5 +485,50 @@ describe('jcep cli e2e: programme candidates', () => {
     expect(data.nextCursor).toBeNull();
     expect(data.items.map((row) => row.id)).toContain('cand-008');
     expect(data.items.map((row) => row.id)).toContain('cand-039');
+  });
+});
+
+describe('jcep cli e2e: versioned content and contracts', () => {
+  async function loginDev(): Promise<void> {
+    const result = await runJcep(['auth', 'login', '--dev', '--code', E2E_LOGIN_CODE]);
+    expect(result.code).toBe(0);
+  }
+
+  it('reads the permission contract and publishes a review bank across the process boundary', async () => {
+    await loginDev();
+
+    const contract = await runJcep([
+      'reference-contracts',
+      'show',
+      'permissions',
+      '--dev',
+      '--json',
+    ]);
+    expect(contract.code).toBe(0);
+    expect(contract.stderr).toBe('');
+    const contractEnvelope = jsonLine(contract.stdout);
+    const contractData = contractEnvelope.data as {
+      value: { permissions: { key: string }[] };
+    };
+    expect(contractData.value.permissions).toHaveLength(14);
+
+    const publish = await runJcep([
+      'review-questions',
+      'update',
+      '1:2',
+      '--publish',
+      '--expect-revision',
+      '1',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(publish.code).toBe(0);
+    expect(publish.stderr).toBe('');
+    const publishEnvelope = jsonLine(publish.stdout);
+    expect((publishEnvelope.data as { state: string }).state).toBe('published');
+    expect(readServerState().questionBanks?.find((bank) => bank.id === '1:2')?.state).toBe(
+      'published'
+    );
   });
 });

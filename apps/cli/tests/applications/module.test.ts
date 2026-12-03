@@ -31,11 +31,16 @@ describe('applications module registration', () => {
       'applications',
       'programme-candidates',
       'age-groups',
+      'review-questions',
       'directory-labels',
       'anonymous-name-words',
       'signup-settings',
       'programme-schedule',
+      'programme-content',
       'app-version',
+      'rotations',
+      'invites',
+      'reference-contracts',
     ]);
   });
 
