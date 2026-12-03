@@ -91,6 +91,23 @@ export interface QuestionBank {
   content: Questions;
 }
 
+export interface ProgrammeApplicationCopy {
+  heading: string;
+  motto: { title: string; emphasis: string; body: string };
+  pledge: { title: string; body: string };
+  code: { title: string; entries: { label: string; body: string }[] };
+  acknowledgement: string;
+}
+
+export interface ProgrammeContent {
+  /** The generation as a string, e.g. `1`. */
+  id: string;
+  generation: number;
+  state: Lifecycle;
+  revision: RowRevision;
+  content: ProgrammeApplicationCopy;
+}
+
 /** One entry per operator resource. Later packages add keys; the generic surface stays fixed. */
 export interface RowMap {
   'programme-candidates': Candidate;

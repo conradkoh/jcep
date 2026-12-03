@@ -14,6 +14,7 @@ import {
   candidateSeedRows,
   directoryLabelSeedRows,
   FALLBACK_APP_VERSION,
+  programmeApplicationContentSeed,
   programmeScheduleSeed,
   REFERENCE_SEED_KEY,
   reviewQuestionBankSeed,
@@ -269,6 +270,17 @@ export const seedReviewQuestionBanks = migrations.define({
   },
 });
 
+export const seedProgrammeContent = migrations.define({
+  table: 'referenceDataBootstrap',
+  batchSize: 1,
+  migrateOne: async (ctx, anchor) => {
+    if (anchor.key !== REFERENCE_SEED_KEY) return;
+    if (anchor.completed.includes('programme-content')) return;
+    await seedProgrammeContentGroup(ctx);
+    return { completed: [...anchor.completed, 'programme-content'] };
+  },
+});
+
 export const SEED_GROUP_MIGRATIONS: Record<SeedGroup, MigrationFunctionReference> = {
   candidates: internal.migrations.seedCandidates,
   'age-groups': internal.migrations.seedAgeGroupOptions,
@@ -278,6 +290,7 @@ export const SEED_GROUP_MIGRATIONS: Record<SeedGroup, MigrationFunctionReference
   'programme-schedule': internal.migrations.seedProgrammeSchedule,
   'app-version': internal.migrations.seedAppVersion,
   'review-questions': internal.migrations.seedReviewQuestionBanks,
+  'programme-content': internal.migrations.seedProgrammeContent,
 };
 
 export const getReferenceSeedStatus = internalQuery({
@@ -596,6 +609,63 @@ function sameQuestionContent(
   );
 }
 
+/** Seed one published baseline content revision atomically; extra rows or other copy fail. */
+async function seedProgrammeContentGroup(ctx: MutationCtx): Promise<void> {
+  const existing = await ctx.db
+    .query('programmeApplicationContent')
+    .withIndex('by_generation', (q) =>
+      q.eq('generation', programmeApplicationContentSeed.generation)
+    )
+    .first();
+  if (existing === null) {
+    await ctx.db.insert('programmeApplicationContent', {
+      generation: programmeApplicationContentSeed.generation,
+      state: 'published',
+      revision: 1,
+      content: {
+        ...programmeApplicationContentSeed.content,
+        code: {
+          ...programmeApplicationContentSeed.content.code,
+          entries: programmeApplicationContentSeed.content.code.entries.map((entry) => ({
+            ...entry,
+          })),
+        },
+      },
+    });
+  } else if (
+    existing.state !== 'published' ||
+    !sameProgrammeContent(existing.content, programmeApplicationContentSeed.content)
+  ) {
+    throw new Error('Reference seed conflict for programme content');
+  }
+  const seeded = await ctx.db.query('programmeApplicationContent').take(2);
+  if (seeded.length !== 1) {
+    throw new Error('Reference seed found unexpected programme content rows');
+  }
+}
+
+function sameProgrammeContent(
+  left: Doc<'programmeApplicationContent'>['content'],
+  right: typeof programmeApplicationContentSeed.content
+): boolean {
+  return (
+    left.heading === right.heading &&
+    left.motto.title === right.motto.title &&
+    left.motto.emphasis === right.motto.emphasis &&
+    left.motto.body === right.motto.body &&
+    left.pledge.title === right.pledge.title &&
+    left.pledge.body === right.pledge.body &&
+    left.code.title === right.code.title &&
+    left.code.entries.length === right.code.entries.length &&
+    left.code.entries.every(
+      (entry, index) =>
+        entry.label === right.code.entries[index]?.label &&
+        entry.body === right.code.entries[index]?.body
+    ) &&
+    left.acknowledgement === right.acknowledgement
+  );
+}
+
 async function adoptLegacyVersionRow(ctx: MutationCtx): Promise<void> {
   const earliest = (await ctx.db.query('appInfo').take(1))[0];
   if (earliest === undefined) {
@@ -631,4 +701,5 @@ export const runAll = migrations.runner([
   internal.migrations.seedProgrammeSchedule,
   internal.migrations.seedAppVersion,
   internal.migrations.seedReviewQuestionBanks,
+  internal.migrations.seedProgrammeContent,
 ]);

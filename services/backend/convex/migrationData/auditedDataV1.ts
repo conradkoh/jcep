@@ -21,6 +21,7 @@ export const SEED_GROUPS = [
   'programme-schedule',
   'app-version',
   'review-questions',
+  'programme-content',
 ] as const;
 export type SeedGroup = (typeof SEED_GROUPS)[number];
 
@@ -188,6 +189,42 @@ export const reviewQuestionBankSeed = {
       gratitudeToBuddy: 'Any words of encouragement / gratitude to your buddy? :)',
       programFeedback: 'Any feedback for the JCEP programme?',
     },
+  },
+} as const;
+
+/**
+ * Copied verbatim from `apps/webapp/src/app/apply/page.tsx` (step 1) at e9d167d (design A14/A15):
+ * the 2025 application heading, Motto, Pledge, the eight ordered Code entries and the
+ * acknowledgement paragraph. `motto.emphasis` renders as `"Ready"` followed by ` - ` then the body.
+ */
+export const programmeApplicationContentSeed = {
+  generation: 1,
+  content: {
+    heading: 'Royal Rangers Outpost 1 - Junior Commander Exposure Programme 2025',
+    motto: {
+      title: 'Royal Rangers Motto',
+      emphasis: 'Ready',
+      body: "Meaning of Motto: Ready for anything! Ready to work, play, serve, worship, live, and obey God's Word.",
+    },
+    pledge: {
+      title: 'Royal Rangers Pledge',
+      body: "With God's help, I will do my best to: Serve God, my church, and my fellow man. To live by the Ranger Code. To make the golden rule my daily rule.",
+    },
+    code: {
+      title: 'Royal Rangers Code',
+      entries: [
+        { label: 'ALERT', body: 'He is mentally, physically, and spiritually alert.' },
+        { label: 'CLEAN', body: 'He is clean in body, mind, and speech.' },
+        { label: 'HONEST', body: 'He does not lie, cheat, or steal.' },
+        { label: 'COURAGEOUS', body: 'He is brave in spite of danger, criticism, or threats.' },
+        { label: 'LOYAL', body: 'He is faithful to his church, family, outpost, and friends.' },
+        { label: 'COURTEOUS', body: 'He is polite, kind, and thoughtful.' },
+        { label: 'OBEDIENT', body: 'He obeys his parents, leaders, and those in authority.' },
+        { label: 'SPIRITUAL', body: 'He prays, reads the Bible, and witnesses.' },
+      ],
+    },
+    acknowledgement:
+      'By applying for this programme, I agree to commit to coming for weekly programmes, and understand that my mentor(s) may give me feedback with the intention of preparing me to readiness towards becoming a commander.',
   },
 } as const;
 

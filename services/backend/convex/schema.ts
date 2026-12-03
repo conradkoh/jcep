@@ -5,6 +5,7 @@ import { REFERENCE_SEED_KEY } from './migrationData/auditedDataV1';
 import { directoryLabelKeyValidator } from '../application/auth/directoryContract';
 import { lifecycleValidator } from '../application/lifecycle';
 import { ageGroupValidator } from '../application/programme/ageGroups';
+import { programmeApplicationCopyValidator } from '../application/programme/applicationContent';
 import { questionsValidator } from '../application/review/contract';
 
 /**
@@ -583,6 +584,19 @@ export default defineSchema({
   })
     .index('by_schema_generation', ['schemaVersion', 'generation'])
     .index('by_schema_state_generation', ['schemaVersion', 'state', 'generation']),
+
+  /**
+   * Published application copy revisions (design A14/A15). Immutable once published; a new
+   * generation is a new row. `id` on the wire is the generation string.
+   */
+  programmeApplicationContent: defineTable({
+    generation: v.number(),
+    state: lifecycleValidator,
+    revision: v.number(),
+    content: programmeApplicationCopyValidator,
+  })
+    .index('by_generation', ['generation'])
+    .index('by_state_generation', ['state', 'generation']),
 
   /**
    * Migration bootstrap anchor: one row per frozen reference snapshot.
