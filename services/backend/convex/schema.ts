@@ -1,6 +1,12 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
+import { REFERENCE_SEED_KEY } from './migrationData/auditedDataV1';
+import { lifecycleValidator } from '../application/lifecycle';
+import { ageGroupValidator } from '../application/programme/ageGroups';
+import { programmeApplicationCopyValidator } from '../application/programme/applicationContent';
+import { questionsValidator, reviewStatusValidator } from '../application/review/contract';
+
 /**
  * Database schema definition for the application.
  * Defines all tables, their fields, and indexes for optimal querying.
@@ -283,6 +289,8 @@ export default defineSchema({
   reviewForms: defineTable({
     // Schema version for data migration and UI routing
     schemaVersion: v.number(),
+    /** Pinned wording revision; a row without the field reads as generation 1 (design A3). */
+    questionBankGeneration: v.optional(v.number()),
 
     // V2: Secret access tokens for anonymous access
     buddyAccessToken: v.string(), // Cryptographically secure token for buddy access
@@ -385,12 +393,7 @@ export default defineSchema({
     ),
 
     // Meta
-    status: v.union(
-      v.literal('not_started'),
-      v.literal('in_progress'),
-      v.literal('complete'),
-      v.literal('submitted')
-    ),
+    status: reviewStatusValidator,
     submittedAt: v.union(v.number(), v.null()),
     submittedBy: v.union(v.id('users'), v.null()),
     createdBy: v.id('users'),
@@ -424,6 +427,8 @@ export default defineSchema({
     // Metadata
     submittedAt: v.number(), // Timestamp of submission
     submissionYear: v.number(), // Year of submission for grouping (e.g., 2025)
+    /** Programme copy revision the applicant assented to; absent means generation 1 (design A15). */
+    programmeContentGeneration: v.optional(v.number()),
     userId: v.optional(v.union(v.id('users'), v.null())), // User who submitted (if logged in)
 
     // Section 2: Personal Particulars
@@ -483,4 +488,84 @@ export default defineSchema({
     .index('by_rotation', ['rotationId'])
     .index('by_rotation_and_application', ['rotationId', 'applicationId'])
     .index('by_application', ['applicationId']),
+
+  /**
+   * Programme candidate directory.
+   * Read by the operator `programme-candidates` CLI commands and the legacy candidate queries.
+   * Active rows are ordered by birth year descending, then candidate id descending.
+   */
+  programmeCandidates: defineTable({
+    candidateId: v.string(),
+    fullName: v.string(),
+    birthYear: v.number(),
+    revision: v.number(),
+    deleted: v.boolean(),
+  })
+    .index('by_candidate_id', ['candidateId'])
+    .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId']),
+
+  /**
+   * Active candidate count per birth year — the projection the directory keeps transactionally.
+   * Read by the candidate write path; ordered by birth year.
+   */
+  programmeCandidateBatches: defineTable({
+    birthYear: v.number(),
+    activeCount: v.number(),
+  }).index('by_birth_year', ['birthYear']),
+
+  /**
+   * Age-group display catalogue — one row per protocol code (design A4/A5, C1).
+   * `applicationDescriptionOverride` carries the context-specific RK spelling; absent = use the
+   * review label. Read by the reference CLI; web readers switch over at cutover.
+   */
+  ageGroupOptions: defineTable({
+    code: ageGroupValidator,
+    reviewLabel: v.string(),
+    applicationDescriptionOverride: v.optional(v.string()),
+    revision: v.number(),
+  }).index('by_code', ['code']),
+
+  /** Programme schedule metadata singleton (design A12/A13). Google Sheets owns the contents. */
+  programmeSchedule: defineTable({
+    key: v.literal('schedule'),
+    url: v.string(),
+    title: v.string(),
+    description: v.string(),
+    revision: v.number(),
+  }).index('by_key', ['key']),
+
+  /**
+   * Published review prompt revisions (design A3). `id` on the wire is `schemaVersion:generation`.
+   */
+  reviewQuestionBanks: defineTable({
+    schemaVersion: v.number(),
+    generation: v.number(),
+    state: lifecycleValidator,
+    revision: v.number(),
+    content: questionsValidator,
+  })
+    .index('by_schema_generation', ['schemaVersion', 'generation'])
+    .index('by_schema_state_generation', ['schemaVersion', 'state', 'generation']),
+
+  /**
+   * Published application copy revisions (design A14/A15). Immutable once published; a new
+   * generation is a new row. `id` on the wire is the generation string.
+   */
+  programmeApplicationContent: defineTable({
+    generation: v.number(),
+    state: lifecycleValidator,
+    revision: v.number(),
+    content: programmeApplicationCopyValidator,
+  })
+    .index('by_generation', ['generation'])
+    .index('by_state_generation', ['state', 'generation']),
+
+  /**
+   * Migration bootstrap anchor: one row per frozen reference snapshot.
+   * Read by `convex/migrations.ts` and `scripts/migrate-lib.ts` to prove a seed group completed.
+   */
+  referenceDataBootstrap: defineTable({
+    key: v.literal(REFERENCE_SEED_KEY),
+    completed: v.array(v.string()),
+  }).index('by_key', ['key']),
 });

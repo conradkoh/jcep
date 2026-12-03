@@ -5,22 +5,39 @@
  * Supports collaborative form completion between Buddies and Junior Commanders.
  */
 
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, mutation, query } from './_generated/server';
-import {
-  isBuddyEvaluationComplete,
-  isJCFeedbackComplete,
-  isJCReflectionComplete,
-} from './utils/sectionCompletionHelpers';
+import { getLatestPublishedBank } from './reviewQuestionBanks';
 import { generateSecureToken, isTokenExpired } from './utils/tokenUtils';
 import { hasPermission, REVIEWS_MANAGE_PERMISSION } from '../application/auth';
+import {
+  BASELINE_QUESTION_BANK_GENERATION,
+  CURRENT_REVIEW_SCHEMA_VERSION,
+} from '../application/review/contract';
+import { getSectionCompletionSummary } from '../application/review/sectionCompletion';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
 // Schema version constant
 export const CURRENT_SCHEMA_VERSION = 1;
+
+/** Old clients send nothing; a protocol-aware client pins the latest published wording. */
+const questionBankProtocolValidator = v.optional(v.literal(1));
+
+/**
+ * A legacy caller (no protocol) is refused only when the resolved form is pinned above the
+ * baseline wording. Checked after the existing auth/token checks so it never leaks existence.
+ * Also guards writes a cached client could reach without a fresh detail read.
+ */
+function requireLegacyReadableBank(form: Doc<'reviewForms'> | null, protocol: 1 | undefined): void {
+  if (form === null || protocol === 1) return;
+  const generation = form.questionBankGeneration ?? BASELINE_QUESTION_BANK_GENERATION;
+  if (generation > BASELINE_QUESTION_BANK_GENERATION) {
+    throw new ConvexError({ code: 'UPGRADE_REQUIRED', message: 'This form needs a newer client' });
+  }
+}
 
 // Age group validator
 const ageGroupValidator = v.union(
@@ -145,18 +162,15 @@ function calculateFormStatus(
     return 'submitted';
   }
 
-  const buddyComplete = isBuddyEvaluationComplete(form);
-  const jcReflectionComplete = isJCReflectionComplete(form);
-  const jcFeedbackComplete = isJCFeedbackComplete(form);
-  const jcComplete = jcReflectionComplete && jcFeedbackComplete;
+  const summary = getSectionCompletionSummary(form);
 
-  // Both buddy and JC are complete
-  if (buddyComplete && jcComplete) {
+  // Both buddy and JC are complete; `allComplete` carries the same rule the old predicate did.
+  if (summary.allComplete) {
     return 'complete';
   }
 
   // At least one has started (buddy has evaluation OR JC has reflection OR JC has feedback)
-  if (buddyComplete || jcReflectionComplete || jcFeedbackComplete) {
+  if (summary.completedCount > 0) {
     return 'in_progress';
   }
 
@@ -173,6 +187,7 @@ export const getReviewForm = query({
   args: {
     ...SessionIdArg,
     formId: v.id('reviewForms'),
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, { sessionId: args.sessionId });
@@ -193,6 +208,8 @@ export const getReviewForm = query({
     if (!isAdmin && !isBuddy && !isJC) {
       throw new Error('Not authorized to view this form');
     }
+
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     // V2: Filter responses based on visibility settings
     // Admins always see everything
@@ -228,6 +245,7 @@ export const getReviewForm = query({
 export const getReviewFormByToken = query({
   args: {
     accessToken: v.string(),
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     // Try to find form by buddy token
@@ -240,6 +258,8 @@ export const getReviewFormByToken = query({
       if (isTokenExpired(formByBuddyToken.tokenExpiresAt)) {
         throw new Error('Access token has expired');
       }
+
+      requireLegacyReadableBank(formByBuddyToken, args.questionBankProtocol);
 
       // V2: Filter JC responses if buddy shouldn't see them
       const filteredForm = formByBuddyToken.jcResponsesVisibleToBuddy
@@ -267,6 +287,8 @@ export const getReviewFormByToken = query({
       if (isTokenExpired(formByJCToken.tokenExpiresAt)) {
         throw new Error('Access token has expired');
       }
+
+      requireLegacyReadableBank(formByJCToken, args.questionBankProtocol);
 
       // V2: Filter buddy responses if JC shouldn't see them
       const filteredForm = formByJCToken.buddyResponsesVisibleToJC
@@ -558,6 +580,7 @@ export const createReviewForm = mutation({
     evaluationDate: v.number(),
     rotationId: v.optional(v.id('rotations')),
     rotationParticipantId: v.optional(v.id('rotationParticipants')),
+    questionBankProtocol: questionBankProtocolValidator,
   },
   // fallow-ignore-next-line complexity
   handler: async (ctx, args) => {
@@ -613,8 +636,12 @@ export const createReviewForm = mutation({
       );
     }
 
+    const publishedBank = await getLatestPublishedBank(ctx, CURRENT_REVIEW_SCHEMA_VERSION);
+    const questionBankGeneration = publishedBank?.generation ?? BASELINE_QUESTION_BANK_GENERATION;
+
     const formId = await ctx.db.insert('reviewForms', {
       schemaVersion: CURRENT_SCHEMA_VERSION,
+      questionBankGeneration,
 
       // V2: Access tokens
       buddyAccessToken,
@@ -724,6 +751,7 @@ export const updateBuddyEvaluation = mutation({
     strengths: questionResponseValidator,
     areasForImprovement: questionResponseValidator,
     wordsOfEncouragement: questionResponseValidator,
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, { sessionId: args.sessionId });
@@ -748,6 +776,8 @@ export const updateBuddyEvaluation = mutation({
     if (!isAdmin && !isBuddy) {
       throw new Error('Not authorized to update buddy evaluation');
     }
+
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       buddyEvaluation: {
@@ -782,6 +812,7 @@ export const updateJCReflection = mutation({
     learningsFromJCEP: questionResponseValidator,
     whatToDoDifferently: questionResponseValidator,
     goalsForNextRotation: questionResponseValidator,
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, { sessionId: args.sessionId });
@@ -806,6 +837,8 @@ export const updateJCReflection = mutation({
     if (!isAdmin && !isJC) {
       throw new Error('Not authorized to update JC reflection');
     }
+
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       nextRotationPreference: args.nextRotationPreference,
@@ -838,6 +871,7 @@ export const updateJCFeedback = mutation({
     formId: v.id('reviewForms'),
     gratitudeToBuddy: questionResponseValidator,
     programFeedback: questionResponseValidator,
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, { sessionId: args.sessionId });
@@ -862,6 +896,8 @@ export const updateJCFeedback = mutation({
     if (!isAdmin && !isJC) {
       throw new Error('Not authorized to update JC feedback');
     }
+
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       jcFeedback: {
@@ -1180,10 +1216,12 @@ export const updateBuddyEvaluationByToken = mutation({
     strengths: questionResponseValidator,
     areasForImprovement: questionResponseValidator,
     wordsOfEncouragement: questionResponseValidator,
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     const form = await ctx.db.get('reviewForms', args.formId);
     _validateTokenAccess(form, args.accessToken, form?.buddyAccessToken ?? null);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       buddyEvaluation: {
@@ -1244,10 +1282,12 @@ export const updateJCReflectionByToken = mutation({
     learningsFromJCEP: questionResponseValidator,
     whatToDoDifferently: questionResponseValidator,
     goalsForNextRotation: questionResponseValidator,
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     const form = await ctx.db.get('reviewForms', args.formId);
     _validateTokenAccess(form, args.accessToken, form?.jcAccessToken ?? null);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       nextRotationPreference: args.nextRotationPreference,
@@ -1301,10 +1341,12 @@ export const updateJCFeedbackByToken = mutation({
     formId: v.id('reviewForms'),
     gratitudeToBuddy: questionResponseValidator,
     programFeedback: questionResponseValidator,
+    questionBankProtocol: questionBankProtocolValidator,
   },
   handler: async (ctx, args) => {
     const form = await ctx.db.get('reviewForms', args.formId);
     _validateTokenAccess(form, args.accessToken, form?.jcAccessToken ?? null);
+    requireLegacyReadableBank(form, args.questionBankProtocol);
 
     await ctx.db.patch('reviewForms', args.formId, {
       jcFeedback: {
