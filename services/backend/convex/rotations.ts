@@ -7,6 +7,7 @@ import { mutation, query } from './_generated/server';
 import { resolveRotationLinkForCreate } from './reviewForms';
 import { ROTATIONS_MANAGE_PERMISSION, requireAuthenticatedPermission } from '../application/auth';
 import type { Page, RotationMetadata } from '../application/referenceOperatorContracts';
+import { paginateReferencePage } from './utils/referencePagination';
 import { invalidReferenceInput } from './utils/referenceWrites';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
@@ -18,7 +19,6 @@ const ageGroupValidator = v.union(
 );
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
-const OPERATOR_PAGE_MAX = 100;
 
 async function requireRotationsManage(
   ctx: Parameters<typeof getAuthUser>[0],
@@ -71,15 +71,7 @@ export const listForOperator = query({
       year === undefined
         ? ctx.db.query('rotations').withIndex('by_year_quarter')
         : ctx.db.query('rotations').withIndex('by_year_quarter', (q) => q.eq('rotationYear', year));
-    let page;
-    try {
-      page = await rows.order('desc').paginate({
-        numItems: requirePageSize(args.paginationOpts.numItems),
-        cursor: args.paginationOpts.cursor,
-      });
-    } catch {
-      throw invalidReferenceInput('Invalid page cursor');
-    }
+    const page = await paginateReferencePage(rows.order('desc'), args.paginationOpts);
     return {
       items: page.page.map(toRotationMetadata),
       nextCursor: page.isDone ? null : page.continueCursor,
@@ -117,13 +109,6 @@ export const getRotationWithParticipants = query({
 
 function requireYear(value: number): number {
   if (!Number.isInteger(value)) throw invalidReferenceInput('Invalid rotation year');
-  return value;
-}
-
-function requirePageSize(value: number): number {
-  if (!Number.isInteger(value) || value < 1 || value > OPERATOR_PAGE_MAX) {
-    throw invalidReferenceInput('Invalid page size');
-  }
   return value;
 }
 

@@ -10,6 +10,7 @@ import type { AnonymousWord, DeletedRow, Page } from '../application/referenceOp
 import type { Doc, Id } from './_generated/dataModel';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import { mutation, query } from './_generated/server';
+import { paginateReferencePage } from './utils/referencePagination';
 import {
   invalidReferenceInput,
   referenceInUse,
@@ -22,15 +23,17 @@ import {
 const KEY_PATTERN = /^(adjective|noun):[a-z0-9_-]{1,32}$/;
 const WORD_PATTERN = /^[A-Za-z]{1,24}$/;
 const MAX_ACTIVE_PER_KIND = 128;
-const PAGE_MAX = 100;
 
 /** One active page, stable key ascending. */
 export const list = query({
   args: { ...SessionIdArg, paginationOpts: paginationOptsValidator },
   handler: async (ctx, args): Promise<Page<AnonymousWord>> => {
     await requireReferenceRead(ctx, args, SETTINGS_READ_PERMISSION);
-    const numItems = requirePageSize(args.paginationOpts.numItems);
-    const page = await paginateActiveWords(ctx, { numItems, cursor: args.paginationOpts.cursor });
+    const rows = ctx.db
+      .query('anonymousNameWords')
+      .withIndex('by_active_key', (q) => q.eq('deleted', false))
+      .order('asc');
+    const page = await paginateReferencePage(rows, args.paginationOpts);
     return { items: page.page.map(toWord), nextCursor: page.isDone ? null : page.continueCursor };
   },
 });
@@ -93,28 +96,6 @@ export const deleteWord = mutation({
     return { id: existing.key, deleted: true, revision };
   },
 });
-
-function requirePageSize(value: number): number {
-  if (!Number.isInteger(value) || value < 1 || value > PAGE_MAX) {
-    throw invalidReferenceInput('Invalid page size');
-  }
-  return value;
-}
-
-async function paginateActiveWords(
-  ctx: QueryCtx,
-  options: { numItems: number; cursor: string | null }
-) {
-  const rows = ctx.db
-    .query('anonymousNameWords')
-    .withIndex('by_active_key', (q) => q.eq('deleted', false))
-    .order('asc');
-  try {
-    return await rows.paginate(options);
-  } catch {
-    throw invalidReferenceInput('Invalid page cursor');
-  }
-}
 
 async function insertWord(ctx: MutationCtx, key: string, word: string): Promise<AnonymousWord> {
   const kind = kindOf(key);

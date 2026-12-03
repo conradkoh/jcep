@@ -11,7 +11,7 @@ import { generateLoginCode } from '../../modules/auth/codeUtils';
 import { getAuthUser } from '../../modules/auth/session';
 import type { Doc, Id } from '../_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
-import { invalidReferenceInput } from '../utils/referenceWrites';
+import { paginateReferencePage } from '../utils/referencePagination';
 
 // Rate limit constants — match auth.ts verifyLoginCode
 const MAX_ATTEMPTS = 5;
@@ -19,7 +19,6 @@ const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
 const MAX_CODE_GENERATION_ATTEMPTS = 5;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const OPERATOR_PAGE_MAX = 100;
 
 export type { InviteStatus } from '../../application/auth/inviteContract';
 
@@ -86,19 +85,8 @@ export const listForOperator = query({
   handler: async (ctx, args): Promise<Page<InviteMetadata>> => {
     await _requireInvitesManager(ctx, args);
     const now = Date.now(); // one evaluation timestamp for the whole page
-    let page;
-    try {
-      page = await ctx.db
-        .query('invites')
-        .withIndex('by_created_at')
-        .order('desc')
-        .paginate({
-          numItems: requirePageSize(args.paginationOpts.numItems),
-          cursor: args.paginationOpts.cursor,
-        });
-    } catch {
-      throw invalidReferenceInput('Invalid page cursor');
-    }
+    const rows = ctx.db.query('invites').withIndex('by_created_at').order('desc');
+    const page = await paginateReferencePage(rows, args.paginationOpts);
     return {
       items: page.page.map((invite) => toInviteMetadata(invite, now)),
       nextCursor: page.isDone ? null : page.continueCursor,
@@ -116,13 +104,6 @@ export const getForOperator = query({
     return row === null ? null : toInviteMetadata(row, Date.now());
   },
 });
-
-function requirePageSize(value: number): number {
-  if (!Number.isInteger(value) || value < 1 || value > OPERATOR_PAGE_MAX) {
-    throw invalidReferenceInput('Invalid page size');
-  }
-  return value;
-}
 
 function toInviteMetadata(invite: Doc<'invites'>, now: number): InviteMetadata {
   return {
