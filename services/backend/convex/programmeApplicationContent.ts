@@ -104,39 +104,7 @@ export const create = mutation({
   args: { ...SessionIdArg, id: v.string(), content: programmeApplicationCopyValidator },
   handler: async (ctx, args): Promise<ProgrammeContent> => {
     await requireReferenceWrite(ctx, args, SETTINGS_WRITE_PERMISSION);
-    const generation = parseGeneration(args.id);
-    const content = requireCopy(args.content);
-    const existing = await findByGeneration(ctx, generation);
-    if (existing !== null) {
-      if (
-        existing.state === 'draft' &&
-        existing.revision === 1 &&
-        sameCopyContent(existing.content, content)
-      ) {
-        return toProgrammeContent(existing);
-      }
-      throw generationTaken(existing);
-    }
-    if (generation < FIRST_ALLOCATABLE_GENERATION) {
-      throw new ConvexError({ code: 'CONFLICT', message: 'Generation 1 is the seeded baseline' });
-    }
-    const highest = await highestAllocated(ctx);
-    if (highest !== null && generation <= highest.generation) {
-      throw generationTaken(null);
-    }
-    await ctx.db.insert('programmeApplicationContent', {
-      generation,
-      state: 'draft',
-      revision: 1,
-      content,
-    });
-    return {
-      id: String(generation),
-      generation,
-      state: 'draft',
-      revision: 1,
-      content,
-    };
+    return await insertDraftContent(ctx, parseGeneration(args.id), requireCopy(args.content));
   },
 });
 
@@ -165,25 +133,10 @@ export const deleteContent = mutation({
   args: { ...SessionIdArg, id: v.string(), expectedRevision: v.number() },
   handler: async (ctx, args): Promise<{ id: string; deleted: true; revision: number }> => {
     await requireReferenceWrite(ctx, args, SETTINGS_WRITE_PERMISSION);
-    const generation = parseGeneration(args.id);
-    const existing = await findByGeneration(ctx, generation);
-    if (existing === null) throw referenceRowNotFound('Programme content not found');
-    if (existing.state === 'published') {
-      throw referenceInUse('Published programme content cannot be deleted');
-    }
-    if (existing.state === 'deleted') {
-      if (args.expectedRevision !== existing.revision) {
-        throw revisionConflict(args.expectedRevision, existing.revision);
-      }
-      return { id: args.id, deleted: true, revision: existing.revision };
-    }
-    requireExpectedRevision(existing.revision, args.expectedRevision);
-    const revision = existing.revision + 1;
-    await ctx.db.patch('programmeApplicationContent', existing._id, {
-      state: 'deleted',
-      revision,
+    return await removeDraftContent(ctx, {
+      id: args.id,
+      expectedRevision: args.expectedRevision,
     });
-    return { id: args.id, deleted: true, revision };
   },
 });
 
@@ -324,38 +277,101 @@ function requireText(value: string, maxLength: number): void {
   }
 }
 
+async function insertDraftContent(
+  ctx: MutationCtx,
+  generation: number,
+  content: ProgrammeApplicationCopy
+): Promise<ProgrammeContent> {
+  const existing = await findByGeneration(ctx, generation);
+  if (existing !== null) return reuseDraftContent(existing, content);
+  assertAllocatable(generation, await highestAllocated(ctx));
+  await ctx.db.insert('programmeApplicationContent', {
+    generation,
+    state: 'draft',
+    revision: 1,
+    content,
+  });
+  return { id: String(generation), generation, state: 'draft', revision: 1, content };
+}
+
+function reuseDraftContent(
+  existing: Doc<'programmeApplicationContent'>,
+  content: ProgrammeApplicationCopy
+): ProgrammeContent {
+  const reusable =
+    existing.state === 'draft' &&
+    existing.revision === 1 &&
+    sameCopyContent(existing.content, content);
+  if (reusable) return toProgrammeContent(existing);
+  throw generationTaken(existing);
+}
+
+function assertAllocatable(
+  generation: number,
+  highest: Doc<'programmeApplicationContent'> | null
+): void {
+  if (generation < FIRST_ALLOCATABLE_GENERATION) {
+    throw new ConvexError({ code: 'CONFLICT', message: 'Generation 1 is the seeded baseline' });
+  }
+  if (highest !== null && generation <= highest.generation) throw generationTaken(null);
+}
+
+async function removeDraftContent(
+  ctx: MutationCtx,
+  args: { id: string; expectedRevision: number }
+): Promise<{ id: string; deleted: true; revision: number }> {
+  const existing = await findByGeneration(ctx, parseGeneration(args.id));
+  if (existing === null) throw referenceRowNotFound('Programme content not found');
+  return await tombstoneContent(ctx, args, existing);
+}
+
+async function tombstoneContent(
+  ctx: MutationCtx,
+  args: { id: string; expectedRevision: number },
+  existing: Doc<'programmeApplicationContent'>
+): Promise<{ id: string; deleted: true; revision: number }> {
+  if (existing.state === 'published') {
+    throw referenceInUse('Published programme content cannot be deleted');
+  }
+  if (existing.state === 'deleted') return repeatDelete(args, existing.revision);
+  requireExpectedRevision(existing.revision, args.expectedRevision);
+  const revision = existing.revision + 1;
+  await ctx.db.patch('programmeApplicationContent', existing._id, { state: 'deleted', revision });
+  return { id: args.id, deleted: true, revision };
+}
+
+function repeatDelete(
+  args: { id: string; expectedRevision: number },
+  revision: number
+): { id: string; deleted: true; revision: number } {
+  if (args.expectedRevision !== revision) throw revisionConflict(args.expectedRevision, revision);
+  return { id: args.id, deleted: true, revision };
+}
+
 /** A supplied block replaces that whole block; omitted blocks keep their stored text. */
 function mergeCopy(
   current: ProgrammeApplicationCopy,
   patch: Partial<ProgrammeApplicationCopy> | undefined
 ): ProgrammeApplicationCopy {
-  if (patch === undefined) return current;
-  return {
-    heading: patch.heading ?? current.heading,
-    motto: patch.motto ?? current.motto,
-    pledge: patch.pledge ?? current.pledge,
-    code: patch.code ?? current.code,
-    acknowledgement: patch.acknowledgement ?? current.acknowledgement,
-  };
+  return { ...current, ...patch };
 }
 
 function sameCopyContent(left: ProgrammeApplicationCopy, right: ProgrammeApplicationCopy): boolean {
-  return (
-    left.heading === right.heading &&
-    left.motto.title === right.motto.title &&
-    left.motto.emphasis === right.motto.emphasis &&
-    left.motto.body === right.motto.body &&
-    left.pledge.title === right.pledge.title &&
-    left.pledge.body === right.pledge.body &&
-    left.code.title === right.code.title &&
-    left.code.entries.length === right.code.entries.length &&
-    left.code.entries.every(
-      (entry, index) =>
-        entry.label === right.code.entries[index]?.label &&
-        entry.body === right.code.entries[index]?.body
-    ) &&
-    left.acknowledgement === right.acknowledgement
-  );
+  return copyValues(left).every((value, index) => value === copyValues(right)[index]);
+}
+
+function copyValues(content: ProgrammeApplicationCopy): string[] {
+  return [
+    content.heading,
+    content.motto.title,
+    content.motto.emphasis,
+    content.motto.body,
+    content.pledge.title,
+    content.pledge.body,
+    content.code.title,
+    ...content.code.entries.flatMap((entry) => [entry.label, entry.body]),
+    content.acknowledgement,
+  ];
 }
 
 function toProgrammeContent(row: Doc<'programmeApplicationContent'>): ProgrammeContent {

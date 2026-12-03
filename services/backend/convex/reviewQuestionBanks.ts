@@ -15,7 +15,13 @@ import {
   requireReferenceRead,
   requireReferenceWrite,
 } from './utils/referenceWrites';
-import { CURRENT_REVIEW_SCHEMA_VERSION, questionsValidator } from '../application/review/contract';
+import {
+  CURRENT_REVIEW_SCHEMA_VERSION,
+  buddyEvaluationQuestionKeys,
+  jcFeedbackQuestionKeys,
+  jcReflectionQuestionKeys,
+  questionsValidator,
+} from '../application/review/contract';
 
 const PAGE_MAX = 100;
 const MAX_TEXT_LENGTH = 512;
@@ -88,45 +94,7 @@ export const create = mutation({
   args: { ...SessionIdArg, id: v.string(), content: questionsValidator },
   handler: async (ctx, args): Promise<QuestionBank> => {
     await requireReferenceWrite(ctx, args, REVIEWS_MANAGE_PERMISSION);
-    const generation = parseGeneration(args.id);
-    const content = requireQuestions(args.content);
-    const existing = await findBySchemaAndGeneration(
-      ctx,
-      CURRENT_REVIEW_SCHEMA_VERSION,
-      generation
-    );
-    if (existing !== null) {
-      if (
-        existing.state === 'draft' &&
-        existing.revision === 1 &&
-        sameQuestionContent(existing.content, content)
-      ) {
-        return toQuestionBank(existing);
-      }
-      throw generationTaken(existing);
-    }
-    if (generation < FIRST_ALLOCATABLE_GENERATION) {
-      throw new ConvexError({ code: 'CONFLICT', message: 'Generation 1 is the seeded baseline' });
-    }
-    const highest = await highestAllocated(ctx, CURRENT_REVIEW_SCHEMA_VERSION);
-    if (highest !== null && generation <= highest.generation) {
-      throw generationTaken(null);
-    }
-    await ctx.db.insert('reviewQuestionBanks', {
-      schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
-      generation,
-      state: 'draft',
-      revision: 1,
-      content,
-    });
-    return {
-      id: `${CURRENT_REVIEW_SCHEMA_VERSION}:${generation}`,
-      schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
-      generation,
-      state: 'draft',
-      revision: 1,
-      content,
-    };
+    return await insertDraftBank(ctx, parseGeneration(args.id), requireQuestions(args.content));
   },
 });
 
@@ -157,26 +125,10 @@ export const deleteBank = mutation({
   args: { ...SessionIdArg, id: v.string(), expectedRevision: v.number() },
   handler: async (ctx, args): Promise<{ id: string; deleted: true; revision: number }> => {
     await requireReferenceWrite(ctx, args, REVIEWS_MANAGE_PERMISSION);
-    const generation = parseGeneration(args.id);
-    const existing = await findBySchemaAndGeneration(
-      ctx,
-      CURRENT_REVIEW_SCHEMA_VERSION,
-      generation
-    );
-    if (existing === null) throw referenceRowNotFound('Review bank not found');
-    if (existing.state === 'published') {
-      throw referenceInUse('Published review banks cannot be deleted');
-    }
-    if (existing.state === 'deleted') {
-      if (args.expectedRevision !== existing.revision) {
-        throw revisionConflict(args.expectedRevision, existing.revision);
-      }
-      return { id: args.id, deleted: true, revision: existing.revision };
-    }
-    requireExpectedRevision(existing.revision, args.expectedRevision);
-    const revision = existing.revision + 1;
-    await ctx.db.patch('reviewQuestionBanks', existing._id, { state: 'deleted', revision });
-    return { id: args.id, deleted: true, revision };
+    return await removeDraftBank(ctx, {
+      id: args.id,
+      expectedRevision: args.expectedRevision,
+    });
   },
 });
 
@@ -299,41 +251,115 @@ function revisionConflict(expectedRevision: number, currentRevision: number) {
   });
 }
 
+async function insertDraftBank(
+  ctx: MutationCtx,
+  generation: number,
+  content: Questions
+): Promise<QuestionBank> {
+  const existing = await findBySchemaAndGeneration(ctx, CURRENT_REVIEW_SCHEMA_VERSION, generation);
+  if (existing !== null) return reuseDraftBank(existing, content);
+  assertAllocatable(generation, await highestAllocated(ctx, CURRENT_REVIEW_SCHEMA_VERSION));
+  await ctx.db.insert('reviewQuestionBanks', {
+    schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
+    generation,
+    state: 'draft',
+    revision: 1,
+    content,
+  });
+  return {
+    id: `${CURRENT_REVIEW_SCHEMA_VERSION}:${generation}`,
+    schemaVersion: CURRENT_REVIEW_SCHEMA_VERSION,
+    generation,
+    state: 'draft',
+    revision: 1,
+    content,
+  };
+}
+
+function reuseDraftBank(existing: Doc<'reviewQuestionBanks'>, content: Questions): QuestionBank {
+  const reusable =
+    existing.state === 'draft' &&
+    existing.revision === 1 &&
+    sameQuestionContent(existing.content, content);
+  if (reusable) return toQuestionBank(existing);
+  throw generationTaken(existing);
+}
+
+function assertAllocatable(generation: number, highest: Doc<'reviewQuestionBanks'> | null): void {
+  if (generation < FIRST_ALLOCATABLE_GENERATION) {
+    throw new ConvexError({ code: 'CONFLICT', message: 'Generation 1 is the seeded baseline' });
+  }
+  if (highest !== null && generation <= highest.generation) throw generationTaken(null);
+}
+
+async function removeDraftBank(
+  ctx: MutationCtx,
+  args: { id: string; expectedRevision: number }
+): Promise<{ id: string; deleted: true; revision: number }> {
+  const existing = await findBySchemaAndGeneration(
+    ctx,
+    CURRENT_REVIEW_SCHEMA_VERSION,
+    parseGeneration(args.id)
+  );
+  if (existing === null) throw referenceRowNotFound('Review bank not found');
+  return await tombstoneBank(ctx, args, existing);
+}
+
+async function tombstoneBank(
+  ctx: MutationCtx,
+  args: { id: string; expectedRevision: number },
+  existing: Doc<'reviewQuestionBanks'>
+): Promise<{ id: string; deleted: true; revision: number }> {
+  if (existing.state === 'published') {
+    throw referenceInUse('Published review banks cannot be deleted');
+  }
+  if (existing.state === 'deleted') return repeatDelete(args, existing.revision);
+  requireExpectedRevision(existing.revision, args.expectedRevision);
+  const revision = existing.revision + 1;
+  await ctx.db.patch('reviewQuestionBanks', existing._id, { state: 'deleted', revision });
+  return { id: args.id, deleted: true, revision };
+}
+
+function repeatDelete(
+  args: { id: string; expectedRevision: number },
+  revision: number
+): { id: string; deleted: true; revision: number } {
+  if (args.expectedRevision !== revision) throw revisionConflict(args.expectedRevision, revision);
+  return { id: args.id, deleted: true, revision };
+}
+
 /** All ten prompts: non-empty after trim, at most 512 characters each. */
 function requireQuestions(content: Questions): Questions {
-  for (const section of [content.buddyEvaluation, content.jcReflection, content.jcFeedback]) {
-    for (const value of Object.values(section)) {
-      if (typeof value !== 'string' || value.trim() === '' || value.length > MAX_TEXT_LENGTH) {
-        throw invalidReferenceInput('Review prompt text is invalid');
-      }
-    }
+  const values = [
+    ...buddyEvaluationQuestionKeys.map((key) => content.buddyEvaluation[key]),
+    ...jcReflectionQuestionKeys.map((key) => content.jcReflection[key]),
+    ...jcFeedbackQuestionKeys.map((key) => content.jcFeedback[key]),
+  ];
+  if (values.some(isInvalidPrompt)) {
+    throw invalidReferenceInput('Review prompt text is invalid');
   }
   return content;
 }
 
+function isInvalidPrompt(value: string): boolean {
+  return value.trim() === '' || value.length > MAX_TEXT_LENGTH;
+}
+
 /** A supplied section replaces that whole section map; omitted sections keep their text. */
 function mergeQuestions(current: Questions, patch: Partial<Questions> | undefined): Questions {
-  if (patch === undefined) return current;
-  return {
-    buddyEvaluation: patch.buddyEvaluation ?? current.buddyEvaluation,
-    jcReflection: patch.jcReflection ?? current.jcReflection,
-    jcFeedback: patch.jcFeedback ?? current.jcFeedback,
-  };
+  return { ...current, ...patch };
 }
 
 function sameQuestionContent(left: Questions, right: Questions): boolean {
-  return (
-    left.buddyEvaluation.tasksParticipated === right.buddyEvaluation.tasksParticipated &&
-    left.buddyEvaluation.strengths === right.buddyEvaluation.strengths &&
-    left.buddyEvaluation.areasForImprovement === right.buddyEvaluation.areasForImprovement &&
-    left.buddyEvaluation.wordsOfEncouragement === right.buddyEvaluation.wordsOfEncouragement &&
-    left.jcReflection.activitiesParticipated === right.jcReflection.activitiesParticipated &&
-    left.jcReflection.learningsFromJCEP === right.jcReflection.learningsFromJCEP &&
-    left.jcReflection.whatToDoDifferently === right.jcReflection.whatToDoDifferently &&
-    left.jcReflection.goalsForNextRotation === right.jcReflection.goalsForNextRotation &&
-    left.jcFeedback.gratitudeToBuddy === right.jcFeedback.gratitudeToBuddy &&
-    left.jcFeedback.programFeedback === right.jcFeedback.programFeedback
-  );
+  return questionValues(left).every((value, index) => value === questionValues(right)[index]);
+}
+
+function questionValues(content: Questions): string[] {
+  return [
+    ...buddyEvaluationQuestionKeys.map((key) => content.buddyEvaluation[key]),
+    ...jcReflectionQuestionKeys.map((key) => content.jcReflection[key]),
+    ...jcFeedbackQuestionKeys.map((key) => content.jcFeedback[key]),
+  ];
 }
 
 function toQuestionBank(row: Doc<'reviewQuestionBanks'>): QuestionBank {

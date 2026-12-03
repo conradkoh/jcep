@@ -402,6 +402,142 @@ export function createConvexBackend(options: {
     }
   }
 
+  async function listQuestionBanks(sessionId: string, input: ListInput<'review-questions'>) {
+    const page = await client.query(api.reviewQuestionBanks.list, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+      drafts: input.drafts,
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getQuestionBank(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.reviewQuestionBanks.show, { sessionId: sessionId as SessionId, id })
+    );
+  }
+
+  async function writeQuestionBank(sessionId: string, input: WriteInput<'review-questions'>) {
+    const handlers = {
+      create: () =>
+        client.mutation(api.reviewQuestionBanks.create, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          content: (input as { operation: 'create'; value: unknown }).value as never,
+        }),
+      update: () =>
+        client.mutation(api.reviewQuestionBanks.update, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+          content: (input as { operation: 'update'; value: unknown }).value as never,
+        }),
+      delete: () =>
+        client.mutation(api.reviewQuestionBanks.deleteBank, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+      publish: () =>
+        client.mutation(api.reviewQuestionBanks.publish, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+    };
+    return await handlers[input.operation]();
+  }
+
+  async function listProgrammeContent(sessionId: string, input: ListInput<'programme-content'>) {
+    const page = await client.query(api.programmeApplicationContent.list, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+      drafts: input.drafts,
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getProgrammeContent(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.programmeApplicationContent.show, {
+        sessionId: sessionId as SessionId,
+        id,
+      })
+    );
+  }
+
+  async function writeProgrammeContent(sessionId: string, input: WriteInput<'programme-content'>) {
+    const handlers = {
+      create: () =>
+        client.mutation(api.programmeApplicationContent.create, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          content: (input as { operation: 'create'; value: unknown }).value as never,
+        }),
+      update: () =>
+        client.mutation(api.programmeApplicationContent.update, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+          content: (input as { operation: 'update'; value: unknown }).value as never,
+        }),
+      delete: () =>
+        client.mutation(api.programmeApplicationContent.deleteContent, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+      publish: () =>
+        client.mutation(api.programmeApplicationContent.publish, {
+          sessionId: sessionId as SessionId,
+          id: input.id,
+          expectedRevision: (input as { expectedRevision: number }).expectedRevision,
+        }),
+    };
+    return await handlers[input.operation]();
+  }
+
+  async function listRotationsForOperator(sessionId: string, input: ListInput<'rotations'>) {
+    const page = await client.query(api.rotations.listForOperator, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+      year: input.year,
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getRotationForOperator(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.rotations.getForOperator, { sessionId: sessionId as SessionId, id })
+    );
+  }
+
+  async function listInvitesForOperator(sessionId: string, input: ListInput<'invites'>) {
+    const page = await client.query(api.system.invites.listForOperator, {
+      sessionId: sessionId as SessionId,
+      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+
+  async function getInviteForOperator(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.system.invites.getForOperator, { sessionId: sessionId as SessionId, id })
+    );
+  }
+
+  async function listContracts(sessionId: string) {
+    return await listBounded(() =>
+      client.query(api.referenceContracts.list, { sessionId: sessionId as SessionId })
+    );
+  }
+
+  async function getContract(sessionId: string, id: string) {
+    return await call(() =>
+      client.query(api.referenceContracts.show, { sessionId: sessionId as SessionId, id })
+    );
+  }
+
   async function listReferenceFor(
     sessionId: string,
     resource: Resource,
@@ -414,9 +550,17 @@ export function createConvexBackend(options: {
       'directory-labels': () => call(() => listDirectoryLabels(sessionId)),
       'anonymous-name-words': () =>
         call(() => listAnonymousNameWords(sessionId, input as ListInput<'anonymous-name-words'>)),
+      'review-questions': () =>
+        call(() => listQuestionBanks(sessionId, input as ListInput<'review-questions'>)),
       'signup-settings': () => call(() => listSignupSettings(sessionId)),
       'programme-schedule': () => call(() => listProgrammeSchedules(sessionId)),
+      'programme-content': () =>
+        call(() => listProgrammeContent(sessionId, input as ListInput<'programme-content'>)),
       'app-version': () => call(() => listAppVersions(sessionId)),
+      rotations: () =>
+        call(() => listRotationsForOperator(sessionId, input as ListInput<'rotations'>)),
+      invites: () => call(() => listInvitesForOperator(sessionId, input as ListInput<'invites'>)),
+      'reference-contracts': () => call(() => listContracts(sessionId)),
     };
     return (await handlers[resource]()) as ListResult<Resource>;
   }
@@ -431,9 +575,14 @@ export function createConvexBackend(options: {
       'age-groups': () => call(() => getAgeGroup(sessionId, id)),
       'directory-labels': () => call(() => getDirectoryLabel(sessionId, id)),
       'anonymous-name-words': () => call(() => getAnonymousWord(sessionId, id)),
+      'review-questions': () => call(() => getQuestionBank(sessionId, id)),
       'signup-settings': () => call(() => getSignupSettings(sessionId, id)),
       'programme-schedule': () => call(() => getProgrammeSchedule(sessionId, id)),
+      'programme-content': () => call(() => getProgrammeContent(sessionId, id)),
       'app-version': () => call(() => getAppVersion(sessionId, id)),
+      rotations: () => call(() => getRotationForOperator(sessionId, id)),
+      invites: () => call(() => getInviteForOperator(sessionId, id)),
+      'reference-contracts': () => call(() => getContract(sessionId, id)),
     };
     return (await handlers[resource]()) as RowMap[Resource] | null;
   }
@@ -451,10 +600,14 @@ export function createConvexBackend(options: {
         call(() => writeDirectoryLabel(sessionId, input as WriteInput<'directory-labels'>)),
       'anonymous-name-words': () =>
         call(() => writeAnonymousWord(sessionId, input as WriteInput<'anonymous-name-words'>)),
+      'review-questions': () =>
+        call(() => writeQuestionBank(sessionId, input as WriteInput<'review-questions'>)),
       'signup-settings': () =>
         call(() => writeSignupSettings(sessionId, input as WriteInput<'signup-settings'>)),
       'programme-schedule': () =>
         call(() => writeProgrammeSchedule(sessionId, input as WriteInput<'programme-schedule'>)),
+      'programme-content': () =>
+        call(() => writeProgrammeContent(sessionId, input as WriteInput<'programme-content'>)),
       'app-version': () =>
         call(() => writeAppVersion(sessionId, input as WriteInput<'app-version'>)),
     };

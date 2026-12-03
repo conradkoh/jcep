@@ -6,8 +6,11 @@
  * no data registry, no domain calls belong here.
  */
 import type { EffectiveRole, UserType } from './auth/directoryContract';
+import type { InviteStatus } from './auth/inviteContract';
+import type { Permission } from './auth/permissions';
 import type { Lifecycle } from './lifecycle';
 import type { AgeGroup } from './programme/ageGroups';
+import type { ReviewSectionKey, ReviewStatus } from './review/contract';
 import type { SignupMethod } from '../config/signupMethods';
 
 export type RowRevision = number;
@@ -108,15 +111,66 @@ export interface ProgrammeContent {
   content: ProgrammeApplicationCopy;
 }
 
+export interface RotationMetadata {
+  id: string;
+  year: number;
+  slot: number;
+  evaluationDate: number;
+  label: string | null;
+}
+
+export interface InviteMetadata {
+  id: string;
+  createdAt: number;
+  expiresAt: number | null;
+  status: InviteStatus;
+}
+
+export interface ContractValueMap {
+  'candidate-batch': { offset: number };
+  'rotation-calendar': { monthDefaults: number[] };
+  'rotation-slots': { options: { value: number; label: string }[] };
+  'review-statuses': { statuses: { code: ReviewStatus; label: string; filterLabel: string }[] };
+  'review-sections': {
+    sections: { key: ReviewSectionKey; label: string; countsTowardCompletion: boolean }[];
+  };
+  'review-schema': { current: number; supported: number[] };
+  roles: { roles: { role: string; permissions: string[] }[] };
+  permissions: { permissions: { key: Permission; description: string }[] };
+  'user-role-presets': { effectiveRoles: EffectiveRole[]; userTypes: UserType[] };
+  'invite-statuses': { statuses: { code: InviteStatus; label: string }[] };
+  'invite-expiry': { days: number };
+  'review-years': { defaultCount: number; years: number[] };
+  branding: {
+    name: string;
+    shortName: string;
+    description: string;
+    organization: string;
+    pwaInitialFallback: string;
+  };
+  'signup-methods': { supported: SignupMethod[] };
+}
+
+export type ContractId = keyof ContractValueMap;
+export type ContractSummary = { id: ContractId; title: string };
+export type Contract = {
+  [K in ContractId]: { id: K; title: string; value: ContractValueMap[K] };
+}[ContractId];
+
 /** One entry per operator resource. Later packages add keys; the generic surface stays fixed. */
 export interface RowMap {
   'programme-candidates': Candidate;
   'age-groups': AgeOption;
+  'review-questions': QuestionBank;
   'directory-labels': DirectoryLabel;
   'anonymous-name-words': AnonymousWord;
   'signup-settings': Signup;
   'programme-schedule': Schedule;
+  'programme-content': ProgrammeContent;
   'app-version': AppVersion;
+  rotations: RotationMetadata;
+  invites: InviteMetadata;
+  'reference-contracts': Contract;
 }
 
 export type Resource = keyof RowMap;
@@ -125,27 +179,46 @@ export type WritableResource = Exclude<Resource, 'rotations' | 'invites' | 'refe
 export interface CreateMap {
   'programme-candidates': Pick<Candidate, 'fullName' | 'birthYear'>;
   'age-groups': Omit<AgeOption, 'id' | 'revision'>;
+  'review-questions': Questions;
   'directory-labels': { label: string };
   'anonymous-name-words': { word: string };
   'signup-settings': { allowedMethods: SignupMethod[] };
   'programme-schedule': Omit<Schedule, 'id' | 'revision'>;
+  'programme-content': ProgrammeApplicationCopy;
   'app-version': { version: string };
+  // Non-writable resources have no create or update payload.
+  rotations: never;
+  invites: never;
+  'reference-contracts': never;
 }
 
-export type UpdateMap = { [K in WritableResource]: Partial<CreateMap[K]> };
+export type UpdateMap = {
+  [K in Resource]: K extends WritableResource ? Partial<CreateMap[K]> : never;
+};
 
 export interface ListInputMap {
   'programme-candidates': { cursor: string | null; batchYear?: number };
   'age-groups': { cursor: string | null };
+  'review-questions': { cursor: string | null; drafts?: boolean };
   'directory-labels': { cursor: string | null };
   'anonymous-name-words': { cursor: string | null };
   'signup-settings': { cursor: string | null };
   'programme-schedule': { cursor: string | null };
+  'programme-content': { cursor: string | null; drafts?: boolean };
   'app-version': { cursor: string | null };
+  rotations: { cursor: string | null; year?: number };
+  invites: { cursor: string | null };
+  'reference-contracts': { cursor: string | null };
 }
 
 export type ListInput<K extends Resource> = ListInputMap[K];
-export type ListResult<K extends Resource> = Page<RowMap[K]>;
+
+/** List rows are the row itself except for contracts, which list as id/title summaries. */
+export type ListRowMap = Omit<RowMap, 'reference-contracts'> & {
+  'reference-contracts': ContractSummary;
+};
+export type ListRow<K extends Resource> = ListRowMap[K];
+export type ListResult<K extends Resource> = Page<ListRow<K>>;
 
 type PublishVariant<K extends WritableResource> = K extends 'review-questions' | 'programme-content'
   ? { operation: 'publish'; id: string; expectedRevision: number }

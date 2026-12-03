@@ -27,6 +27,7 @@ import type * as presentations from "../presentations.js";
 import type * as programmeAdministration from "../programmeAdministration.js";
 import type * as programmeApplicationContent from "../programmeApplicationContent.js";
 import type * as programmeSchedule from "../programmeSchedule.js";
+import type * as referenceContracts from "../referenceContracts.js";
 import type * as reviewForms from "../reviewForms.js";
 import type * as reviewQuestionBanks from "../reviewQuestionBanks.js";
 import type * as rotations from "../rotations.js";
@@ -65,6 +66,7 @@ declare const fullApi: ApiFromModules<{
   programmeAdministration: typeof programmeAdministration;
   programmeApplicationContent: typeof programmeApplicationContent;
   programmeSchedule: typeof programmeSchedule;
+  referenceContracts: typeof referenceContracts;
   reviewForms: typeof reviewForms;
   reviewQuestionBanks: typeof reviewQuestionBanks;
   rotations: typeof rotations;

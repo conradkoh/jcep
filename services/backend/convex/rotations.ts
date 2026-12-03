@@ -1,3 +1,4 @@
+import { paginationOptsValidator } from 'convex/server';
 import { v } from 'convex/values';
 import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
@@ -5,6 +6,8 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 import { mutation, query } from './_generated/server';
 import { resolveRotationLinkForCreate } from './reviewForms';
 import { ROTATIONS_MANAGE_PERMISSION, requireAuthenticatedPermission } from '../application/auth';
+import type { Page, RotationMetadata } from '../application/referenceOperatorContracts';
+import { invalidReferenceInput } from './utils/referenceWrites';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
 const ageGroupValidator = v.union(
@@ -15,6 +18,7 @@ const ageGroupValidator = v.union(
 );
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const OPERATOR_PAGE_MAX = 100;
 
 async function requireRotationsManage(
   ctx: Parameters<typeof getAuthUser>[0],
@@ -53,6 +57,47 @@ export const listRotations = query({
   },
 });
 
+/** Operator projection: never reads participants, review forms or applications (design B4/B7). */
+export const listForOperator = query({
+  args: {
+    ...SessionIdArg,
+    paginationOpts: paginationOptsValidator,
+    year: v.optional(v.number()),
+  },
+  handler: async (ctx, args): Promise<Page<RotationMetadata>> => {
+    await requireRotationsManage(ctx, args);
+    const year = args.year === undefined ? undefined : requireYear(args.year);
+    const rows =
+      year === undefined
+        ? ctx.db.query('rotations').withIndex('by_year_quarter')
+        : ctx.db.query('rotations').withIndex('by_year_quarter', (q) => q.eq('rotationYear', year));
+    let page;
+    try {
+      page = await rows.order('desc').paginate({
+        numItems: requirePageSize(args.paginationOpts.numItems),
+        cursor: args.paginationOpts.cursor,
+      });
+    } catch {
+      throw invalidReferenceInput('Invalid page cursor');
+    }
+    return {
+      items: page.page.map(toRotationMetadata),
+      nextCursor: page.isDone ? null : page.continueCursor,
+    };
+  },
+});
+
+export const getForOperator = query({
+  args: { ...SessionIdArg, id: v.string() },
+  handler: async (ctx, args): Promise<RotationMetadata | null> => {
+    await requireRotationsManage(ctx, args);
+    const rotationId = ctx.db.normalizeId('rotations', args.id);
+    if (rotationId === null) return null;
+    const row = await ctx.db.get('rotations', rotationId);
+    return row === null ? null : toRotationMetadata(row);
+  },
+});
+
 export const getRotationWithParticipants = query({
   args: {
     ...SessionIdArg,
@@ -69,6 +114,34 @@ export const getRotationWithParticipants = query({
     return { rotation, participants };
   },
 });
+
+function requireYear(value: number): number {
+  if (!Number.isInteger(value)) throw invalidReferenceInput('Invalid rotation year');
+  return value;
+}
+
+function requirePageSize(value: number): number {
+  if (!Number.isInteger(value) || value < 1 || value > OPERATOR_PAGE_MAX) {
+    throw invalidReferenceInput('Invalid page size');
+  }
+  return value;
+}
+
+function toRotationMetadata(row: {
+  _id: string;
+  rotationYear: number;
+  rotationQuarter: number;
+  evaluationDate: number;
+  label?: string;
+}): RotationMetadata {
+  return {
+    id: row._id,
+    year: row.rotationYear,
+    slot: row.rotationQuarter,
+    evaluationDate: row.evaluationDate,
+    label: row.label ?? null,
+  };
+}
 
 export const createRotation = mutation({
   args: {

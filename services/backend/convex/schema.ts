@@ -6,7 +6,7 @@ import { directoryLabelKeyValidator } from '../application/auth/directoryContrac
 import { lifecycleValidator } from '../application/lifecycle';
 import { ageGroupValidator } from '../application/programme/ageGroups';
 import { programmeApplicationCopyValidator } from '../application/programme/applicationContent';
-import { questionsValidator } from '../application/review/contract';
+import { questionsValidator, reviewStatusValidator } from '../application/review/contract';
 
 /**
  * Database schema definition for the application.
@@ -397,12 +397,7 @@ export default defineSchema({
     ),
 
     // Meta
-    status: v.union(
-      v.literal('not_started'),
-      v.literal('in_progress'),
-      v.literal('complete'),
-      v.literal('submitted')
-    ),
+    status: reviewStatusValidator,
     submittedAt: v.union(v.number(), v.null()),
     submittedBy: v.union(v.id('users'), v.null()),
     createdBy: v.id('users'),

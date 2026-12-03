@@ -41,34 +41,36 @@ export interface SectionCompletionSummary {
   totalSections: number;
 }
 
-export function isBuddyEvaluationComplete(form: CompletionForm): boolean {
-  if (!form.buddyEvaluation) return false;
-  const { tasksParticipated, strengths, areasForImprovement, wordsOfEncouragement } =
-    form.buddyEvaluation;
-  return (
-    tasksParticipated.answer.trim() !== '' &&
-    strengths.answer.trim() !== '' &&
-    areasForImprovement.answer.trim() !== '' &&
-    wordsOfEncouragement.answer.trim() !== ''
-  );
+function isBuddyEvaluationComplete(form: CompletionForm): boolean {
+  const section = form.buddyEvaluation;
+  if (!section) return false;
+  return [
+    section.tasksParticipated,
+    section.strengths,
+    section.areasForImprovement,
+    section.wordsOfEncouragement,
+  ].every(isAnswered);
 }
 
-export function isJCReflectionComplete(form: CompletionForm): boolean {
-  if (!form.jcReflection || !form.nextRotationPreference) return false;
-  const { activitiesParticipated, learningsFromJCEP, whatToDoDifferently, goalsForNextRotation } =
-    form.jcReflection;
-  return (
-    activitiesParticipated.answer.trim() !== '' &&
-    learningsFromJCEP.answer.trim() !== '' &&
-    whatToDoDifferently.answer.trim() !== '' &&
-    goalsForNextRotation.answer.trim() !== ''
-  );
+function isJCReflectionComplete(form: CompletionForm): boolean {
+  const section = form.jcReflection;
+  if (!section || !form.nextRotationPreference) return false;
+  return [
+    section.activitiesParticipated,
+    section.learningsFromJCEP,
+    section.whatToDoDifferently,
+    section.goalsForNextRotation,
+  ].every(isAnswered);
 }
 
-export function isJCFeedbackComplete(form: CompletionForm): boolean {
-  if (!form.jcFeedback) return false;
-  const { gratitudeToBuddy, programFeedback } = form.jcFeedback;
-  return gratitudeToBuddy.answer.trim() !== '' && programFeedback.answer.trim() !== '';
+function isJCFeedbackComplete(form: CompletionForm): boolean {
+  const section = form.jcFeedback;
+  if (!section) return false;
+  return [section.gratitudeToBuddy, section.programFeedback].every(isAnswered);
+}
+
+function isAnswered(answer: ReviewAnswer): boolean {
+  return answer.answer.trim() !== '';
 }
 
 export function isFormFullyComplete(form: CompletionForm): boolean {

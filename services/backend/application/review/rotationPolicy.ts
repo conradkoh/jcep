@@ -1,4 +1,4 @@
-export const rotationSlots = [1, 2, 3, 4] as const;
+const rotationSlots = [1, 2, 3, 4] as const;
 export type RotationSlot = (typeof rotationSlots)[number];
 
 export interface RotationOption {
@@ -13,11 +13,6 @@ export const rotationOptions: readonly RotationOption[] = rotationSlots.map((slo
 }));
 
 export const REVIEW_YEAR_DEFAULT_COUNT = 6;
-
-/** `2025 Rotation 1` — the one year/slot label. */
-export function formatRotationLabel(year: number, slot: number): string {
-  return `${year} Rotation ${slot}`;
-}
 
 /**
  * Jan–Mar → 1, Apr–Jun → 1, Jul–Sep → 2, Oct–Dec → 3. Local calendar month, exactly as the

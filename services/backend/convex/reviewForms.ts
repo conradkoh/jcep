@@ -18,9 +18,8 @@ import {
   CURRENT_REVIEW_SCHEMA_VERSION,
 } from '../application/review/contract';
 import {
-  isBuddyEvaluationComplete,
-  isJCFeedbackComplete,
-  isJCReflectionComplete,
+  getSectionCompletionSummary,
+  isFormFullyComplete,
 } from '../application/review/sectionCompletion';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
@@ -170,18 +169,15 @@ function calculateFormStatus(
     return 'submitted';
   }
 
-  const buddyComplete = isBuddyEvaluationComplete(form);
-  const jcReflectionComplete = isJCReflectionComplete(form);
-  const jcFeedbackComplete = isJCFeedbackComplete(form);
-  const jcComplete = jcReflectionComplete && jcFeedbackComplete;
+  const summary = getSectionCompletionSummary(form);
 
   // Both buddy and JC are complete
-  if (buddyComplete && jcComplete) {
+  if (isFormFullyComplete(form)) {
     return 'complete';
   }
 
   // At least one has started (buddy has evaluation OR JC has reflection OR JC has feedback)
-  if (buddyComplete || jcReflectionComplete || jcFeedbackComplete) {
+  if (summary.completedCount > 0) {
     return 'in_progress';
   }
 

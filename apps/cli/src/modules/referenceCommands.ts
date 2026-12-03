@@ -2,9 +2,11 @@ import type { Permission } from '@workspace/backend/application/auth/permissions
 import type {
   CreateMap,
   ListInput,
+  ListRow,
   Resource,
   RowMap,
   UpdateMap,
+  WritableResource,
   WriteInput,
 } from '@workspace/backend/application/referenceOperatorContracts';
 
@@ -67,7 +69,7 @@ export interface ReferenceModuleConfig<K extends Resource> {
   readListFilter?(input: CommandInput): Omit<ListInput<K>, 'cursor'>;
   parseCreate(payload: unknown): CreateMap[K];
   parseUpdate(payload: unknown): UpdateMap[K];
-  formatList(rows: RowMap[K][]): string[];
+  formatList(rows: ListRow<K>[]): string[];
   formatDetail(row: RowMap[K]): string[];
 }
 
@@ -316,10 +318,10 @@ async function finishWrite<K extends Resource>(
   permission: Permission,
   id: string,
   verb: string,
-  input: WriteInput<K>
+  input: WriteInput<WritableResource>
 ): Promise<CommandResult> {
   const result = await executeWrite(ctx, config, permission, id, (session) =>
-    ctx.backend.writeReference(session.sessionId, config.resource, input)
+    ctx.backend.writeReference(session.sessionId, config.resource as WritableResource, input)
   );
   return {
     data: result,

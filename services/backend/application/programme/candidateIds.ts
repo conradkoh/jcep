@@ -8,12 +8,10 @@
  */
 const CANDIDATE_ID_PATTERN = /^cand-(\d{3,12})$/;
 /** The first allocatable sequence number; cand-001…cand-039 are reserved history. */
-// fallow-ignore-next-line unused-export
-export const FIRST_NEW_CANDIDATE_SEQUENCE = 40;
+const FIRST_NEW_CANDIDATE_SEQUENCE = 40;
 
 /** The numeric sequence of a canonical candidate id, or null when malformed or non-canonical. */
-// fallow-ignore-next-line unused-export
-export function readCandidateSequence(candidateId: string): number | null {
+function readCandidateSequence(candidateId: string): number | null {
   const match = CANDIDATE_ID_PATTERN.exec(candidateId);
   if (match === null) return null;
   const sequence = Number(match[1]);

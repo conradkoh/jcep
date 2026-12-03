@@ -6,10 +6,11 @@
  */
 import { v } from 'convex/values';
 
-const effectiveRoleKeys = ['standard_user', 'jcep_admin', 'system_admin'] as const;
+/** Ordered presets (design A7/B8). Exported for the `user-role-presets` operator contract. */
+export const effectiveRoleKeys = ['standard_user', 'jcep_admin', 'system_admin'] as const;
 export type EffectiveRole = (typeof effectiveRoleKeys)[number];
 
-const userTypeKeys = ['full', 'anonymous'] as const;
+export const userTypeKeys = ['full', 'anonymous'] as const;
 export type UserType = (typeof userTypeKeys)[number];
 
 /** Presets first, then user types — the order every catalogue reader returns. */

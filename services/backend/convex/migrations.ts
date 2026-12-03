@@ -581,32 +581,39 @@ async function seedReviewQuestionBankGroup(ctx: MutationCtx): Promise<void> {
       revision: 1,
       content: reviewQuestionBankSeed.content,
     });
-  } else if (
-    existing.state !== 'published' ||
-    !sameQuestionContent(existing.content, reviewQuestionBankSeed.content)
-  ) {
-    throw new Error('Reference seed conflict for review question bank');
+  } else {
+    requireSeedReviewBank(existing);
   }
-  const seeded = await ctx.db.query('reviewQuestionBanks').take(2);
-  if (seeded.length !== 1) throw new Error('Reference seed found unexpected review bank rows');
+  await requireSingleRow(ctx, 'reviewQuestionBanks');
+}
+
+function requireSeedReviewBank(existing: Doc<'reviewQuestionBanks'>): void {
+  const matches =
+    existing.state === 'published' &&
+    sameQuestionContent(existing.content, reviewQuestionBankSeed.content);
+  if (!matches) throw new Error('Reference seed conflict for review question bank');
 }
 
 function sameQuestionContent(
   left: Doc<'reviewQuestionBanks'>['content'],
   right: typeof reviewQuestionBankSeed.content
 ): boolean {
-  return (
-    left.buddyEvaluation.tasksParticipated === right.buddyEvaluation.tasksParticipated &&
-    left.buddyEvaluation.strengths === right.buddyEvaluation.strengths &&
-    left.buddyEvaluation.areasForImprovement === right.buddyEvaluation.areasForImprovement &&
-    left.buddyEvaluation.wordsOfEncouragement === right.buddyEvaluation.wordsOfEncouragement &&
-    left.jcReflection.activitiesParticipated === right.jcReflection.activitiesParticipated &&
-    left.jcReflection.learningsFromJCEP === right.jcReflection.learningsFromJCEP &&
-    left.jcReflection.whatToDoDifferently === right.jcReflection.whatToDoDifferently &&
-    left.jcReflection.goalsForNextRotation === right.jcReflection.goalsForNextRotation &&
-    left.jcFeedback.gratitudeToBuddy === right.jcFeedback.gratitudeToBuddy &&
-    left.jcFeedback.programFeedback === right.jcFeedback.programFeedback
-  );
+  return promptValues(left).every((value, index) => value === promptValues(right)[index]);
+}
+
+function promptValues(content: Doc<'reviewQuestionBanks'>['content']): string[] {
+  return [
+    content.buddyEvaluation.tasksParticipated,
+    content.buddyEvaluation.strengths,
+    content.buddyEvaluation.areasForImprovement,
+    content.buddyEvaluation.wordsOfEncouragement,
+    content.jcReflection.activitiesParticipated,
+    content.jcReflection.learningsFromJCEP,
+    content.jcReflection.whatToDoDifferently,
+    content.jcReflection.goalsForNextRotation,
+    content.jcFeedback.gratitudeToBuddy,
+    content.jcFeedback.programFeedback,
+  ];
 }
 
 /** Seed one published baseline content revision atomically; extra rows or other copy fail. */
@@ -622,48 +629,68 @@ async function seedProgrammeContentGroup(ctx: MutationCtx): Promise<void> {
       generation: programmeApplicationContentSeed.generation,
       state: 'published',
       revision: 1,
-      content: {
-        ...programmeApplicationContentSeed.content,
-        code: {
-          ...programmeApplicationContentSeed.content.code,
-          entries: programmeApplicationContentSeed.content.code.entries.map((entry) => ({
-            ...entry,
-          })),
-        },
-      },
+      content: mutableProgrammeCopy(),
     });
-  } else if (
-    existing.state !== 'published' ||
-    !sameProgrammeContent(existing.content, programmeApplicationContentSeed.content)
-  ) {
-    throw new Error('Reference seed conflict for programme content');
+  } else {
+    requireSeedProgrammeContent(existing);
   }
-  const seeded = await ctx.db.query('programmeApplicationContent').take(2);
-  if (seeded.length !== 1) {
-    throw new Error('Reference seed found unexpected programme content rows');
-  }
+  await requireSingleRow(ctx, 'programmeApplicationContent');
+}
+
+function mutableProgrammeCopy(): Doc<'programmeApplicationContent'>['content'] {
+  return {
+    ...programmeApplicationContentSeed.content,
+    code: {
+      ...programmeApplicationContentSeed.content.code,
+      entries: programmeApplicationContentSeed.content.code.entries.map((entry) => ({
+        ...entry,
+      })),
+    },
+  };
+}
+
+function requireSeedProgrammeContent(existing: Doc<'programmeApplicationContent'>): void {
+  const matches =
+    existing.state === 'published' &&
+    sameProgrammeContent(existing.content, programmeApplicationContentSeed.content);
+  if (!matches) throw new Error('Reference seed conflict for programme content');
 }
 
 function sameProgrammeContent(
   left: Doc<'programmeApplicationContent'>['content'],
   right: typeof programmeApplicationContentSeed.content
 ): boolean {
-  return (
-    left.heading === right.heading &&
-    left.motto.title === right.motto.title &&
-    left.motto.emphasis === right.motto.emphasis &&
-    left.motto.body === right.motto.body &&
-    left.pledge.title === right.pledge.title &&
-    left.pledge.body === right.pledge.body &&
-    left.code.title === right.code.title &&
-    left.code.entries.length === right.code.entries.length &&
-    left.code.entries.every(
-      (entry, index) =>
-        entry.label === right.code.entries[index]?.label &&
-        entry.body === right.code.entries[index]?.body
-    ) &&
-    left.acknowledgement === right.acknowledgement
-  );
+  return copyValues(left).every((value, index) => value === copyValues(right)[index]);
+}
+
+function copyValues(content: {
+  heading: string;
+  motto: { title: string; emphasis: string; body: string };
+  pledge: { title: string; body: string };
+  code: { title: string; entries: readonly { label: string; body: string }[] };
+  acknowledgement: string;
+}): string[] {
+  return [
+    content.heading,
+    content.motto.title,
+    content.motto.emphasis,
+    content.motto.body,
+    content.pledge.title,
+    content.pledge.body,
+    content.code.title,
+    ...content.code.entries.flatMap((entry) => [entry.label, entry.body]),
+    content.acknowledgement,
+  ];
+}
+
+async function requireSingleRow(
+  ctx: MutationCtx,
+  table: 'reviewQuestionBanks' | 'programmeApplicationContent'
+): Promise<void> {
+  const rows = await ctx.db.query(table).take(2);
+  if (rows.length !== 1) {
+    throw new Error(`Reference seed found unexpected ${table} rows`);
+  }
 }
 
 async function adoptLegacyVersionRow(ctx: MutationCtx): Promise<void> {

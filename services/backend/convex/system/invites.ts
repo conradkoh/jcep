@@ -1,14 +1,17 @@
+import { paginationOptsValidator } from 'convex/server';
 import { ConvexError, v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { INVITES_MANAGE_PERMISSION, requireAuthenticatedPermission } from '../../application/auth';
 import { DEFAULT_EXPIRY_DAYS, type InviteStatus } from '../../application/auth/inviteContract';
+import type { InviteMetadata, Page } from '../../application/referenceOperatorContracts';
 import { isInviteSignupAllowed } from '../../config/signupMethods';
 import { generateLoginCode } from '../../modules/auth/codeUtils';
 import { getAuthUser } from '../../modules/auth/session';
 import type { Doc, Id } from '../_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { invalidReferenceInput } from '../utils/referenceWrites';
 
 // Rate limit constants — match auth.ts verifyLoginCode
 const MAX_ATTEMPTS = 5;
@@ -16,6 +19,7 @@ const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
 const MAX_CODE_GENERATION_ATTEMPTS = 5;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const OPERATOR_PAGE_MAX = 100;
 
 export type { InviteStatus } from '../../application/auth/inviteContract';
 
@@ -72,6 +76,59 @@ function _toInviteSummary(invite: Doc<'invites'>, now: number): InviteSummary {
     expiresAt: invite.expiresAt,
     disabled: invite.disabled,
     usedAt: invite.usedAt,
+    status: _getInviteStatus(invite, now),
+  };
+}
+
+/** Operator projection: no invitation code, invitee name, email, or user linkage (design B7). */
+export const listForOperator = query({
+  args: { ...SessionIdArg, paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args): Promise<Page<InviteMetadata>> => {
+    await _requireInvitesManager(ctx, args);
+    const now = Date.now(); // one evaluation timestamp for the whole page
+    let page;
+    try {
+      page = await ctx.db
+        .query('invites')
+        .withIndex('by_created_at')
+        .order('desc')
+        .paginate({
+          numItems: requirePageSize(args.paginationOpts.numItems),
+          cursor: args.paginationOpts.cursor,
+        });
+    } catch {
+      throw invalidReferenceInput('Invalid page cursor');
+    }
+    return {
+      items: page.page.map((invite) => toInviteMetadata(invite, now)),
+      nextCursor: page.isDone ? null : page.continueCursor,
+    };
+  },
+});
+
+export const getForOperator = query({
+  args: { ...SessionIdArg, id: v.string() },
+  handler: async (ctx, args): Promise<InviteMetadata | null> => {
+    await _requireInvitesManager(ctx, args);
+    const inviteId = ctx.db.normalizeId('invites', args.id);
+    if (inviteId === null) return null;
+    const row = await ctx.db.get('invites', inviteId);
+    return row === null ? null : toInviteMetadata(row, Date.now());
+  },
+});
+
+function requirePageSize(value: number): number {
+  if (!Number.isInteger(value) || value < 1 || value > OPERATOR_PAGE_MAX) {
+    throw invalidReferenceInput('Invalid page size');
+  }
+  return value;
+}
+
+function toInviteMetadata(invite: Doc<'invites'>, now: number): InviteMetadata {
+  return {
+    id: invite._id,
+    createdAt: invite.createdAt,
+    expiresAt: invite.expiresAt ?? null,
     status: _getInviteStatus(invite, now),
   };
 }
