@@ -36,6 +36,41 @@ export async function runMigrations(): Promise<void> {
   await pollSeedCompletion();
 }
 
+const VERIFY_UNAVAILABLE =
+  'Reference seed status is unavailable: the status query failed on this target.';
+
+/**
+ * Status-only check for the release gate: reads the anchor-derived status once and requires every
+ * seed group complete. It runs no migration and writes nothing, so it is safe before a deploy.
+ */
+export async function verifyReferenceSeed(): Promise<void> {
+  let status: ReferenceSeedStatus;
+  try {
+    status = await readStatus();
+  } catch {
+    throw new Error(VERIFY_UNAVAILABLE);
+  }
+  assertReferenceSeedVerified(status);
+}
+
+/**
+ * A group is complete only when the anchor names it: the marker and the seeded rows are written in
+ * one transaction, so a marker cannot outlive its data. The runner's own status is consulted for
+ * failures only, which is what its `failed` state (and `canceled`) is for.
+ */
+function assertReferenceSeedVerified(status: ReferenceSeedStatus): void {
+  if (status.failed.length > 0) {
+    throw new Error(failedDiagnostic(status.failed));
+  }
+  if (status.pending.length === 0) {
+    return;
+  }
+  if (status.completed.length === 0) {
+    throw new Error(notStartedDiagnostic(status.pending));
+  }
+  throw new Error(pendingDiagnostic(status.pending));
+}
+
 // fallow-ignore-next-line complexity
 async function pollSeedCompletion(): Promise<void> {
   const deadline = Date.now() + POLL_DEADLINE_MS;
@@ -99,8 +134,18 @@ function seedFailure(error: unknown, status: ReferenceSeedStatus | null): Error 
   );
 }
 
+const RESUME_HINT = 'Progress is saved; fix the cause and re-run pnpm migrate.';
+
 function failedDiagnostic(groups: readonly string[]): string {
-  return `Reference seed group failed: ${groups.join(', ')}. Progress is saved; fix the cause and re-run pnpm migrate.`;
+  return `Reference seed group failed: ${groups.join(', ')}. ${RESUME_HINT}`;
+}
+
+function pendingDiagnostic(groups: readonly string[]): string {
+  return `Reference seed incomplete; groups pending: ${groups.join(', ')}. ${RESUME_HINT}`;
+}
+
+function notStartedDiagnostic(groups: readonly string[]): string {
+  return `Reference seed has not started: no seed group has completed. Pending groups: ${groups.join(', ')}. ${RESUME_HINT}`;
 }
 
 function timeoutDiagnostic(groups: readonly string[]): string {
