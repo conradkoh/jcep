@@ -79,7 +79,7 @@ export const ROOT_HELP_GLOBAL_OPTIONS: readonly string[] = [
   '  --prod          Target production. Default for reads.',
   '  --dev           Target the dev deployment, with its own stored login.',
   '  --json          Print one JSON line on stdout. Nothing on stderr.',
-  '  --yes           Skip the write confirmation. Archive and unarchive only.',
+  '  --yes           Skip the write confirmation. Any command that writes.',
   '  -h, --help      Show help.',
   '',
 ];
