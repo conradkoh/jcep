@@ -435,6 +435,31 @@ describe('directory-labels: list, show and writes', () => {
     expect(removed.exitCode).toBe(4);
     expect(errorEnvelope(removed.stdout).code).toBe('REFERENCE_IN_USE');
   });
+
+  it('rejects an update with no fields before any backend call', async () => {
+    const harness = createSettingsHarness();
+    const result = await harness.run(
+      [
+        'directory-labels',
+        'update',
+        'jcep_admin',
+        '--input',
+        'label.json',
+        '--expect-revision',
+        '1',
+        '--dev',
+        '--yes',
+      ],
+      { inputFiles: { 'label.json': '{}' } }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toEqual([]);
+    expect(result.stderr).toEqual(['Target: dev', 'Error: Invalid "label" in the input file.']);
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      0
+    );
+    expect(harness.backend.state.directoryLabels).toEqual(settingsState().directoryLabels);
+  });
 });
 
 describe('anonymous-name-words: list, show and writes', () => {
@@ -528,6 +553,44 @@ describe('anonymous-name-words: list, show and writes', () => {
       id: 'noun:002',
       deleted: true,
       revision: 2,
+    });
+
+    const recycled = await harness.run(
+      [
+        'anonymous-name-words',
+        'create',
+        'noun:002',
+        '--input',
+        'word.json',
+        '--dev',
+        '--yes',
+        '--json',
+      ],
+      { inputFiles: { 'word.json': '{"word":"Whale"}' } }
+    );
+    expect(recycled.exitCode).toBe(7);
+    expect(errorEnvelope(recycled.stdout).code).toBe('CONFLICT');
+    expect(errorEnvelope(recycled.stdout).details).toEqual({ currentRevision: 2 });
+
+    const restored = await harness.run(
+      [
+        'anonymous-name-words',
+        'create',
+        'noun:002',
+        '--input',
+        'word.json',
+        '--dev',
+        '--yes',
+        '--json',
+      ],
+      { inputFiles: { 'word.json': '{"word":"Tiger"}' } }
+    );
+    expect(restored.exitCode).toBe(0);
+    expect(envelope(restored.stdout).data).toEqual({
+      id: 'noun:002',
+      kind: 'noun',
+      word: 'Tiger',
+      revision: 3,
     });
   });
 
@@ -660,6 +723,58 @@ describe('signup-settings: singleton', () => {
     ]);
     expect(removed.exitCode).toBe(4);
   });
+
+  it('rejects an unsupported method and an empty patch with exit 2 and no backend call', async () => {
+    const harness = createSettingsHarness();
+    const unsupported = await harness.run(
+      [
+        'signup-settings',
+        'update',
+        'signup',
+        '--input',
+        'signup.json',
+        '--expect-revision',
+        '1',
+        '--dev',
+        '--yes',
+      ],
+      { inputFiles: { 'signup.json': '{"allowedMethods":["magic"]}' } }
+    );
+    expect(unsupported.exitCode).toBe(2);
+    expect(unsupported.stdout).toEqual([]);
+    expect(unsupported.stderr).toEqual([
+      'Target: dev',
+      'Error: Invalid "allowedMethods" in the input file.',
+    ]);
+
+    const empty = await harness.run(
+      [
+        'signup-settings',
+        'update',
+        'signup',
+        '--input',
+        'signup.json',
+        '--expect-revision',
+        '1',
+        '--dev',
+        '--yes',
+      ],
+      { inputFiles: { 'signup.json': '{}' } }
+    );
+    expect(empty.exitCode).toBe(2);
+    expect(empty.stdout).toEqual([]);
+    expect(empty.stderr).toEqual([
+      'Target: dev',
+      'Error: Invalid "allowedMethods" in the input file.',
+    ]);
+
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      0
+    );
+    expect(harness.backend.state.signupSettings).toEqual([
+      { id: 'signup', allowedMethods: ['self'], revision: 1 },
+    ]);
+  });
 });
 
 describe('programme-schedule: singleton', () => {
@@ -768,6 +883,33 @@ describe('app-version: singleton', () => {
       '--json',
     ]);
     expect(removed.exitCode).toBe(4);
+  });
+
+  it('rejects an update with no fields before any backend call', async () => {
+    const harness = createSettingsHarness();
+    const result = await harness.run(
+      [
+        'app-version',
+        'update',
+        'version',
+        '--input',
+        'version.json',
+        '--expect-revision',
+        '1',
+        '--dev',
+        '--yes',
+      ],
+      { inputFiles: { 'version.json': '{}' } }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toEqual([]);
+    expect(result.stderr).toEqual(['Target: dev', 'Error: Invalid "version" in the input file.']);
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      0
+    );
+    expect(harness.backend.state.appVersions).toEqual([
+      { id: 'version', version: '1.0.0', revision: 1 },
+    ]);
   });
 });
 

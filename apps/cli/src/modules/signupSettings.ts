@@ -2,6 +2,7 @@ import {
   SETTINGS_READ_PERMISSION,
   SETTINGS_WRITE_PERMISSION,
 } from '@workspace/backend/application/auth/permissions';
+import { isSignupMethod } from '@workspace/backend/config/signupMethods';
 import type { SignupMethod } from '@workspace/backend/config/signupMethods';
 
 import {
@@ -28,13 +29,13 @@ export const signupSettingsModule = referenceModule({
   parseCreate: (payload) => {
     const record = readPayloadObject(payload);
     rejectUnknownPayloadKeys(record, CREATE_KEYS);
-    return { allowedMethods: readPayloadStringArray(record, 'allowedMethods') as SignupMethod[] };
+    return { allowedMethods: readMethods(record) };
   },
   parseUpdate: (payload) => {
     const record = readPayloadObject(payload);
     rejectUnknownPayloadKeys(record, CREATE_KEYS);
     if (!('allowedMethods' in record)) throw invalidPayload('allowedMethods');
-    return { allowedMethods: readPayloadStringArray(record, 'allowedMethods') as SignupMethod[] };
+    return { allowedMethods: readMethods(record) };
   },
   formatList: (rows) =>
     tableLines(
@@ -48,3 +49,11 @@ export const signupSettingsModule = referenceModule({
     detailLine('Revision', String(row.revision)),
   ],
 });
+
+/** Only the two supported tokens; anything else is a bad input file, never a server round trip. */
+function readMethods(record: Record<string, unknown>): SignupMethod[] {
+  const raw = readPayloadStringArray(record, 'allowedMethods');
+  const methods = raw.filter(isSignupMethod);
+  if (methods.length !== raw.length) throw invalidPayload('allowedMethods');
+  return methods;
+}
