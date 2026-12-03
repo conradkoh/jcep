@@ -55,6 +55,7 @@
     "**/*.spec.{ts,tsx}",
     "**/__tests__/**",
     "**/tests/**",
+    "**/test-utils/**",
     "**/test.setup.{ts,mts}",
     "**/test-utils.{ts,tsx}",
     "**/vitest.config.{ts,mts}",

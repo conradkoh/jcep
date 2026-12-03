@@ -4,6 +4,6 @@ export default defineConfig({
   test: {
     environment: 'edge-runtime',
     maxWorkers: 4,
-    server: { deps: { inline: ['convex-test'] } },
+    server: { deps: { inline: ['convex-test', '@convex-dev/migrations'] } },
   },
 });
