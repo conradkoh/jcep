@@ -1,6 +1,8 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
+import { REFERENCE_SEED_KEY } from './migrationData/auditedDataV1';
+
 /**
  * Database schema definition for the application.
  * Defines all tables, their fields, and indexes for optimal querying.
@@ -15,7 +17,9 @@ export default defineSchema({
    */
   appInfo: defineTable({
     latestVersion: v.string(),
-  }),
+    key: v.optional(v.literal('version')),
+    revision: v.optional(v.number()),
+  }).index('by_key', ['key']),
 
   /**
    * Presentation state management for real-time presentation controls.
@@ -483,4 +487,37 @@ export default defineSchema({
     .index('by_rotation', ['rotationId'])
     .index('by_rotation_and_application', ['rotationId', 'applicationId'])
     .index('by_application', ['applicationId']),
+
+  /**
+   * Programme candidate directory.
+   * Read by the operator `programme-candidates` CLI commands and the legacy candidate queries.
+   * Active rows are ordered by birth year descending, then candidate id descending.
+   */
+  programmeCandidates: defineTable({
+    candidateId: v.string(),
+    fullName: v.string(),
+    birthYear: v.number(),
+    revision: v.number(),
+    deleted: v.boolean(),
+  })
+    .index('by_candidate_id', ['candidateId'])
+    .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId']),
+
+  /**
+   * Active candidate count per birth year — the projection the directory keeps transactionally.
+   * Read by the candidate write path; ordered by birth year.
+   */
+  programmeCandidateBatches: defineTable({
+    birthYear: v.number(),
+    activeCount: v.number(),
+  }).index('by_birth_year', ['birthYear']),
+
+  /**
+   * Migration bootstrap anchor: one row per frozen reference snapshot.
+   * Read by `convex/migrations.ts` and `scripts/migrate-lib.ts` to prove a seed group completed.
+   */
+  referenceDataBootstrap: defineTable({
+    key: v.literal(REFERENCE_SEED_KEY),
+    completed: v.array(v.string()),
+  }).index('by_key', ['key']),
 });
