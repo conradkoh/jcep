@@ -48,7 +48,9 @@ export const create = mutation({
   args: {
     ...SessionIdArg,
     key: v.string(),
-    allowedMethods: v.array(v.union(v.literal('self'), v.literal('invite'))),
+    // Validated in the handler: an unsupported token must reach the caller as a coded
+    // INVALID_INPUT, not as a Convex argument error the CLI can only report as INTERNAL.
+    allowedMethods: v.array(v.string()),
   },
   handler: async (ctx, args): Promise<Signup> => {
     await requireReferenceWrite(ctx, args, SETTINGS_WRITE_PERMISSION);
@@ -73,7 +75,8 @@ export const update = mutation({
     ...SessionIdArg,
     key: v.string(),
     expectedRevision: v.number(),
-    allowedMethods: v.array(v.union(v.literal('self'), v.literal('invite'))),
+    // Validated in the handler, as with create.
+    allowedMethods: v.array(v.string()),
   },
   handler: async (ctx, args): Promise<Signup> => {
     await requireReferenceWrite(ctx, args, SETTINGS_WRITE_PERMISSION);
