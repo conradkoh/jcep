@@ -8,8 +8,10 @@ import {
   createReferenceTestConvex,
   loginAsAdmin,
   reseedAuditedData,
+  runSeedSeries,
   seedAuditedData,
 } from '../test-utils/referenceData';
+import { SEED_GROUPS } from './migrationData/auditedDataV1';
 
 const WRITES_ENV = 'JCEP_REFERENCE_WRITES_ENABLED';
 const SEEDED_IDS = Array.from(
@@ -461,5 +463,108 @@ describe('reference data: pagination and limits', () => {
         paginationOpts: { numItems: 10, cursor: 'not-a-cursor' },
       })
     ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+});
+
+describe('reference data: release rehearsal', () => {
+  test('a failed seed leaves the app serving and a retry completes every group', async () => {
+    const t = createReferenceTestConvex();
+    const { sessionId } = await loginAsAdmin(t);
+
+    // The cause of the failure: a pre-existing row that disagrees with the seed baseline.
+    await t.run(async (ctx) => {
+      await ctx.db.insert('programmeCandidates', {
+        candidateId: 'cand-012',
+        fullName: 'Conflicting Name',
+        birthYear: 2005,
+        revision: 1,
+        deleted: false,
+      });
+    });
+    await t.mutation(internal.migrations.ensureReferenceSeedAnchor, {});
+
+    // The release run. The candidates group throws, so the series stops there.
+    await runSeedSeries(t);
+
+    // The running application is unaffected: the queries the webapp calls still serve.
+    expect(await t.query(api.programmeAdministration.listCandidateBatches, { sessionId })).toEqual([
+      2027, 2026, 2025, 2024,
+    ]);
+    const legacyBatch = await t.query(api.programmeAdministration.listCandidatesByBatch, {
+      sessionId,
+      jcepBatchYears: [2024],
+    });
+    expect(legacyBatch).toHaveLength(13);
+    expect(legacyBatch.map((row) => row.id)).toContain('cand-008');
+
+    // Auth is untouched by the seed.
+    const anonLogin = await t.mutation(api.auth.loginAnon, {
+      sessionId: `anon-during-failed-seed-${Math.random()}` as SessionId,
+    });
+    expect(anonLogin.success).toBe(true);
+
+    // The failed group is reported and every group is still pending: nothing was marked complete.
+    const failedStatus = await t.query(internal.migrations.getReferenceSeedStatus, {});
+    expect(failedStatus.failed).toEqual(['candidates']);
+    expect(failedStatus.completed).toEqual([]);
+    expect(failedStatus.pending).toEqual([...SEED_GROUPS]);
+
+    // The failed group rolled back completely: the conflict remains, nothing else.
+    const afterFailure = await collectCandidates(t);
+    expect(afterFailure).toHaveLength(1);
+    expect(afterFailure[0]?.candidateId).toBe('cand-012');
+
+    // Fix the diagnosed cause. No reset, no drop, no table emptied.
+    await t.run(async (ctx) => {
+      const conflicting = await ctx.db
+        .query('programmeCandidates')
+        .withIndex('by_candidate_id', (q) => q.eq('candidateId', 'cand-012'))
+        .first();
+      if (conflicting === null) throw new Error('rehearsal row missing');
+      await ctx.db.patch('programmeCandidates', conflicting._id, { fullName: 'Ranen Seow' });
+    });
+
+    // The retry completes every group on the same database.
+    await runSeedSeries(t);
+
+    const retriedStatus = await t.query(internal.migrations.getReferenceSeedStatus, {});
+    expect(retriedStatus.failed).toEqual([]);
+    expect(retriedStatus.pending).toEqual([]);
+    expect(retriedStatus.completed).toEqual([...SEED_GROUPS]);
+
+    const afterRetry = await collectCandidates(t);
+    expect(afterRetry).toHaveLength(32);
+    expect(afterRetry.find((row) => row.candidateId === 'cand-012')?.fullName).toBe('Ranen Seow');
+    expect(countsByBirthYear(await collectBatches(t))).toEqual({
+      2005: 13,
+      2006: 5,
+      2007: 6,
+      2008: 8,
+    });
+
+    // An operator edit made after seeding survives a re-run of the series: the marker makes the
+    // candidates group an early return, so the row and the cohort projection both stay consistent.
+    process.env[WRITES_ENV] = 'true';
+    await t.mutation(api.programmeAdministration.createCandidate, {
+      sessionId,
+      candidateId: 'cand-040',
+      fullName: 'Zoe Lim',
+      birthYear: 2008,
+    });
+    delete process.env[WRITES_ENV];
+
+    await runSeedSeries(t);
+
+    const afterOperatorEdit = await collectCandidates(t);
+    expect(afterOperatorEdit).toHaveLength(33);
+    expect(afterOperatorEdit.find((row) => row.candidateId === 'cand-040')?.fullName).toBe(
+      'Zoe Lim'
+    );
+    expect(countsByBirthYear(await collectBatches(t))).toEqual({
+      2005: 13,
+      2006: 5,
+      2007: 6,
+      2008: 9,
+    });
   });
 });

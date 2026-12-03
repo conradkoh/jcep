@@ -2,6 +2,7 @@ import { runToCompletion } from '@convex-dev/migrations';
 import component from '@convex-dev/migrations/test';
 import type { SessionId } from 'convex-helpers/server/sessions';
 import { convexTest } from 'convex-test';
+import { vi } from 'vitest';
 
 import { api, components, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
@@ -48,6 +49,23 @@ export async function seedAllAuditedData(
     await t.run(async (ctx) => {
       await runToCompletion(ctx, components.migrations, migration);
     });
+  }
+}
+
+/**
+ * The production seed path: one `runAll` runner over every group, then drain the batches the
+ * component schedules. A group that throws records a `failed` runner status and stops the series —
+ * exactly what a failed production run leaves behind.
+ */
+export async function runSeedSeries(
+  t: ReturnType<typeof createReferenceTestConvex>
+): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    await t.mutation(internal.migrations.runAll, {});
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  } finally {
+    vi.useRealTimers();
   }
 }
 
