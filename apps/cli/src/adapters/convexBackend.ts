@@ -193,7 +193,7 @@ export function createConvexBackend(options: {
         sessionId: sessionId as SessionId,
         key: input.id,
         expectedRevision: input.expectedRevision,
-        label: input.value.label ?? '',
+        label: requireUpdateField(input.value.label),
       });
     }
     return await client.mutation(api.system.users.deleteDirectoryLabel, {
@@ -269,7 +269,7 @@ export function createConvexBackend(options: {
         sessionId: sessionId as SessionId,
         key: input.id,
         expectedRevision: input.expectedRevision,
-        allowedMethods: input.value.allowedMethods ?? [],
+        allowedMethods: requireUpdateField(input.value.allowedMethods),
       });
     }
     return await client.mutation(api.signupSettings.deleteSignupSettings, {
@@ -350,7 +350,7 @@ export function createConvexBackend(options: {
         sessionId: sessionId as SessionId,
         id: input.id,
         expectedRevision: input.expectedRevision,
-        version: input.value.version ?? '',
+        version: requireUpdateField(input.value.version),
       });
     }
     return await client.mutation(api.appinfo.deleteVersion, {
@@ -585,6 +585,15 @@ function readRevisionDetails(
 
 function finiteRevision(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
+}
+
+/**
+ * A field the Convex update mutation requires. An absent field is a wrong payload, never a default:
+ * `allowedMethods: []` would silently disable signup, `label: ''` would blank a visible label.
+ */
+function requireUpdateField<T>(value: T | undefined): T {
+  if (value === undefined) throw new BackendError('invalid_input');
+  return value;
 }
 
 function unauthenticatedReason(

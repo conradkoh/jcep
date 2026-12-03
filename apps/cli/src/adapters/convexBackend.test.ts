@@ -461,3 +461,67 @@ describe('createConvexBackend: mutations', () => {
     expect(JSON.parse(bodies[0]).path).toBe(expectedPath);
   });
 });
+
+describe('createConvexBackend: no fabricated update fields', () => {
+  it('refuses an update whose required field is absent without calling the backend', async () => {
+    const bodies: string[] = [];
+    const backend = createBackend(async (_input, init) => {
+      bodies.push(typeof init?.body === 'string' ? init.body : '');
+      return success({ id: 'signup', allowedMethods: ['self'], revision: 2 });
+    });
+
+    await expectKind(
+      backend.writeReference('sess', 'signup-settings', {
+        operation: 'update',
+        id: 'signup',
+        expectedRevision: 1,
+        value: {},
+      }),
+      'invalid_input'
+    );
+    await expectKind(
+      backend.writeReference('sess', 'directory-labels', {
+        operation: 'update',
+        id: 'jcep_admin',
+        expectedRevision: 1,
+        value: {},
+      }),
+      'invalid_input'
+    );
+    await expectKind(
+      backend.writeReference('sess', 'app-version', {
+        operation: 'update',
+        id: 'version',
+        expectedRevision: 1,
+        value: {},
+      }),
+      'invalid_input'
+    );
+    expect(bodies).toEqual([]);
+  });
+
+  it('passes a supplied field through unchanged', async () => {
+    const bodies: string[] = [];
+    const backend = createBackend(async (_input, init) => {
+      bodies.push(typeof init?.body === 'string' ? init.body : '');
+      return success({ id: 'signup', allowedMethods: ['self'], revision: 2 });
+    });
+
+    const result = await backend.writeReference('sess', 'signup-settings', {
+      operation: 'update',
+      id: 'signup',
+      expectedRevision: 1,
+      value: { allowedMethods: ['self'] },
+    });
+    expect(result).toEqual({ id: 'signup', allowedMethods: ['self'], revision: 2 });
+
+    const body = JSON.parse(bodies[0]) as { path: string; args: [Record<string, unknown>] };
+    expect(body.path).toBe('signupSettings:update');
+    expect(body.args[0]).toEqual({
+      sessionId: 'sess',
+      key: 'signup',
+      expectedRevision: 1,
+      allowedMethods: ['self'],
+    });
+  });
+});

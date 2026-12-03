@@ -528,8 +528,10 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
       }
       case 'update': {
         if (existing === undefined) throw new BackendError('not_found');
+        // Mirrors the server: this mutation requires its only field, so the double must not default it.
+        if (input.value.label === undefined) throw new BackendError('invalid_input');
         requireRevision(existing.revision, input.expectedRevision);
-        const label = input.value.label ?? existing.label;
+        const label = input.value.label;
         if (existing.label === label) return toDirectoryLabelRow(existing);
         existing.label = label;
         existing.revision += 1;
@@ -548,13 +550,12 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
       case 'create': {
         const kind = input.id.startsWith('adjective:') ? 'adjective' : 'noun';
         if (existing !== undefined) {
-          if (!existing.deleted && existing.word === input.value.word) {
-            return toAnonymousWordRow(existing);
+          if (existing.word !== input.value.word) {
+            throw new BackendError('conflict', {
+              details: { currentRevision: existing.revision },
+            });
           }
-          if (!existing.deleted) {
-            throw new BackendError('conflict', { details: { currentRevision: existing.revision } });
-          }
-          existing.word = input.value.word;
+          if (!existing.deleted) return toAnonymousWordRow(existing);
           existing.deleted = false;
           existing.revision += 1;
           return toAnonymousWordRow(existing);
@@ -620,8 +621,9 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
       }
       case 'update': {
         if (existing === undefined) throw new BackendError('not_found');
+        if (input.value.allowedMethods === undefined) throw new BackendError('invalid_input');
         requireRevision(existing.revision, input.expectedRevision);
-        const methods = input.value.allowedMethods ?? existing.allowedMethods;
+        const methods = input.value.allowedMethods;
         if (sameMethods(existing.allowedMethods, methods)) {
           return toSignupRow(existing);
         }
@@ -710,8 +712,9 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
       }
       case 'update': {
         if (existing === undefined) throw new BackendError('not_found');
+        if (input.value.version === undefined) throw new BackendError('invalid_input');
         requireRevision(existing.revision, input.expectedRevision);
-        const version = input.value.version ?? existing.version;
+        const version = input.value.version;
         if (existing.version === version) return toAppVersionRow(existing);
         existing.version = version;
         existing.revision += 1;
