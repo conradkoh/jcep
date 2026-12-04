@@ -46,7 +46,15 @@ interface ScanContext {
   spec: CommandSpec;
   commandId: CommandId;
   moduleIndex: number;
-  commandIndex: number;
+  /** One index for a one-word command, two for a nested command. */
+  commandIndices: readonly number[];
+  /** The last command word. A value flag must come after it. */
+  lastCommandIndex: number;
+}
+
+interface MatchedCommand {
+  spec: CommandSpec;
+  commandIndices: number[];
 }
 
 interface ScanResult {
@@ -78,20 +86,27 @@ export function parseInvocation(
   }
   if (help || commandIndex === -1) return { kind: 'help-module', module, global };
 
-  const commandToken = argv[commandIndex];
-  const spec = module.commands.find((candidate) => candidate.name === commandToken);
-  if (spec === undefined) {
+  const matched = matchCommand(module, argv, words);
+  if (matched === null) {
     return new CliFailure('USAGE_UNKNOWN_COMMAND', usageUnknownCommand(module.name));
   }
-  const commandId = `${module.name}.${spec.name}` as CommandId;
+  const { spec, commandIndices } = matched;
+  const commandId = `${module.name}.${spec.name.split(' ').join('.')}` as CommandId;
 
-  const ctx: ScanContext = { module, spec, commandId, moduleIndex, commandIndex };
+  const ctx: ScanContext = {
+    module,
+    spec,
+    commandId,
+    moduleIndex,
+    commandIndices,
+    lastCommandIndex: commandIndices[commandIndices.length - 1] ?? commandIndex,
+  };
   const scanned = scanTokens(argv, ctx);
   if (scanned instanceof CliFailure) return scanned;
   if (spec.positional !== undefined && scanned.positional === null) {
     return new CliFailure(
       'USAGE_INVALID_ARGUMENT',
-      usageMissingPositional(module.name, commandToken, spec.positional.label, spec.positional.name)
+      usageMissingPositional(module.name, spec.name, spec.positional.label, spec.positional.name)
     );
   }
 
@@ -103,6 +118,42 @@ export function parseInvocation(
     input: { positional: scanned.positional, flags: scanned.flags },
     global,
   };
+}
+
+/**
+ * A declared two-word command wins over a one-word command. The third word is the second command
+ * word. When no two-word command matches, the second word alone is tried.
+ */
+function matchCommand(
+  module: ModuleSpec,
+  argv: readonly string[],
+  words: readonly number[]
+): MatchedCommand | null {
+  const first = words[1];
+  if (first === undefined) return null;
+  return matchNestedCommand(module, argv, words) ?? matchOneWordCommand(module, argv[first], first);
+}
+
+function matchNestedCommand(
+  module: ModuleSpec,
+  argv: readonly string[],
+  words: readonly number[]
+): MatchedCommand | null {
+  const first = words[1];
+  const second = words[2];
+  if (first === undefined || second === undefined) return null;
+  const pair = `${argv[first]} ${argv[second]}`;
+  const spec = module.commands.find((candidate) => candidate.name === pair);
+  return spec === undefined ? null : { spec, commandIndices: [first, second] };
+}
+
+function matchOneWordCommand(
+  module: ModuleSpec,
+  token: string,
+  index: number
+): MatchedCommand | null {
+  const spec = module.commands.find((candidate) => candidate.name === token);
+  return spec === undefined ? null : { spec, commandIndices: [index] };
 }
 
 /** Without a module token only help or the root listing is valid; any other token is refused. */
@@ -156,7 +207,7 @@ function scanToken(
   ctx: ScanContext,
   result: ScanResult
 ): number | CliFailure {
-  if (index === ctx.moduleIndex || index === ctx.commandIndex) return 1;
+  if (index === ctx.moduleIndex || ctx.commandIndices.includes(index)) return 1;
   const token = argv[index];
   if (!isFlagToken(token)) return takePositional(token, ctx, result);
   if (BOOLEAN_GLOBAL_FLAGS.has(token) || HELP_FLAGS.has(token)) {
@@ -196,7 +247,7 @@ function takeFlag(
       usageUnexpectedArgument(ctx.module.name, ctx.commandId)
     );
   }
-  if (index < ctx.commandIndex) return unknownFlag(ctx);
+  if (index < ctx.lastCommandIndex) return unknownFlag(ctx);
   const flagSpec = ctx.spec.flags?.find((candidate) => candidate.name === name);
   if (flagSpec === undefined) return unknownFlag(ctx);
   if (flagSpec.value === undefined) {
@@ -226,7 +277,7 @@ function takeValue(
     next !== undefined &&
     !next.startsWith('-') &&
     nextIndex !== ctx.moduleIndex &&
-    nextIndex !== ctx.commandIndex;
+    !ctx.commandIndices.includes(nextIndex);
   if (!nextIsValue) {
     return new CliFailure('USAGE_INVALID_ARGUMENT', usageFlagNeedsValue(name, ctx.module.name));
   }

@@ -60,7 +60,7 @@ export interface CliErrorDetails {
 }
 
 export type Envelope =
-  | { ok: true; target: Target; command: CommandId; data: unknown }
+  | { ok: true; target: Target | null; command: CommandId; data: unknown }
   | {
       ok: false;
       target: Target | null;

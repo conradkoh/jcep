@@ -19,18 +19,35 @@ export interface PositionalSpec {
   usageName?: string;
 }
 
-export interface CommandSpec {
+/** Fields shared by every command. `name` may hold two words for a nested command, e.g. `participants list`. */
+export interface CommandSpecBase {
   name: string;
   summary: string;
   helpLines?: readonly string[];
   positional?: PositionalSpec;
   flags?: readonly FlagSpec[];
-  /** true ⇒ explicit target, confirmation, and `--yes` are allowed (enforced by run.ts). */
-  changesData: boolean;
   /** Default true; `auth whoami` will set false. */
   targetBanner?: boolean;
-  run(ctx: CommandContext, input: CommandInput): Promise<CommandResult>;
 }
+
+/**
+ * A command the dispatcher runs against a deployment. `changesData: true` makes explicit target,
+ * confirmation and `--yes` apply. An offline command never reaches a deployment, a backend or a credential.
+ */
+export type CommandSpec = CommandSpecBase &
+  (
+    | {
+        offline?: false;
+        /** true ⇒ explicit target, confirmation, and `--yes` are allowed (enforced by run.ts). */
+        changesData: boolean;
+        run(ctx: CommandContext, input: CommandInput): Promise<CommandResult>;
+      }
+    | {
+        offline: true;
+        changesData: false;
+        run(modules: readonly ModuleSpec[]): Promise<CommandResult>;
+      }
+  );
 
 export interface ModuleSpec {
   name: string;
