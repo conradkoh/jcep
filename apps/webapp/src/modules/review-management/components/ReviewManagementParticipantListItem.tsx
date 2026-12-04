@@ -22,6 +22,7 @@ import {
 } from '@/modules/review/components/ReviewFormProgressBadges';
 import { ReviewFormVisibilityToggle } from '@/modules/review/components/ReviewFormVisibilityToggle';
 import type { ReviewForm } from '@/modules/review/types';
+import type { ReviewFormHref } from '@/modules/review/utils/reviewNavigation';
 import type { RotationParticipant } from '@/modules/rotations/types';
 
 export interface ReviewManagementParticipantListItemProps {
@@ -29,6 +30,7 @@ export interface ReviewManagementParticipantListItemProps {
   form: ReviewForm | undefined;
   onGenerate: (participant: RotationParticipant) => void;
   ageGroupOptions: readonly AgeGroupOption[];
+  getFormHref: ReviewFormHref;
 }
 
 export function ReviewManagementParticipantListItem({
@@ -36,6 +38,7 @@ export function ReviewManagementParticipantListItem({
   form,
   onGenerate,
   ageGroupOptions,
+  getFormHref,
 }: ReviewManagementParticipantListItemProps) {
   return (
     <DataListItem>
@@ -90,7 +93,7 @@ export function ReviewManagementParticipantListItem({
               <CopyReviewFormLinkButton token={form.jcAccessToken} label="JC" />
             </div>
             <Link
-              href={`/app/review/${form._id}`}
+              href={getFormHref(form._id)}
               className={cn(
                 buttonVariants({ variant: 'outline', size: 'sm' }),
                 'dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-100'

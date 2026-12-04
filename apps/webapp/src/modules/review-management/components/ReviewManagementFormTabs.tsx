@@ -1,17 +1,25 @@
 'use client';
 
 import { Archive } from 'lucide-react';
-import { useState } from 'react';
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import { AdminReviewListingTable } from '@/modules/review/components/admin/AdminReviewListingTable';
 import type { ReviewForm } from '@/modules/review/types';
+import type {
+  ReviewFormHref,
+  ReviewManagementFormStatus,
+} from '@/modules/review/utils/reviewNavigation';
 
 interface ReviewManagementFormTabsProps {
   activeForms: ReviewForm[] | undefined;
   archivedForms: ReviewForm[] | undefined;
   ageGroupOptions: readonly AgeGroupOption[];
+  /** The selected status tab, owned by the route. */
+  formStatus: ReviewManagementFormStatus;
+  onFormStatusChange: (value: unknown) => void;
+  /** Builds each View Form link so Back returns to this tab state. */
+  getFormHref: ReviewFormHref;
 }
 
 /**
@@ -22,11 +30,12 @@ export function ReviewManagementFormTabs({
   activeForms,
   archivedForms,
   ageGroupOptions,
+  formStatus,
+  onFormStatusChange,
+  getFormHref,
 }: ReviewManagementFormTabsProps) {
-  const [activeTab, setActiveTab] = useState<'active' | 'archived'>('active');
-
   return (
-    <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'active' | 'archived')}>
+    <Tabs value={formStatus} onValueChange={onFormStatusChange}>
       <TabsList>
         <TabsTrigger value="active">
           Active
@@ -53,6 +62,7 @@ export function ReviewManagementFormTabs({
             onFormDeleted={() => {}}
             showArchiveAction
             ageGroupOptions={ageGroupOptions}
+            getFormHref={getFormHref}
           />
         )}
       </TabsContent>
@@ -63,6 +73,7 @@ export function ReviewManagementFormTabs({
             onFormDeleted={() => {}}
             showUnarchiveAction
             ageGroupOptions={ageGroupOptions}
+            getFormHref={getFormHref}
           />
         )}
       </TabsContent>

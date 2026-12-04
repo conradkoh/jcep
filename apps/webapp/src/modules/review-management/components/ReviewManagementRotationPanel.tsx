@@ -30,12 +30,15 @@ import {
 import { ReviewFormVisibilityToggle } from '@/modules/review/components/ReviewFormVisibilityToggle';
 import { useReviewFormsByRotation } from '@/modules/review/hooks/useReviewForm';
 import type { ReviewForm } from '@/modules/review/types';
+import type { ReviewFormHref } from '@/modules/review/utils/reviewNavigation';
 import { formatRotationLabel } from '@/modules/review/utils/rotationUtils';
 import { useRotationWithParticipants } from '@/modules/rotations/hooks/useRotations';
 import type { Rotation, RotationParticipant } from '@/modules/rotations/types';
 
 interface ReviewManagementRotationPanelProps {
   rotationId: Id<'rotations'>;
+  /** Builds each View link so Back returns to this tab state. */
+  getFormHref: ReviewFormHref;
 }
 
 function getRotationLabel(rotation: Rotation): string {
@@ -54,11 +57,13 @@ function ParticipantRow({
   form,
   onGenerate,
   ageGroupOptions,
+  getFormHref,
 }: {
   participant: RotationParticipant;
   form: ReviewForm | undefined;
   onGenerate: (participant: RotationParticipant) => void;
   ageGroupOptions: readonly AgeGroupOption[];
+  getFormHref: ReviewFormHref;
 }) {
   return (
     <TableRow>
@@ -114,7 +119,7 @@ function ParticipantRow({
             <CopyReviewFormLinkButton token={form.buddyAccessToken} label="Buddy" />
             <CopyReviewFormLinkButton token={form.jcAccessToken} label="JC" />
             <Link
-              href={`/app/review/${form._id}`}
+              href={getFormHref(form._id)}
               className={buttonVariants({ variant: 'ghost', size: 'sm' })}
             >
               View
@@ -139,7 +144,10 @@ function ParticipantRow({
  * Rotation-centric participant list with generate/copy actions.
  */
 // fallow-ignore-next-line complexity
-export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRotationPanelProps) {
+export function ReviewManagementRotationPanel({
+  rotationId,
+  getFormHref,
+}: ReviewManagementRotationPanelProps) {
   const { data: rotationData, isLoading: isLoadingRotation } = useRotationWithParticipants(
     rotationId,
     true
@@ -251,6 +259,7 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
                         form={findFormForParticipant(forms, participant._id)}
                         onGenerate={handleGenerate}
                         ageGroupOptions={ageGroups.options}
+                        getFormHref={getFormHref}
                       />
                     ))}
                   </TableBody>
@@ -262,6 +271,7 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
                   forms={forms}
                   onGenerate={handleGenerate}
                   ageGroupOptions={ageGroups.options}
+                  getFormHref={getFormHref}
                 />
               </div>
             </>

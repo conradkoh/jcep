@@ -6,6 +6,8 @@ import { useEffect, useRef } from 'react';
 import type { Rotation } from '@/modules/rotations/types';
 
 interface UseAutoSelectCurrentRotationOptions {
+  /** False when the URL already names a view, so automatic selection must not replace it. */
+  enabled: boolean;
   selectedRotationId: Id<'rotations'> | null;
   rotations: Rotation[] | undefined;
   isLoading: boolean;
@@ -19,6 +21,7 @@ interface UseAutoSelectCurrentRotationOptions {
  */
 // fallow-ignore-next-line complexity
 export function useAutoSelectCurrentRotation({
+  enabled,
   selectedRotationId,
   rotations,
   isLoading,
@@ -30,7 +33,13 @@ export function useAutoSelectCurrentRotation({
 
   // fallow-ignore-next-line complexity
   useEffect(() => {
-    if (hasAutoSelected.current || selectedRotationId || isLoading || !rotations?.length) {
+    if (
+      !enabled ||
+      hasAutoSelected.current ||
+      selectedRotationId ||
+      isLoading ||
+      !rotations?.length
+    ) {
       return;
     }
 
@@ -41,5 +50,13 @@ export function useAutoSelectCurrentRotation({
       hasAutoSelected.current = true;
       onSelect(currentRotation._id, currentRotation.rotationYear, currentRotation.rotationQuarter);
     }
-  }, [selectedRotationId, isLoading, rotations, currentYear, currentRotationNumber, onSelect]);
+  }, [
+    enabled,
+    selectedRotationId,
+    isLoading,
+    rotations,
+    currentYear,
+    currentRotationNumber,
+    onSelect,
+  ]);
 }

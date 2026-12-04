@@ -34,6 +34,10 @@ const AGE_GROUP_OPTIONS = [
   },
 ];
 
+/** A literal Generate return link with its tabs and filters. */
+const GENERATE_VIEW_HREF =
+  '/app/review/f1?tab=generate&formStatus=active&year=2025&rotation=2&rotationId=r1&returnTo=review-management';
+
 const mockParticipant: RotationParticipant = {
   _id: 'p1' as never,
   rotationId: 'r1' as never,
@@ -54,6 +58,7 @@ describe('ReviewManagementParticipantListItem', () => {
         form={undefined}
         onGenerate={onGenerate}
         ageGroupOptions={AGE_GROUP_OPTIONS}
+        getFormHref={() => GENERATE_VIEW_HREF}
       />
     );
 
@@ -87,6 +92,7 @@ describe('ReviewManagementParticipantListItem', () => {
     } as unknown as ReviewForm;
 
     const onGenerate = vi.fn();
+    const getFormHref = vi.fn(() => GENERATE_VIEW_HREF);
 
     render(
       <ReviewManagementParticipantListItem
@@ -94,6 +100,7 @@ describe('ReviewManagementParticipantListItem', () => {
         form={mockForm}
         onGenerate={onGenerate}
         ageGroupOptions={AGE_GROUP_OPTIONS}
+        getFormHref={getFormHref}
       />
     );
 
@@ -109,7 +116,8 @@ describe('ReviewManagementParticipantListItem', () => {
     expect(screen.getByText('Form created')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /buddy/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /jc/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /view/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /view/i })).toHaveAttribute('href', GENERATE_VIEW_HREF);
+    expect(getFormHref).toHaveBeenCalledWith('f1');
   });
 
   it('renders next rotation preference label when set', () => {
@@ -134,6 +142,7 @@ describe('ReviewManagementParticipantListItem', () => {
         form={mockForm}
         onGenerate={vi.fn()}
         ageGroupOptions={AGE_GROUP_OPTIONS}
+        getFormHref={() => GENERATE_VIEW_HREF}
       />
     );
 

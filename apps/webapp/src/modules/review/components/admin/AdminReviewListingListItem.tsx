@@ -12,6 +12,7 @@ import {
 import Link from 'next/link';
 
 import type { ReviewForm } from '../../types';
+import type { ReviewFormHref } from '../../utils/reviewNavigation';
 import { formatRotationLabel, getReviewFormRotationNumber } from '../../utils/rotationUtils';
 import {
   ReviewFormBuddyProgressBadge,
@@ -50,6 +51,8 @@ export interface AdminReviewListingListItemProps {
   onUnarchive: (form: ReviewForm) => void;
   onDelete: (form: ReviewForm) => void;
   ageGroupOptions: readonly AgeGroupOption[];
+  /** Builds the View Form link. Omit it to keep the plain form URL. */
+  getFormHref?: ReviewFormHref;
 }
 
 export function AdminReviewListingListItem({
@@ -64,6 +67,7 @@ export function AdminReviewListingListItem({
   onUnarchive,
   onDelete,
   ageGroupOptions,
+  getFormHref,
 }: AdminReviewListingListItemProps) {
   const rotationLabel = formatRotationLabel(form.rotationYear, getReviewFormRotationNumber(form));
 
@@ -120,7 +124,7 @@ export function AdminReviewListingListItem({
               Copy JC Link
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <Link href={`/app/review/${form._id}`}>
+            <Link href={getFormHref?.(form._id) ?? `/app/review/${form._id}`}>
               <DropdownMenuItem className="cursor-pointer">
                 <ExternalLink className="mr-2 h-4 w-4" />
                 View Form

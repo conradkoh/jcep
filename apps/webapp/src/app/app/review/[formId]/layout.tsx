@@ -1,8 +1,7 @@
-import { ArrowLeft } from 'lucide-react';
-import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { Suspense } from 'react';
 
-import { buttonVariants } from '@/components/ui/button';
+import { ReviewFormBackLink } from '@/modules/review/components/ReviewFormBackLink';
 
 /**
  * Layout component for review form pages.
@@ -15,10 +14,10 @@ export default function ReviewFormLayout({ children }: { children: ReactNode }) 
     <div className="min-h-screen bg-background">
       <div className="border-b border-border bg-card">
         <div className="container mx-auto max-w-7xl px-6 py-4">
-          <Link href="/app/review" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Review Forms
-          </Link>
+          {/* Reserve the header height while search parameters load. */}
+          <Suspense fallback={<div className="h-8" aria-hidden="true" />}>
+            <ReviewFormBackLink />
+          </Suspense>
         </div>
       </div>
       {children}
