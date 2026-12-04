@@ -111,6 +111,9 @@ export async function resolveRotationLinkForCreate(
 
 /**
  * Validates a token for a review form.
+ * Token (link) access is intentional and needs no login.
+ * See docs/application/review-form-link-access.md.
+ *
  * Checks that the form exists, token matches, token is not expired, and form is not submitted.
  *
  * @param form - The review form document
@@ -255,6 +258,10 @@ export const getReviewForm = query({
 /**
  * Get a review form by access token (for anonymous access)
  * Returns the form with appropriate filtering based on token type
+ *
+ * Link access is intentional: the token is a bearer credential and no login is required.
+ * Returning both role tokens and the other participant's submitted state is accepted by design.
+ * See docs/application/review-form-link-access.md.
  */
 export const getReviewFormByToken = query({
   args: {
@@ -1275,6 +1282,8 @@ export const toggleResponseVisibility = mutation({
  * @param wordsOfEncouragement - Response with advice and encouragement
  *
  * @throws Error if token is invalid, expired, form not found, or form is submitted
+ *
+ * Link access is intentional: no login is required. See docs/application/review-form-link-access.md.
  */
 export const updateBuddyEvaluationByToken = mutation({
   args: {
@@ -1340,6 +1349,8 @@ export const updateBuddyEvaluationByToken = mutation({
  * @param goalsForNextRotation - Response with question text and answer
  *
  * @throws Error if token is invalid, expired, form not found, or form is submitted
+ *
+ * Link access is intentional: no login is required. See docs/application/review-form-link-access.md.
  */
 export const updateJCReflectionByToken = mutation({
   args: {
@@ -1402,6 +1413,8 @@ export const updateJCReflectionByToken = mutation({
  * @param programFeedback - Response providing feedback on the program
  *
  * @throws Error if token is invalid, expired, form not found, or form is submitted
+ *
+ * Link access is intentional: no login is required. See docs/application/review-form-link-access.md.
  */
 export const updateJCFeedbackByToken = mutation({
   args: {
@@ -1438,6 +1451,8 @@ export const updateJCFeedbackByToken = mutation({
  * Update particulars section via anonymous access token.
  * Allows editing form metadata (rotation, names, age group, date) via token access.
  * Either buddy or JC token can be used to update particulars.
+ *
+ * Link access is intentional: no login is required. See docs/application/review-form-link-access.md.
  */
 export const updateParticularsByToken = mutation({
   args: {
