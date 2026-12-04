@@ -556,3 +556,23 @@ describe('jcep cli e2e: operator skill', () => {
     });
   });
 });
+
+describe('jcep cli e2e: document ID validation', () => {
+  it('refuses a malformed rotation ID with exit 2 and one JSON error, with no stored login', async () => {
+    const result = await runJcep(['rotations', 'delete', 'invalid-id', '--dev', '--yes', '--json']);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toBe('');
+    expect(jsonLine(result.stdout)).toEqual({
+      ok: false,
+      target: 'dev',
+      command: 'rotations.delete',
+      error: {
+        code: 'USAGE_INVALID_ARGUMENT',
+        message:
+          'Invalid rotation ID. Use the full Convex document ID. Run: pnpm jcep rotations --help',
+      },
+    });
+    expect(existsSync(credentialFile(configHome, 'dev'))).toBe(false);
+  });
+});
