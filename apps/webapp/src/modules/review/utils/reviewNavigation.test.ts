@@ -3,12 +3,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildReviewManagementFormHref,
+  readReviewManagementRotation,
   readReviewManagementTabs,
+  readReviewManagementYear,
   resolveReviewReturnTo,
 } from './reviewNavigation';
 
 const ORIGIN = 'http://localhost';
 const FORM_ID = 'f1' as Id<'reviewForms'>;
+/** Fixed present year so the picker window is the same on every run. */
+const CURRENT_YEAR = 2026;
 
 /** Parses a returned destination so the test compares pathname and query separately. */
 function parseDestination(href: string) {
@@ -77,6 +81,66 @@ describe('buildReviewManagementFormHref', () => {
     expect(buildReviewManagementFormHref(FORM_ID, new URLSearchParams('year=2025'))).toBe(
       '/app/review/f1?tab=generate&formStatus=active&year=2025&returnTo=review-management'
     );
+  });
+});
+
+describe('readReviewManagementYear', () => {
+  it('reads a valid year inside the six-year picker window', () => {
+    expect(readReviewManagementYear('2023', CURRENT_YEAR)).toBe(2023);
+    expect(readReviewManagementYear('2021', CURRENT_YEAR)).toBe(2021);
+    expect(readReviewManagementYear('2026', CURRENT_YEAR)).toBe(2026);
+  });
+
+  it('falls back to the current year for a year outside the window with no linked rotation', () => {
+    expect(readReviewManagementYear('2020', CURRENT_YEAR)).toBe(2026);
+    expect(readReviewManagementYear('2027', CURRENT_YEAR)).toBe(2026);
+  });
+
+  it('keeps a year outside the window when it matches the linked rotation year', () => {
+    expect(readReviewManagementYear('2020', CURRENT_YEAR, 2020)).toBe(2020);
+  });
+
+  it('keeps a valid explicit year in the window even when a linked rotation differs', () => {
+    expect(readReviewManagementYear('2023', CURRENT_YEAR, 2020)).toBe(2023);
+  });
+
+  it.each([
+    ['missing', null],
+    ['empty', ''],
+    ['nonnumeric', 'abc'],
+    ['partial', '2023abc'],
+    ['signed positive', '+2023'],
+    ['signed negative', '-2023'],
+    ['fractional', '2023.5'],
+    ['exponent', '2e3'],
+    ['leading whitespace', ' 2023'],
+    ['trailing whitespace', '2023 '],
+  ])('falls back to the current year for a %s year', (_label, value) => {
+    expect(readReviewManagementYear(value, CURRENT_YEAR)).toBe(CURRENT_YEAR);
+  });
+});
+
+describe('readReviewManagementRotation', () => {
+  it.each([
+    ['1', '1'],
+    ['2', '2'],
+    ['3', '3'],
+    ['4', '4'],
+    ['all', 'all'],
+  ])('reads the valid rotation value %s as %s', (value, expected) => {
+    expect(readReviewManagementRotation(value)).toBe(expected);
+  });
+
+  it.each([
+    ['missing', null],
+    ['empty', ''],
+    ['zero', '0'],
+    ['five', '5'],
+    ['zero-padded', '02'],
+    ['fractional', '2.5'],
+    ['nonnumeric', 'abc'],
+  ])('falls back to all for a %s rotation', (_label, value) => {
+    expect(readReviewManagementRotation(value)).toBe('all');
   });
 });
 
