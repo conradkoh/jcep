@@ -20,14 +20,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { useAllReviewFormsByYear } from '@/modules/review/hooks/useReviewForm';
+import type { ReviewManagementFormStatus } from '@/modules/review/utils/reviewNavigation';
 import { getDefaultRotationNumber } from '@/modules/review/utils/rotationUtils';
 import { useListRotations } from '@/modules/rotations/hooks/useRotations';
-
-interface ReviewManagementDashboardProps {
-  selectedYear: number;
-  selectedRotation: string;
-  selectedRotationId: Id<'rotations'> | null;
-}
 
 // fallow-ignore-next-line complexity
 function BrowseFormsSection({
@@ -35,11 +30,15 @@ function BrowseFormsSection({
   selectedRotation,
   onYearChange,
   onRotationChange,
+  formStatus,
+  onFormStatusChange,
 }: {
   selectedYear: number;
   selectedRotation: string;
   onYearChange: (year: string) => void;
   onRotationChange: (rotation: string) => void;
+  formStatus: ReviewManagementFormStatus;
+  onFormStatusChange: (value: unknown) => void;
 }) {
   const rotationNumber = selectedRotation === 'all' ? undefined : Number(selectedRotation);
 
@@ -92,6 +91,8 @@ function BrowseFormsSection({
         activeForms={activeForms}
         archivedForms={archivedForms}
         ageGroupOptions={ageGroups.options}
+        formStatus={formStatus}
+        onFormStatusChange={onFormStatusChange}
       />
     </div>
   );
@@ -101,18 +102,25 @@ function BrowseFormsSection({
  * Admin dashboard for managing all JCEP review forms across rotations.
  */
 // fallow-ignore-next-line complexity
-export function ReviewManagementDashboard({
-  selectedYear,
-  selectedRotation,
-  selectedRotationId,
-}: ReviewManagementDashboardProps) {
+export function ReviewManagementDashboard() {
   const currentYear = new Date().getFullYear();
   const currentRotationNumber = useMemo(() => getDefaultRotationNumber(), []);
 
   const { rotations, isLoading: isLoadingRotations } = useListRotations(true);
 
-  const { handleYearChange, handleRotationChange, handleRotationIdChange } =
-    useReviewManagementFilters({ selectedYear, selectedRotation, selectedRotationId });
+  const {
+    selectedYear,
+    selectedRotation,
+    selectedRotationId,
+    tab,
+    formStatus,
+    shouldAutoSelectCurrentRotation,
+    handleYearChange,
+    handleRotationChange,
+    handleRotationIdChange,
+    handleTabChange,
+    handleFormStatusChange,
+  } = useReviewManagementFilters();
 
   const handleRotationEntityChange = (rotationId: Id<'rotations'> | null) => {
     if (!rotationId) {
@@ -131,6 +139,7 @@ export function ReviewManagementDashboard({
   };
 
   useAutoSelectCurrentRotation({
+    enabled: shouldAutoSelectCurrentRotation,
     selectedRotationId,
     rotations,
     isLoading: isLoadingRotations,
@@ -162,7 +171,7 @@ export function ReviewManagementDashboard({
         </Link>
       </div>
 
-      <Tabs defaultValue="generate" className="space-y-6">
+      <Tabs value={tab} onValueChange={handleTabChange} className="space-y-6">
         <TabsList>
           <TabsTrigger value="generate" className="gap-2">
             <Users className="h-4 w-4" />
@@ -238,6 +247,8 @@ export function ReviewManagementDashboard({
             selectedRotation={selectedRotation}
             onYearChange={handleYearChange}
             onRotationChange={handleRotationChange}
+            formStatus={formStatus}
+            onFormStatusChange={handleFormStatusChange}
           />
         </TabsContent>
       </Tabs>

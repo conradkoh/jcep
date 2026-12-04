@@ -1,5 +1,5 @@
 export const REVIEW_LIST_PATH = '/app/review';
-const REVIEW_MANAGEMENT_PATH = '/app/review-management';
+export const REVIEW_MANAGEMENT_PATH = '/app/review-management';
 
 /** The only `returnTo` value that Review Management links send. */
 const REVIEW_MANAGEMENT_RETURN_KEY = 'review-management';
@@ -17,6 +17,23 @@ const REVIEW_MANAGEMENT_STATE_KEYS = [
 ] as const;
 
 type SearchParams = Pick<URLSearchParams, 'get'>;
+
+export type ReviewManagementTab = 'generate' | 'browse';
+export type ReviewManagementFormStatus = 'active' | 'archived';
+
+/**
+ * Reads the Review Management tab state from a URL.
+ * Missing or unknown values fall back to Generate Forms and Active.
+ */
+export function readReviewManagementTabs(params: SearchParams): {
+  tab: ReviewManagementTab;
+  formStatus: ReviewManagementFormStatus;
+} {
+  return {
+    tab: params.get('tab') === 'browse' ? 'browse' : 'generate',
+    formStatus: params.get('formStatus') === 'archived' ? 'archived' : 'active',
+  };
+}
 
 /** Copies the permitted state keys. Keys that are absent stay absent. */
 function copyReviewManagementParams(source?: SearchParams): URLSearchParams {

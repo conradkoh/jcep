@@ -1,17 +1,20 @@
 'use client';
 
 import { Archive } from 'lucide-react';
-import { useState } from 'react';
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import { AdminReviewListingTable } from '@/modules/review/components/admin/AdminReviewListingTable';
 import type { ReviewForm } from '@/modules/review/types';
+import type { ReviewManagementFormStatus } from '@/modules/review/utils/reviewNavigation';
 
 interface ReviewManagementFormTabsProps {
   activeForms: ReviewForm[] | undefined;
   archivedForms: ReviewForm[] | undefined;
   ageGroupOptions: readonly AgeGroupOption[];
+  /** The selected status tab, owned by the route. */
+  formStatus: ReviewManagementFormStatus;
+  onFormStatusChange: (value: unknown) => void;
 }
 
 /**
@@ -22,11 +25,11 @@ export function ReviewManagementFormTabs({
   activeForms,
   archivedForms,
   ageGroupOptions,
+  formStatus,
+  onFormStatusChange,
 }: ReviewManagementFormTabsProps) {
-  const [activeTab, setActiveTab] = useState<'active' | 'archived'>('active');
-
   return (
-    <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'active' | 'archived')}>
+    <Tabs value={formStatus} onValueChange={onFormStatusChange}>
       <TabsList>
         <TabsTrigger value="active">
           Active
