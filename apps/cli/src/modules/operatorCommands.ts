@@ -176,6 +176,12 @@ export function parseAgeGroup(value: string, moduleName: string): AgeGroup {
   return match;
 }
 
+/**
+ * The longest Convex document ID the CLI prints or accepts. Table columns that hold an ID use this
+ * width, so a full ID is never cut.
+ */
+export const CONVEX_ID_MAX_LENGTH = 37;
+
 /** Refuses a blank identifier or name. The value is trimmed before it is returned. */
 export function requireText(value: string, label: string, moduleName: string): string {
   const trimmed = value.trim();

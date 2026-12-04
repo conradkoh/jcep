@@ -4,6 +4,7 @@ import {
 } from '@workspace/backend/application/auth/permissions';
 
 import {
+  CONVEX_ID_MAX_LENGTH,
   cancelledOperatorWrite,
   flagValue,
   mapOptional,
@@ -90,7 +91,7 @@ function readFormId(input: CommandInput): string {
 }
 
 const FORM_TABLE_HEADINGS = ['ID', 'YEAR', 'SLOT', 'STATUS', 'AGE', 'JUNIOR COMMANDER', 'BUDDY'];
-const FORM_TABLE_WIDTHS = [26, 6, 5, 12, 4, 24, 20];
+const FORM_TABLE_WIDTHS = [CONVEX_ID_MAX_LENGTH, 6, 5, 12, 4, 24, 20];
 
 function formRows(rows: readonly ReviewFormRow[]): string[] {
   if (rows.length === 0) return ['No review forms match these filters.'];

@@ -1,6 +1,7 @@
 import { ROTATIONS_MANAGE_PERMISSION } from '@workspace/backend/application/auth/permissions';
 
 import {
+  CONVEX_ID_MAX_LENGTH,
   cancelledOperatorWrite,
   flagValue,
   mapOptional,
@@ -238,7 +239,7 @@ const deleteCommand: CommandSpec = {
 // ─── Roster commands ─────────────────────────────────────────────────────────
 
 const ROSTER_HEADINGS = ['NAME', 'AGE GROUP', 'PARTICIPANT ID', 'APPLICATION ID'];
-const ROSTER_WIDTHS = [28, 9, 26, 26];
+const ROSTER_WIDTHS = [28, 9, CONVEX_ID_MAX_LENGTH, CONVEX_ID_MAX_LENGTH];
 
 function rosterLines(rows: readonly RotationParticipantRow[]): string[] {
   if (rows.length === 0) return ['No participants on this rotation.'];
