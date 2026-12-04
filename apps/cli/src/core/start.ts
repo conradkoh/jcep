@@ -26,7 +26,15 @@ function summariseInvocation(argv: readonly string[], deps: CliDeps): Invocation
 
 function summariseParsed(parsed: ReturnType<typeof parseInvocation>): InvocationSummary {
   if (parsed instanceof CliFailure || parsed.kind !== 'command') return unknownInvocation();
-  return { target: parsed.global.dev ? 'dev' : 'prod', command: parsed.commandId };
+  return { target: targetOf(parsed), command: parsed.commandId };
+}
+
+/** An offline command never resolves a target, so its summary carries none. */
+function targetOf(
+  parsed: Extract<ReturnType<typeof parseInvocation>, { kind: 'command' }>
+): Target | null {
+  if (parsed.spec.offline === true) return null;
+  return parsed.global.dev ? 'dev' : 'prod';
 }
 
 /**

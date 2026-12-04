@@ -35,7 +35,9 @@ describe('applications module registration', () => {
       'programme-schedule',
       'programme-content',
       'rotations',
+      'review-forms',
       'reference-contracts',
+      'skill',
     ]);
   });
 

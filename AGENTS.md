@@ -179,6 +179,7 @@ turbo run test --filter=webapp --filter=backend
 
 `pnpm -s jcep <module> <command> [options]` is the workspace operator CLI. It talks to a real Convex deployment; it is not a test harness. Full reference: [docs/workspace-cli.md](docs/workspace-cli.md).
 
+- Run `pnpm jcep skill activate` for the JCEP operator guide.
 - The jcep CLI reads production by default. Writes need `--prod` or `--dev`.
 - Use `--dev` when testing features.
 - Agents: run `pnpm -s jcep ... --json`. Plain `pnpm` prints its own status lines on stdout.

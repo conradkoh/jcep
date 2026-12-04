@@ -4,7 +4,8 @@ import type { TerminalPort } from '../ports/TerminalPort';
 
 const ERROR_PREFIX = 'Error: ';
 
-export function okEnvelope(target: Target, command: CommandId, data: unknown): Envelope {
+/** `target` is null only for an offline command, which never resolves a deployment. */
+export function okEnvelope(target: Target | null, command: CommandId, data: unknown): Envelope {
   return { ok: true, target, command, data };
 }
 

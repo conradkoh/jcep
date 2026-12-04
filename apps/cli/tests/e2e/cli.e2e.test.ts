@@ -532,3 +532,27 @@ describe('jcep cli e2e: versioned content and contracts', () => {
     );
   });
 });
+
+describe('jcep cli e2e: operator skill', () => {
+  it('prints the operator guide with no stored login and nothing on stderr', async () => {
+    const result = await runJcep(['skill', 'activate']);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('JCEP operator guide');
+    expect(result.stdout).toContain('review-forms');
+    expect(existsSync(credentialFile(configHome, 'prod'))).toBe(false);
+  });
+
+  it('prints one JSON envelope with a null target for the guide', async () => {
+    const result = await runJcep(['skill', 'activate', '--json']);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(jsonLine(result.stdout)).toMatchObject({
+      ok: true,
+      target: null,
+      command: 'skill.activate',
+    });
+  });
+});

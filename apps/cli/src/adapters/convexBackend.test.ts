@@ -461,3 +461,273 @@ describe('createConvexBackend: mutations', () => {
     expect(JSON.parse(bodies[0]).path).toBe(expectedPath);
   });
 });
+
+describe('createConvexBackend: operator roster and review forms', () => {
+  interface SentCall {
+    path: string;
+    args: Record<string, unknown>;
+  }
+
+  /** Records each posted function and answers with the reply for that call. */
+  function recording(reply: (sent: SentCall) => Response) {
+    const sent: SentCall[] = [];
+    const backend = createBackend(async (_input, init) => {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        path: string;
+        args: [Record<string, unknown>];
+      };
+      const call: SentCall = { path: body.path, args: body.args[0] ?? {} };
+      sent.push(call);
+      return reply(call);
+    });
+    return { backend, sent };
+  }
+
+  it('createRotation maps year and slot to the Convex argument names', async () => {
+    const { backend, sent } = recording(() => success({ rotationId: 'rot-1' }));
+    const result = await backend.createRotation('sess', {
+      year: 2030,
+      slot: 2,
+      evaluationDate: 5,
+      label: 'Lab',
+    });
+    expect(result).toEqual({ rotationId: 'rot-1' });
+    expect(sent[0]).toEqual({
+      path: 'rotations:createRotation',
+      args: {
+        sessionId: 'sess',
+        rotationYear: 2030,
+        rotationQuarter: 2,
+        evaluationDate: 5,
+        label: 'Lab',
+      },
+    });
+  });
+
+  it('updateRotation sends a null label and projects the result to the rotation id', async () => {
+    const { backend, sent } = recording(() =>
+      success({ rotationId: 'rot-1', internalNote: 'not for the CLI' })
+    );
+    const result = await backend.updateRotation('sess', { rotationId: 'rot-1', label: null });
+    expect(result).toEqual({ rotationId: 'rot-1' });
+    expect(sent[0]).toEqual({
+      path: 'rotations:updateForOperator',
+      args: { sessionId: 'sess', rotationId: 'rot-1', label: null },
+    });
+  });
+
+  it('deleteRotation posts the rotation id and returns nothing', async () => {
+    const { backend, sent } = recording(() => success(null));
+    await expect(backend.deleteRotation('sess', 'rot-1')).resolves.toBeUndefined();
+    expect(sent[0]).toEqual({
+      path: 'rotations:deleteRotation',
+      args: { sessionId: 'sess', rotationId: 'rot-1' },
+    });
+  });
+
+  it('listRotationParticipants passes null through for a missing rotation', async () => {
+    const { backend, sent } = recording(() => success(null));
+    expect(await backend.listRotationParticipants('sess', 'rot-x')).toBeNull();
+    expect(sent[0]).toEqual({
+      path: 'rotations:listParticipantsForOperator',
+      args: { sessionId: 'sess', id: 'rot-x' },
+    });
+  });
+
+  it('listRotationParticipants projects each row to the four roster fields', async () => {
+    const { backend } = recording(() =>
+      success([
+        {
+          id: 'part-1',
+          applicationId: 'app-1',
+          fullName: 'Ada Lim',
+          ageGroup: 'RK',
+          contactNumber: '90000000',
+        },
+      ])
+    );
+    expect(await backend.listRotationParticipants('sess', 'rot-1')).toEqual([
+      { id: 'part-1', applicationId: 'app-1', fullName: 'Ada Lim', ageGroup: 'RK' },
+    ]);
+  });
+
+  it.each([
+    [
+      'addRotationParticipant',
+      (b: ReturnType<typeof createConvexBackend>) =>
+        b.addRotationParticipant('sess', {
+          rotationId: 'rot-1',
+          applicationId: 'app-1',
+          ageGroup: 'DR',
+        }),
+      'rotations:addParticipant',
+      { sessionId: 'sess', rotationId: 'rot-1', applicationId: 'app-1', ageGroup: 'DR' },
+    ],
+    [
+      'removeRotationParticipant',
+      (b: ReturnType<typeof createConvexBackend>) => b.removeRotationParticipant('sess', 'part-1'),
+      'rotations:removeParticipant',
+      { sessionId: 'sess', participantId: 'part-1' },
+    ],
+    [
+      'assignRotationParticipant',
+      (b: ReturnType<typeof createConvexBackend>) =>
+        b.assignRotationParticipant('sess', {
+          applicationId: 'app-1',
+          rotationId: 'rot-1',
+          ageGroup: 'AR',
+        }),
+      'rotations:setApplicantAssignment',
+      { sessionId: 'sess', applicationId: 'app-1', rotationId: 'rot-1', ageGroup: 'AR' },
+    ],
+    [
+      'setRotationParticipantAgeGroup',
+      (b: ReturnType<typeof createConvexBackend>) =>
+        b.setRotationParticipantAgeGroup('sess', {
+          rotationId: 'rot-1',
+          applicationId: 'app-1',
+          ageGroup: null,
+        }),
+      'rotations:setRotationParticipantAgeGroup',
+      { sessionId: 'sess', rotationId: 'rot-1', applicationId: 'app-1', ageGroup: null },
+    ],
+  ])('%s posts the expected function and arguments', async (_name, invoke, path, args) => {
+    const { backend, sent } = recording(() => success({ participantId: 'part-1' }));
+    await invoke(backend);
+    expect(sent[0]).toEqual({ path, args });
+  });
+
+  it('listReviewForms requests pages of 50 and projects each row and the cursor', async () => {
+    const { backend, sent } = recording(() =>
+      success({
+        page: [],
+        items: [
+          {
+            id: 'form-1',
+            year: 2030,
+            rotationNumber: 1,
+            rotationId: 'rot-1',
+            participantId: 'part-1',
+            buddyName: 'Buddy',
+            juniorCommanderName: 'Ada Lim',
+            ageGroup: 'RK',
+            evaluationDate: 1,
+            status: 'not_started',
+            buddyAccessToken: 'SECRET-TOKEN',
+          },
+        ],
+        nextCursor: 'next-token',
+      })
+    );
+    const page = await backend.listReviewForms('sess', {
+      year: 2030,
+      rotationNumber: 1,
+      status: 'not_started',
+      cursor: 'c1',
+    });
+    expect(page.nextCursor).toBe('next-token');
+    expect(page.items).toEqual([
+      {
+        id: 'form-1',
+        year: 2030,
+        rotationNumber: 1,
+        rotationId: 'rot-1',
+        participantId: 'part-1',
+        buddyName: 'Buddy',
+        juniorCommanderName: 'Ada Lim',
+        ageGroup: 'RK',
+        evaluationDate: 1,
+        status: 'not_started',
+      },
+    ]);
+    expect(JSON.stringify(page)).not.toContain('SECRET-TOKEN');
+    expect(sent[0]).toEqual({
+      path: 'reviewForms:listForOperator',
+      args: {
+        sessionId: 'sess',
+        year: 2030,
+        rotationNumber: 1,
+        status: 'not_started',
+        paginationOpts: { numItems: 50, cursor: 'c1' },
+      },
+    });
+  });
+
+  it('getReviewForm returns null for a missing form and posts the id', async () => {
+    const { backend, sent } = recording(() => success(null));
+    expect(await backend.getReviewForm('sess', 'form-x')).toBeNull();
+    expect(sent[0]).toEqual({
+      path: 'reviewForms:getForOperator',
+      args: { sessionId: 'sess', id: 'form-x' },
+    });
+  });
+
+  it('createReviewForm returns only the form id, never the stored tokens', async () => {
+    const { backend, sent } = recording(() =>
+      success({ formId: 'form-1', buddyAccessToken: 'SECRET-TOKEN', jcAccessToken: 'SECRET-JC' })
+    );
+    const result = await backend.createReviewForm('sess', {
+      participantId: 'part-1',
+      buddyName: 'Buddy',
+    });
+    expect(result).toEqual({ formId: 'form-1' });
+    expect(JSON.stringify(result)).not.toContain('SECRET');
+    expect(sent[0]).toEqual({
+      path: 'reviewForms:createForOperator',
+      args: { sessionId: 'sess', participantId: 'part-1', buddyName: 'Buddy' },
+    });
+  });
+
+  it('updateReviewForm posts only the fields it was given', async () => {
+    const { backend, sent } = recording(() => success({ formId: 'form-1' }));
+    await backend.updateReviewForm('sess', { formId: 'form-1', buddyName: 'New Buddy' });
+    expect(sent[0]).toEqual({
+      path: 'reviewForms:updateParticularsForOperator',
+      args: { sessionId: 'sess', formId: 'form-1', buddyName: 'New Buddy' },
+    });
+  });
+
+  it('linkReviewForm posts the link mutation and returns both ids', async () => {
+    const { backend, sent } = recording(() =>
+      success({ formId: 'form-1', participantId: 'part-1' })
+    );
+    expect(
+      await backend.linkReviewForm('sess', { formId: 'form-1', participantId: 'part-1' })
+    ).toEqual({
+      formId: 'form-1',
+      participantId: 'part-1',
+    });
+    expect(sent[0]).toEqual({
+      path: 'rotations:linkReviewFormToParticipant',
+      args: { sessionId: 'sess', formId: 'form-1', participantId: 'part-1' },
+    });
+  });
+
+  it.each([
+    ['CONFLICT', 'conflict'],
+    ['REFERENCE_IN_USE', 'reference_in_use'],
+    ['NOT_FOUND', 'not_found'],
+    ['INVALID_INPUT', 'invalid_input'],
+    ['FORBIDDEN', 'forbidden'],
+  ])('maps the typed %s error to %s without server text', async (code, kind) => {
+    const backend = createBackend(async () => errorBody(code));
+    const error = await captureError(
+      backend.linkReviewForm('sess', { formId: 'f', participantId: 'p' })
+    );
+    expect(error.kind).toBe(kind);
+    expect(error.message).toBe(kind);
+    expect(JSON.stringify(error)).not.toContain('secret server message');
+  });
+
+  it('keeps CONFLICT free of revision details because roster conflicts carry none', async () => {
+    const backend = createBackend(async () => errorBody('CONFLICT'));
+    const error = await captureError(
+      backend.addRotationParticipant('sess', {
+        rotationId: 'r',
+        applicationId: 'a',
+        ageGroup: 'RK',
+      })
+    );
+    expect(error.details).toBeUndefined();
+  });
+});

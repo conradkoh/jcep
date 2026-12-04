@@ -35,7 +35,28 @@ export type FakeBackendMethod =
   | 'unarchiveApplication'
   | 'listReference'
   | 'getReference'
-  | 'writeReference';
+  | 'writeReference'
+  | OperatorMethodName;
+
+/** Roster and review form methods. Each has a typed default; a focused test can override one. */
+export type OperatorMethodName =
+  | 'createRotation'
+  | 'updateRotation'
+  | 'deleteRotation'
+  | 'listRotationParticipants'
+  | 'addRotationParticipant'
+  | 'removeRotationParticipant'
+  | 'assignRotationParticipant'
+  | 'setRotationParticipantAgeGroup'
+  | 'listReviewForms'
+  | 'getReviewForm'
+  | 'createReviewForm'
+  | 'updateReviewForm'
+  | 'linkReviewForm';
+
+export const FAKE_ROTATION_ID = 'rotation-fake-default';
+export const FAKE_PARTICIPANT_ID = 'participant-fake-default';
+export const FAKE_FORM_ID = 'form-fake-default';
 
 export interface FakeIdentity {
   userId: string;
@@ -156,6 +177,8 @@ export interface FakeBackendOptions {
   state?: FakeServerState;
   failures?: Partial<Record<FakeBackendMethod, BackendFailureKind>>;
   now?: () => number;
+  /** Replaces the typed default of one roster or review form method. Other methods keep their defaults. */
+  overrides?: Partial<Pick<JcepBackend, OperatorMethodName>>;
 }
 
 export const DEFAULT_FAKE_NOW = 1_800_000_000_000;
@@ -816,6 +839,66 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     listReference: listReferenceFor as JcepBackend['listReference'],
     getReference: getReferenceFor as JcepBackend['getReference'],
     writeReference: writeReferenceFor as JcepBackend['writeReference'],
+    ...operatorDefaults(record),
+    ...options.overrides,
+  };
+}
+
+/** Typed defaults for roster and review form methods. Stateful behaviour lives in Convex tests. */
+function operatorDefaults(
+  record: (method: FakeBackendMethod, args: unknown[]) => void
+): Pick<JcepBackend, OperatorMethodName> {
+  return {
+    createRotation: async (sessionId, input) => {
+      record('createRotation', [sessionId, input]);
+      return { rotationId: FAKE_ROTATION_ID };
+    },
+    updateRotation: async (sessionId, input) => {
+      record('updateRotation', [sessionId, input]);
+      return { rotationId: input.rotationId };
+    },
+    deleteRotation: async (sessionId, rotationId) => {
+      record('deleteRotation', [sessionId, rotationId]);
+    },
+    listRotationParticipants: async (sessionId, rotationId) => {
+      record('listRotationParticipants', [sessionId, rotationId]);
+      return [];
+    },
+    addRotationParticipant: async (sessionId, input) => {
+      record('addRotationParticipant', [sessionId, input]);
+      return { participantId: FAKE_PARTICIPANT_ID };
+    },
+    removeRotationParticipant: async (sessionId, participantId) => {
+      record('removeRotationParticipant', [sessionId, participantId]);
+    },
+    assignRotationParticipant: async (sessionId, input) => {
+      record('assignRotationParticipant', [sessionId, input]);
+      return { participantId: FAKE_PARTICIPANT_ID };
+    },
+    setRotationParticipantAgeGroup: async (sessionId, input) => {
+      record('setRotationParticipantAgeGroup', [sessionId, input]);
+      return { participantId: FAKE_PARTICIPANT_ID };
+    },
+    listReviewForms: async (sessionId, input) => {
+      record('listReviewForms', [sessionId, input]);
+      return { items: [], nextCursor: null };
+    },
+    getReviewForm: async (sessionId, formId) => {
+      record('getReviewForm', [sessionId, formId]);
+      return null;
+    },
+    createReviewForm: async (sessionId, input) => {
+      record('createReviewForm', [sessionId, input]);
+      return { formId: FAKE_FORM_ID };
+    },
+    updateReviewForm: async (sessionId, input) => {
+      record('updateReviewForm', [sessionId, input]);
+      return { formId: input.formId };
+    },
+    linkReviewForm: async (sessionId, input) => {
+      record('linkReviewForm', [sessionId, input]);
+      return { formId: input.formId, participantId: input.participantId };
+    },
   };
 }
 

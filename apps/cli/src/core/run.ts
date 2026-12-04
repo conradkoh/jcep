@@ -12,7 +12,7 @@ import { failEnvelope, okEnvelope, writeEnvelope } from './envelope';
 import { CliFailure } from './failure';
 import { moduleHelp, rootHelp } from './help';
 import { createProgress } from './progress';
-import type { CommandContext, CommandInput, CommandSpec, ModuleSpec } from './registry';
+import type { CommandContext, CommandResult, CommandSpec, ModuleSpec } from './registry';
 import { EXIT_CODE_BY_ERROR, TARGET_LABEL } from './types';
 import type { CommandId, Deployment, DeploymentResolution, ExitCode, Target } from './types';
 import type { Clock } from '../ports/Clock';
@@ -61,6 +61,11 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<ExitC
   const policyFailure = checkPolicy(spec, globals, commandId, session.terminal.isInteractive);
   if (policyFailure !== null) return renderFailure(session, null, commandId, policyFailure);
 
+  // An offline command runs before any banner, deployment, backend or credential step.
+  if (spec.offline === true) {
+    return execute(session, null, commandId, () => spec.run(deps.modules));
+  }
+
   // 6. Human mode names the target on stderr before anything else happens.
   const target: Target = globals.dev ? 'dev' : 'prod';
   if (!json && spec.targetBanner !== false) {
@@ -86,7 +91,7 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<ExitC
     globals,
     deployment: resolution.deployment,
   });
-  return execute(session, target, commandId, spec, ctx, input);
+  return execute(session, target, commandId, () => spec.run(ctx, input));
 }
 
 /** Refusals that need no deployment: both target flags, a write with no target, and an unconfirmed write. */
@@ -148,17 +153,16 @@ function buildContext(options: {
   };
 }
 
+/** Runs one command body and renders its success or failure. Shared by deployed and offline commands. */
 // fallow-ignore-next-line complexity
 async function execute(
   session: Session,
-  target: Target,
+  target: Target | null,
   commandId: CommandId,
-  spec: CommandSpec,
-  ctx: CommandContext,
-  input: CommandInput
+  work: () => Promise<CommandResult>
 ): Promise<ExitCode> {
   try {
-    const result = await spec.run(ctx, input);
+    const result = await work();
     if (session.json) {
       writeEnvelope(session.terminal, okEnvelope(target, commandId, result.data));
     } else {

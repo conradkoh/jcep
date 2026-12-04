@@ -59,6 +59,18 @@ export function referenceRowNotFound(
   return new ConvexError({ code: 'NOT_FOUND', message });
 }
 
+/** A write that clashes with the current state of other rows. The operator maps it to CONFLICT. */
+export function referenceConflict(message: string): ConvexError<{ code: string; message: string }> {
+  return new ConvexError({ code: 'CONFLICT', message });
+}
+
+/** Trim a name and refuse a blank result. The trimmed value is the one to store. */
+export function requireNonblankName(value: string, label: string): string {
+  const trimmed = value.trim();
+  if (trimmed === '') throw invalidReferenceInput(`${label} must not be blank`);
+  return trimmed;
+}
+
 /** Typed CAS failure; the domain owns the record lookup, comparison and atomic mutation. */
 export function requireExpectedRevision(current: number, expected: number): void {
   if (current === expected) return;

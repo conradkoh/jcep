@@ -1,3 +1,4 @@
+import type { OperatorMethodName } from './fakeBackend';
 import { createFakeClock } from './fakeClock';
 import type { FakeClock } from './fakeClock';
 import { createFakeCredentialStore } from './fakeCredentialStore';
@@ -37,6 +38,40 @@ export interface HarnessResult {
   credentials: FakeCredentialStore;
   resolveDeploymentCalls: Target[];
   inputReadCalls: string[];
+}
+
+type OperatorPort = Pick<JcepBackend, OperatorMethodName>;
+
+/**
+ * Recorders for the roster and review form methods. Each records its arguments, then delegates to
+ * the supplied backend. A missing delegate throws, so an unexpected call fails the test.
+ */
+function operatorRecorders(
+  record: <T>(method: string, args: unknown[], work: () => Promise<T>) => Promise<T>,
+  delegate: JcepBackend | undefined
+): OperatorPort {
+  const recorder = <K extends OperatorMethodName>(method: K): OperatorPort[K] =>
+    ((...args: unknown[]) =>
+      record(method, args, () => {
+        if (delegate === undefined) throw new Error(`unexpected backend call: ${method}`);
+        const target = delegate[method] as (...values: unknown[]) => Promise<unknown>;
+        return target(...args);
+      })) as OperatorPort[K];
+  return {
+    createRotation: recorder('createRotation'),
+    updateRotation: recorder('updateRotation'),
+    deleteRotation: recorder('deleteRotation'),
+    listRotationParticipants: recorder('listRotationParticipants'),
+    addRotationParticipant: recorder('addRotationParticipant'),
+    removeRotationParticipant: recorder('removeRotationParticipant'),
+    assignRotationParticipant: recorder('assignRotationParticipant'),
+    setRotationParticipantAgeGroup: recorder('setRotationParticipantAgeGroup'),
+    listReviewForms: recorder('listReviewForms'),
+    getReviewForm: recorder('getReviewForm'),
+    createReviewForm: recorder('createReviewForm'),
+    updateReviewForm: recorder('updateReviewForm'),
+    linkReviewForm: recorder('linkReviewForm'),
+  };
 }
 
 /** Runs the real dispatcher against fakes and returns everything a test asserts on. */
@@ -115,6 +150,7 @@ export async function runCli(
         if (delegate === undefined) throw unexpected('writeReference');
         return delegate.writeReference(sessionId, resource, input);
       }),
+    ...operatorRecorders(record, delegate),
   };
 
   let terminal = createFakeTerminal({ stdinIsTTY: options.stdinIsTTY, inputs: options.inputs });

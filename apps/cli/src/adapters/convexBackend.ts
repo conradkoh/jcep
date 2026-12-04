@@ -21,6 +21,9 @@ import type {
   BackendFailureDetails,
   BackendFailureKind,
   JcepBackend,
+  ReviewFormRow,
+  ReviewFormStatus,
+  RotationParticipantRow,
   VerifyLoginCodeResult,
 } from '../ports/JcepBackend';
 
@@ -523,6 +526,141 @@ export function createConvexBackend(options: {
         });
       }),
 
+    createRotation: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.rotations.createRotation, {
+          sessionId: sessionId as SessionId,
+          rotationYear: input.year,
+          rotationQuarter: input.slot,
+          evaluationDate: input.evaluationDate,
+          label: input.label,
+        });
+        return { rotationId: String(result.rotationId) };
+      }),
+
+    updateRotation: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.rotations.updateForOperator, {
+          sessionId: sessionId as SessionId,
+          rotationId: input.rotationId,
+          evaluationDate: input.evaluationDate,
+          label: input.label,
+        });
+        return { rotationId: String(result.rotationId) };
+      }),
+
+    deleteRotation: (sessionId, rotationId) =>
+      call(async () => {
+        await client.mutation(api.rotations.deleteRotation, {
+          sessionId: sessionId as SessionId,
+          rotationId: rotationId as Id<'rotations'>,
+        });
+      }),
+
+    listRotationParticipants: (sessionId, rotationId) =>
+      call(async () => {
+        const rows = await client.query(api.rotations.listParticipantsForOperator, {
+          sessionId: sessionId as SessionId,
+          id: rotationId,
+        });
+        return rows === null ? null : rows.map(toRotationParticipantRow);
+      }),
+
+    addRotationParticipant: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.rotations.addParticipant, {
+          sessionId: sessionId as SessionId,
+          rotationId: input.rotationId as Id<'rotations'>,
+          applicationId: input.applicationId as Id<'jcepApplications'>,
+          ageGroup: input.ageGroup,
+        });
+        return { participantId: String(result.participantId) };
+      }),
+
+    removeRotationParticipant: (sessionId, participantId) =>
+      call(async () => {
+        await client.mutation(api.rotations.removeParticipant, {
+          sessionId: sessionId as SessionId,
+          participantId: participantId as Id<'rotationParticipants'>,
+        });
+      }),
+
+    assignRotationParticipant: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.rotations.setApplicantAssignment, {
+          sessionId: sessionId as SessionId,
+          applicationId: input.applicationId as Id<'jcepApplications'>,
+          rotationId: input.rotationId as Id<'rotations'>,
+          ageGroup: input.ageGroup,
+        });
+        return { participantId: optionalId(result.participantId) };
+      }),
+
+    setRotationParticipantAgeGroup: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.rotations.setRotationParticipantAgeGroup, {
+          sessionId: sessionId as SessionId,
+          rotationId: input.rotationId as Id<'rotations'>,
+          applicationId: input.applicationId as Id<'jcepApplications'>,
+          ageGroup: input.ageGroup,
+        });
+        return { participantId: optionalId(result.participantId) };
+      }),
+
+    listReviewForms: (sessionId, input) =>
+      call(async () => {
+        const page = await client.query(api.reviewForms.listForOperator, {
+          sessionId: sessionId as SessionId,
+          year: input.year,
+          rotationNumber: input.rotationNumber,
+          status: input.status,
+          paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
+        });
+        return { items: page.items.map(toReviewFormRow), nextCursor: page.nextCursor };
+      }),
+
+    getReviewForm: (sessionId, formId) =>
+      call(async () => {
+        const row = await client.query(api.reviewForms.getForOperator, {
+          sessionId: sessionId as SessionId,
+          id: formId,
+        });
+        return row === null ? null : toReviewFormRow(row);
+      }),
+
+    createReviewForm: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.reviewForms.createForOperator, {
+          sessionId: sessionId as SessionId,
+          participantId: input.participantId,
+          buddyName: input.buddyName,
+        });
+        return { formId: String(result.formId) };
+      }),
+
+    updateReviewForm: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.reviewForms.updateParticularsForOperator, {
+          sessionId: sessionId as SessionId,
+          formId: input.formId,
+          evaluationDate: input.evaluationDate,
+          buddyName: input.buddyName,
+          juniorCommanderName: input.juniorCommanderName,
+          ageGroup: input.ageGroup,
+        });
+        return { formId: String(result.formId) };
+      }),
+
+    linkReviewForm: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.rotations.linkReviewFormToParticipant, {
+          sessionId: sessionId as SessionId,
+          formId: input.formId as Id<'reviewForms'>,
+          participantId: input.participantId as Id<'rotationParticipants'>,
+        });
+        return { formId: String(result.formId), participantId: String(result.participantId) };
+      }),
+
     // The per-resource helpers branch exhaustively; these casts adapt them to the generic port.
     listReference: listReferenceFor as JcepBackend['listReference'],
     getReference: getReferenceFor as JcepBackend['getReference'],
@@ -585,4 +723,50 @@ function toApplicationRecord(record: ApplicationSource): ApplicationRecord {
     archivedBy: record.archivedBy ?? null,
     userId: record.userId ?? null,
   };
+}
+
+/** Explicit projection of a roster row. Contact details and any extra server fields are dropped. */
+function toRotationParticipantRow(row: {
+  id: string;
+  applicationId: string;
+  fullName: string;
+  ageGroup: AgeGroup;
+}): RotationParticipantRow {
+  return {
+    id: row.id,
+    applicationId: row.applicationId,
+    fullName: row.fullName,
+    ageGroup: row.ageGroup,
+  };
+}
+
+/** Explicit projection of an operator review form. Access tokens and form content are dropped. */
+function toReviewFormRow(row: {
+  id: string;
+  year: number;
+  rotationNumber: number;
+  rotationId: string | null;
+  participantId: string | null;
+  buddyName: string;
+  juniorCommanderName: string;
+  ageGroup: AgeGroup;
+  evaluationDate: number;
+  status: ReviewFormStatus;
+}): ReviewFormRow {
+  return {
+    id: row.id,
+    year: row.year,
+    rotationNumber: row.rotationNumber,
+    rotationId: row.rotationId ?? null,
+    participantId: row.participantId ?? null,
+    buddyName: row.buddyName,
+    juniorCommanderName: row.juniorCommanderName,
+    ageGroup: row.ageGroup,
+    evaluationDate: row.evaluationDate,
+    status: row.status,
+  };
+}
+
+function optionalId(value: string | null | undefined): string | null {
+  return value === null || value === undefined ? null : String(value);
 }

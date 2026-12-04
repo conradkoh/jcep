@@ -1,0 +1,1 @@
+../../../.agents/skills/jcep-admin/SKILL.md
