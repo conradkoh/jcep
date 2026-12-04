@@ -220,9 +220,25 @@ describe('reference-contracts: list and show', () => {
 });
 
 describe('read-only modules register no write commands', () => {
-  it('rotations and reference-contracts expose only list and show', () => {
-    for (const module of [rotationsModule, referenceContractsModule]) {
-      expect(module.commands.map((command) => command.name)).toEqual(['list', 'show']);
-    }
+  it('reference-contracts exposes only list and show', () => {
+    expect(referenceContractsModule.commands.map((command) => command.name)).toEqual([
+      'list',
+      'show',
+    ]);
+  });
+
+  it('rotations keeps list and show and adds the roster commands after them', () => {
+    expect(rotationsModule.commands.map((command) => command.name)).toEqual([
+      'list',
+      'show',
+      'create',
+      'update',
+      'delete',
+      'participants list',
+      'participants add',
+      'participants remove',
+      'participants assign',
+      'participants set-age-group',
+    ]);
   });
 });

@@ -5,8 +5,10 @@ import { programmeCandidatesModule } from './programmeCandidates';
 import { programmeContentModule } from './programmeContent';
 import { programmeScheduleModule } from './programmeSchedule';
 import { referenceContractsModule } from './referenceContracts';
+import { reviewFormsModule } from './reviewForms';
 import { reviewQuestionsModule } from './reviewQuestions';
 import { rotationsModule } from './rotations';
+import { skillModule } from './skill';
 import type { ModuleSpec } from '../core/registry';
 
 /** Registered modules; order is the help order. */
@@ -19,5 +21,7 @@ export const MODULES: readonly ModuleSpec[] = [
   programmeScheduleModule,
   programmeContentModule,
   rotationsModule,
+  reviewFormsModule,
   referenceContractsModule,
+  skillModule,
 ];

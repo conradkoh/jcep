@@ -34,7 +34,9 @@ describe('rootHelp', () => {
       'programme-schedule',
       'programme-content',
       'rotations',
+      'review-forms',
       'reference-contracts',
+      'skill',
     ]);
     const lines = rootHelp(MODULES);
     const applicationsIndex = lines.indexOf(
