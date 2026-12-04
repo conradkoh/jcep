@@ -181,6 +181,10 @@ export function parseAgeGroup(value: string, moduleName: string): AgeGroup {
  * width, so a full ID is never cut.
  */
 export const CONVEX_ID_MAX_LENGTH = 37;
+/** Lengths a Convex document ID can have, from the Convex ID encoder. */
+const CONVEX_ID_LENGTHS = [31, 32, 34, 36, CONVEX_ID_MAX_LENGTH];
+/** Lowercase Crockford Base32: digits and lowercase letters, without i, l, o or u. */
+const CONVEX_ID_PATTERN = /^[0123456789abcdefghjkmnpqrstvwxyz]+$/;
 
 /** Refuses a blank identifier or name. The value is trimmed before it is returned. */
 export function requireText(value: string, label: string, moduleName: string): string {
@@ -193,6 +197,22 @@ export function requireText(value: string, label: string, moduleName: string): s
 
 function blankTextCopy(label: string, moduleName: string): string {
   return `Error: The ${label} must not be blank. Run: pnpm jcep ${moduleName} --help`;
+}
+
+/**
+ * Reads one Convex document ID at the input boundary. It checks only the shape: the length and the
+ * alphabet. Table membership and record presence stay with the server, so a well-formed ID that
+ * matches no row still fails there.
+ */
+export function requireDocumentId(value: string, label: string, moduleName: string): string {
+  const id = requireText(value, label, moduleName);
+  if (!CONVEX_ID_LENGTHS.includes(id.length) || !CONVEX_ID_PATTERN.test(id)) {
+    throw new CliFailure(
+      'USAGE_INVALID_ARGUMENT',
+      usageBadFlagValue(label, 'Use the full Convex document ID.', moduleName)
+    );
+  }
+  return id;
 }
 
 /**

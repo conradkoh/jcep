@@ -14,6 +14,7 @@ import {
   parseOperatorDate,
   readYearFlag,
   requiredText,
+  requireDocumentId,
   requireText,
 } from './operatorCommands';
 import { detailLine, tableLines } from './referenceFormat';
@@ -85,9 +86,9 @@ function readStatus(value: string): ReviewFormStatus {
   return match;
 }
 
-/** The first non-flag word: the form id. */
+/** The first non-flag word: the full form ID. */
 function readFormId(input: CommandInput): string {
-  return requireText(input.positional ?? '', 'form ID', MODULE);
+  return requireDocumentId(input.positional ?? '', 'form ID', MODULE);
 }
 
 const FORM_TABLE_HEADINGS = ['ID', 'YEAR', 'SLOT', 'STATUS', 'AGE', 'JUNIOR COMMANDER', 'BUDDY'];
@@ -309,7 +310,11 @@ const linkCommand: CommandSpec = {
   changesData: true,
   run: async (ctx, input): Promise<CommandResult> => {
     const formId = readFormId(input);
-    const participantId = requiredText(ctx, input, '--participant', 'participant ID');
+    const participantId = requireDocumentId(
+      flagValue(ctx, input, '--participant', { required: true }),
+      'participant ID',
+      MODULE
+    );
     const result = await operatorWrite(
       ctx,
       ROTATIONS_MANAGE_PERMISSION,
@@ -338,5 +343,6 @@ export const reviewFormsModule: ModuleSpec = {
     `Needs ${REVIEWS_MANAGE_PERMISSION}. Link needs ${ROTATIONS_MANAGE_PERMISSION}.`,
     'Writes need --dev or --prod. Form writes skip the reference write gate.',
     'Every list prints one page of 50 rows. Continue with --cursor.',
+    'Use full Convex document IDs for show, update and link.',
   ],
 };

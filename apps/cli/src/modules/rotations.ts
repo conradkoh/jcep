@@ -11,7 +11,7 @@ import {
   parseOperatorDate,
   readYearFlag,
   requiredAgeGroup,
-  requiredText,
+  requireDocumentId,
   requireText,
 } from './operatorCommands';
 import { referenceModule } from './referenceCommands';
@@ -109,6 +109,15 @@ function readSlot(ctx: CommandContext, input: CommandInput): number {
     );
   }
   return Number(value);
+}
+
+/** The required `--application` flag, read as a full application ID. */
+function readApplicationFlag(ctx: CommandContext, input: CommandInput): string {
+  return requireDocumentId(
+    flagValue(ctx, input, '--application', { required: true }),
+    'application ID',
+    MODULE
+  );
 }
 
 /** The first non-flag word, such as a rotation or participant id. */
@@ -216,7 +225,7 @@ const deleteCommand: CommandSpec = {
   helpLines: ['Remove every participant first.', 'Review forms keep their year and slot.'],
   changesData: true,
   run: async (ctx, input) => {
-    const rotationId = readPositionalId(input, 'rotation ID');
+    const rotationId = requireDocumentId(input.positional ?? '', 'rotation ID', MODULE);
     const result = await operatorWrite(
       ctx,
       ROTATIONS_MANAGE_PERMISSION,
@@ -284,8 +293,8 @@ const participantsAddCommand: CommandSpec = {
   ],
   changesData: true,
   run: async (ctx, input) => {
-    const rotationId = readPositionalId(input, 'rotation ID');
-    const applicationId = requiredText(ctx, input, '--application', 'application ID');
+    const rotationId = requireDocumentId(input.positional ?? '', 'rotation ID', MODULE);
+    const applicationId = readApplicationFlag(ctx, input);
     const ageGroup = requiredAgeGroup(ctx, input);
     const result = await operatorWrite(
       ctx,
@@ -314,7 +323,7 @@ const participantsRemoveCommand: CommandSpec = {
   helpLines: ['Review forms stay in place.', 'Their link to this participant is cleared.'],
   changesData: true,
   run: async (ctx, input) => {
-    const participantId = readPositionalId(input, 'participant ID');
+    const participantId = requireDocumentId(input.positional ?? '', 'participant ID', MODULE);
     const result = await operatorWrite(
       ctx,
       ROTATIONS_MANAGE_PERMISSION,
@@ -345,8 +354,12 @@ const participantsAssignCommand: CommandSpec = {
   ],
   changesData: true,
   run: async (ctx, input) => {
-    const applicationId = readPositionalId(input, 'application ID');
-    const rotationId = requiredText(ctx, input, '--rotation', 'rotation ID');
+    const applicationId = requireDocumentId(input.positional ?? '', 'application ID', MODULE);
+    const rotationId = requireDocumentId(
+      flagValue(ctx, input, '--rotation', { required: true }),
+      'rotation ID',
+      MODULE
+    );
     const ageGroup = requiredAgeGroup(ctx, input);
     const result = await operatorWrite(
       ctx,
@@ -393,8 +406,8 @@ const participantsSetAgeGroupCommand: CommandSpec = {
   ],
   changesData: true,
   run: async (ctx, input) => {
-    const rotationId = readPositionalId(input, 'rotation ID');
-    const applicationId = requiredText(ctx, input, '--application', 'application ID');
+    const rotationId = requireDocumentId(input.positional ?? '', 'rotation ID', MODULE);
+    const applicationId = readApplicationFlag(ctx, input);
     const ageGroup = readAgeGroupOrNone(ctx, input);
     const result = await operatorWrite(
       ctx,
@@ -426,6 +439,7 @@ export const rotationsModule: ModuleSpec = {
   helpFooter: [
     ...reference.helpFooter,
     'Writes need --dev or --prod. Roster changes skip the write gate.',
+    'Use full Convex document IDs for delete and roster writes.',
   ],
   commands: [
     ...reference.commands,
