@@ -2,6 +2,9 @@
  * Unified hook for review form access
  * Handles both session-based (authenticated) and token-based (anonymous) access
  * Provides a consistent interface regardless of access mode
+ *
+ * Token (link) access is intentional and needs no login.
+ * See docs/application/review-form-link-access.md.
  */
 
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';

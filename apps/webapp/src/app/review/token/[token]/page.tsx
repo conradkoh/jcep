@@ -16,6 +16,9 @@ import { useReviewFormDocumentTitle } from '@/modules/review/hooks/useReviewForm
  * Token-based access page for review forms.
  * Allows anonymous access via secret link without requiring authentication.
  * The token is extracted from the URL parameter.
+ *
+ * Link access is intentional: the link is a bearer credential and no login is required.
+ * Do not add an auth gate here. See docs/application/review-form-link-access.md.
  */
 export default function TokenAccessPage() {
   const params = useParams();

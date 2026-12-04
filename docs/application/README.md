@@ -8,3 +8,7 @@ Application-specific (non-framework) documentation.
 - **Reference PR (Phase 1b):** [PR #94](https://github.com/conradkoh/next-convex-starter-app/pull/94) — canonical diff for `roleNames` multi-role assignment
 - Backend: `services/backend/application/README.md`
 - Frontend: `apps/webapp/src/application/README.md`
+
+## Review forms
+
+- **Decision:** [Review form access links need no login](./review-form-link-access.md) — bearer-link model and accepted risks
