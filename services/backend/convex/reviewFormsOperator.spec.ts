@@ -1,0 +1,432 @@
+import type { SessionId } from 'convex-helpers/server/sessions';
+import { describe, expect, test } from 'vitest';
+
+import { loginAs } from '../test-utils/auth';
+import { t } from '../test.setup';
+import { api } from './_generated/api';
+import type { Id } from './_generated/dataModel';
+
+/** Each application needs its own contact number. */
+let applicantCounter = 0;
+async function submitApplicant(fullName: string): Promise<Id<'jcepApplications'>> {
+  applicantCounter += 1;
+  const { applicationId } = await t.mutation(api.jcepApplications.submitApplication, {
+    fullName,
+    contactNumber: `8200${String(applicantCounter).padStart(4, '0')}`,
+    ageGroupChoice1: 'RK',
+    reasonForChoice1: 'Test',
+    acknowledgedMottoAndPledge: true,
+  });
+  return applicationId;
+}
+
+/** Create a rotation and one participant on it. Returns the ids the operator endpoints need. */
+async function seedParticipant(
+  sessionId: SessionId,
+  input: {
+    year: number;
+    slot: number;
+    name: string;
+    ageGroup: 'RK' | 'DR' | 'AR' | 'ER';
+    evaluationDate: number;
+  }
+) {
+  const applicationId = await submitApplicant(input.name);
+  const existing = await t.run((ctx) =>
+    ctx.db
+      .query('rotations')
+      .withIndex('by_year_quarter', (q) =>
+        q.eq('rotationYear', input.year).eq('rotationQuarter', input.slot)
+      )
+      .first()
+  );
+  const rotationId =
+    existing?._id ??
+    (
+      await t.mutation(api.rotations.createRotation, {
+        sessionId,
+        rotationYear: input.year,
+        rotationQuarter: input.slot,
+        evaluationDate: input.evaluationDate,
+        label: 'Synthetic test rotation',
+      })
+    ).rotationId;
+  const { participantId } = await t.mutation(api.rotations.addParticipant, {
+    sessionId,
+    rotationId,
+    applicationId,
+    ageGroup: input.ageGroup,
+  });
+  return { rotationId, participantId };
+}
+
+/** Walk every page with one item each. Returns the ids in page order. */
+async function collectIdsOnePerPage(sessionId: SessionId, year: number): Promise<string[]> {
+  const ids: string[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const page: { items: { id: string }[]; nextCursor: string | null } = await t.query(
+      api.reviewForms.listForOperator,
+      { sessionId, year, paginationOpts: { numItems: 1, cursor } }
+    );
+    ids.push(...page.items.map((item) => item.id));
+    if (page.nextCursor === null) return ids;
+    cursor = page.nextCursor;
+  }
+}
+
+const operatorPage = (numItems = 50) => ({ numItems, cursor: null });
+
+describe('operator review forms', () => {
+  test('createForOperator derives the form from the participant and rotation', async () => {
+    const evaluationDate = Date.UTC(2060, 4, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { rotationId, participantId } = await seedParticipant(sessionId, {
+      year: 2060,
+      slot: 2,
+      name: 'Derived Junior',
+      ageGroup: 'DR',
+      evaluationDate,
+    });
+
+    const created = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId,
+      buddyName: '  Buddy Name  ',
+    });
+    expect(Object.keys(created)).toEqual(['formId']);
+
+    const form = await t.query(api.reviewForms.getForOperator, { sessionId, id: created.formId });
+    expect(form).toEqual({
+      id: created.formId,
+      year: 2060,
+      rotationNumber: 2,
+      rotationId,
+      participantId,
+      buddyName: 'Buddy Name',
+      juniorCommanderName: 'Derived Junior',
+      ageGroup: 'DR',
+      evaluationDate,
+      status: 'not_started',
+    });
+  });
+
+  test('createForOperator never returns or reads back the access tokens', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2061,
+      slot: 1,
+      name: 'Token Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2061, 0, 1),
+    });
+
+    const created = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId,
+      buddyName: 'Token Buddy',
+    });
+    const stored = await t.run((ctx) => ctx.db.get('reviewForms', created.formId));
+    expect(stored?.buddyAccessToken).toEqual(expect.any(String));
+    expect(stored?.jcAccessToken).toEqual(expect.any(String));
+
+    const form = await t.query(api.reviewForms.getForOperator, { sessionId, id: created.formId });
+    const page = await t.query(api.reviewForms.listForOperator, {
+      sessionId,
+      year: 2061,
+      paginationOpts: operatorPage(),
+    });
+    const serialised = JSON.stringify({ created, form, page });
+    expect(serialised).not.toContain(stored?.buddyAccessToken ?? '');
+    expect(serialised).not.toContain(stored?.jcAccessToken ?? '');
+  });
+
+  test('createForOperator refuses a second active form for the same participant', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2062,
+      slot: 1,
+      name: 'Duplicate Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2062, 0, 1),
+    });
+    await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId,
+      buddyName: 'First Buddy',
+    });
+
+    await expect(
+      t.mutation(api.reviewForms.createForOperator, {
+        sessionId,
+        participantId,
+        buddyName: 'Second Buddy',
+      })
+    ).rejects.toMatchObject({ data: { code: 'REFERENCE_IN_USE' } });
+  });
+
+  test('createForOperator refuses a blank buddy name with INVALID_INPUT', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2063,
+      slot: 1,
+      name: 'Blank Buddy Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2063, 0, 1),
+    });
+
+    await expect(
+      t.mutation(api.reviewForms.createForOperator, {
+        sessionId,
+        participantId,
+        buddyName: '   ',
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('list applies filters before paging and keeps archived forms out of the list', async () => {
+    const year = 2064;
+    const evaluationDate = Date.UTC(2064, 0, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const first = await seedParticipant(sessionId, {
+      year,
+      slot: 1,
+      name: 'List First',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    const second = await seedParticipant(sessionId, {
+      year,
+      slot: 1,
+      name: 'List Second',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    const third = await seedParticipant(sessionId, {
+      year,
+      slot: 2,
+      name: 'List Third',
+      ageGroup: 'DR',
+      evaluationDate,
+    });
+    const firstForm = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId: first.participantId,
+      buddyName: 'Buddy',
+    });
+    const archivedForm = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId: second.participantId,
+      buddyName: 'Buddy',
+    });
+    const thirdForm = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId: third.participantId,
+      buddyName: 'Buddy',
+    });
+    await t.mutation(api.reviewForms.archiveReviewForm, {
+      sessionId,
+      formId: archivedForm.formId,
+    });
+
+    const yearOnly = await t.query(api.reviewForms.listForOperator, {
+      sessionId,
+      year,
+      paginationOpts: operatorPage(),
+    });
+    expect(yearOnly.items.map((item) => item.id)).toEqual([thirdForm.formId, firstForm.formId]);
+    expect(yearOnly.nextCursor).toBeNull();
+
+    const slotOne = await t.query(api.reviewForms.listForOperator, {
+      sessionId,
+      year,
+      rotationNumber: 1,
+      paginationOpts: operatorPage(),
+    });
+    expect(slotOne.items.map((item) => item.id)).toEqual([firstForm.formId]);
+
+    const notStarted = await t.query(api.reviewForms.listForOperator, {
+      sessionId,
+      year,
+      status: 'not_started',
+      paginationOpts: operatorPage(),
+    });
+    expect(notStarted.items.map((item) => item.id)).toEqual([thirdForm.formId, firstForm.formId]);
+
+    const submittedNowhere = await t.query(api.reviewForms.listForOperator, {
+      sessionId,
+      year,
+      rotationNumber: 1,
+      status: 'submitted',
+      paginationOpts: operatorPage(),
+    });
+    expect(submittedNowhere.items).toEqual([]);
+
+    // One item per page: the cursor walks the full active list without repeats.
+    const seen = await collectIdsOnePerPage(sessionId, year);
+    expect(seen).toEqual([thirdForm.formId, firstForm.formId]);
+  });
+
+  test('list refuses a rotation number outside one to four', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    await expect(
+      t.query(api.reviewForms.listForOperator, {
+        sessionId,
+        year: 2065,
+        rotationNumber: 5,
+        paginationOpts: operatorPage(),
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('getForOperator returns archived forms and null for a malformed id', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2066,
+      slot: 1,
+      name: 'Archived Read',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2066, 0, 1),
+    });
+    const { formId } = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId,
+      buddyName: 'Buddy',
+    });
+    await t.mutation(api.reviewForms.archiveReviewForm, { sessionId, formId });
+
+    const archived = await t.query(api.reviewForms.getForOperator, { sessionId, id: formId });
+    expect(archived?.id).toBe(formId);
+    const malformed = await t.query(api.reviewForms.getForOperator, {
+      sessionId,
+      id: 'not-a-form-id',
+    });
+    expect(malformed).toBeNull();
+  });
+
+  test('updateParticularsForOperator keeps omitted fields and trims the new name', async () => {
+    const evaluationDate = Date.UTC(2067, 0, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2067,
+      slot: 1,
+      name: 'Update Junior',
+      ageGroup: 'AR',
+      evaluationDate,
+    });
+    const { formId } = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId,
+      buddyName: 'Old Buddy',
+    });
+
+    const result = await t.mutation(api.reviewForms.updateParticularsForOperator, {
+      sessionId,
+      formId,
+      buddyName: '  New Buddy  ',
+    });
+    expect(result).toEqual({ formId });
+
+    const form = await t.query(api.reviewForms.getForOperator, { sessionId, id: formId });
+    expect(form?.buddyName).toBe('New Buddy');
+    expect(form?.juniorCommanderName).toBe('Update Junior');
+    expect(form?.ageGroup).toBe('AR');
+    expect(form?.evaluationDate).toBe(evaluationDate);
+  });
+
+  test('updateParticularsForOperator refuses an empty update and a blank name', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2068,
+      slot: 1,
+      name: 'Empty Update Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2068, 0, 1),
+    });
+    const { formId } = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId,
+      buddyName: 'Buddy',
+    });
+
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsForOperator, { sessionId, formId })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsForOperator, {
+        sessionId,
+        formId,
+        juniorCommanderName: '  ',
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('updateParticularsForOperator refuses a submitted form', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2069,
+      slot: 1,
+      name: 'Submitted Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2069, 0, 1),
+    });
+    const { formId } = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId,
+      participantId,
+      buddyName: 'Buddy',
+    });
+    // Seed the submitted state directly: the test covers only the refusal.
+    await t.run((ctx) => ctx.db.patch('reviewForms', formId, { status: 'submitted' }));
+
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsForOperator, {
+        sessionId,
+        formId,
+        buddyName: 'Changed',
+      })
+    ).rejects.toMatchObject({
+      data: {
+        code: 'INVALID_INPUT',
+        message: expect.stringContaining('Cannot edit submitted form'),
+      },
+    });
+  });
+
+  test('every operator endpoint refuses a caller without reviews:manage', async () => {
+    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(adminSession, {
+      year: 2070,
+      slot: 1,
+      name: 'Denied Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2070, 0, 1),
+    });
+    const { formId } = await t.mutation(api.reviewForms.createForOperator, {
+      sessionId: adminSession,
+      participantId,
+      buddyName: 'Buddy',
+    });
+    const { sessionId } = await loginAs({});
+
+    await expect(
+      t.query(api.reviewForms.listForOperator, {
+        sessionId,
+        year: 2070,
+        paginationOpts: operatorPage(),
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    await expect(
+      t.query(api.reviewForms.getForOperator, { sessionId, id: formId })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    await expect(
+      t.mutation(api.reviewForms.createForOperator, { sessionId, participantId, buddyName: 'X' })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsForOperator, {
+        sessionId,
+        formId,
+        buddyName: 'X',
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+  });
+});

@@ -5,14 +5,28 @@
  * Supports collaborative form completion between Buddies and Junior Commanders.
  */
 
+import { paginationOptsValidator } from 'convex/server';
 import { ConvexError, v } from 'convex/values';
+import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import type { Doc, Id } from './_generated/dataModel';
-import { type MutationCtx, mutation, query } from './_generated/server';
+import { type MutationCtx, type QueryCtx, mutation, query } from './_generated/server';
 import { getLatestPublishedBank } from './reviewQuestionBanks';
+import { paginateReferencePage } from './utils/referencePagination';
+import {
+  invalidReferenceInput,
+  referenceInUse,
+  referenceRowNotFound,
+  requireNonblankName,
+} from './utils/referenceWrites';
 import { generateSecureToken, isTokenExpired } from './utils/tokenUtils';
-import { hasPermission, REVIEWS_MANAGE_PERMISSION } from '../application/auth';
+import {
+  hasPermission,
+  REVIEWS_MANAGE_PERMISSION,
+  requireAuthenticatedPermission,
+} from '../application/auth';
+import type { Page } from '../application/referenceOperatorContracts';
 import {
   BASELINE_QUESTION_BANK_GENERATION,
   CURRENT_REVIEW_SCHEMA_VERSION,
@@ -89,7 +103,7 @@ export async function resolveRotationLinkForCreate(
   );
 
   if (existingForParticipant) {
-    throw new Error('A review form already exists for this participant');
+    throw referenceInUse('A review form already exists for this participant');
   }
 
   return rotationId ?? participant.rotationId;
@@ -564,6 +578,127 @@ export const getReviewFormsByRotation = query({
   },
 });
 
+/** Creation fields the caller validates. The shared insert stores them as given. */
+type CreateFormFields = Pick<
+  Doc<'reviewForms'>,
+  | 'rotationYear'
+  | 'rotationNumber'
+  | 'buddyUserId'
+  | 'buddyName'
+  | 'juniorCommanderUserId'
+  | 'juniorCommanderName'
+  | 'ageGroup'
+  | 'evaluationDate'
+  | 'rotationId'
+  | 'rotationParticipantId'
+>;
+
+/**
+ * Generate a buddy and junior commander token pair that no other form uses.
+ * Shared by form creation and token regeneration.
+ */
+async function generateUniqueAccessTokens(
+  ctx: MutationCtx
+): Promise<{ buddyAccessToken: string; jcAccessToken: string }> {
+  const buddyAccessToken = generateSecureToken();
+  const jcAccessToken = generateSecureToken();
+
+  const existingBuddyToken = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_buddy_access_token', (q) => q.eq('buddyAccessToken', buddyAccessToken))
+    .first();
+  const existingJCToken = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_jc_access_token', (q) => q.eq('jcAccessToken', jcAccessToken))
+    .first();
+
+  if (existingBuddyToken || existingJCToken) {
+    throw new Error('Token collision detected. Please try again.');
+  }
+  return { buddyAccessToken, jcAccessToken };
+}
+
+/**
+ * Insert a review form with fresh access tokens. Owns user checks, the token collision guard,
+ * the rotation link rules, the question bank generation and the initial section state.
+ * Both the legacy mutation and the operator mutation call this helper.
+ */
+// fallow-ignore-next-line complexity
+export async function insertReviewForm(
+  ctx: MutationCtx,
+  fields: CreateFormFields,
+  createdBy: Id<'users'>
+): Promise<Id<'reviewForms'>> {
+  // Verify buddy user exists if provided
+  if (fields.buddyUserId !== null) {
+    const buddyUser = await ctx.db.get('users', fields.buddyUserId);
+    if (!buddyUser) {
+      throw new Error('Buddy user not found');
+    }
+  }
+
+  // Verify JC user exists if provided
+  if (fields.juniorCommanderUserId) {
+    const jcUser = await ctx.db.get('users', fields.juniorCommanderUserId);
+    if (!jcUser) {
+      throw new Error('Junior Commander user not found');
+    }
+  }
+
+  const { buddyAccessToken, jcAccessToken } = await generateUniqueAccessTokens(ctx);
+
+  // Validate rotation number
+  validateRotationNumber(fields.rotationNumber);
+
+  let resolvedRotationId = fields.rotationId;
+
+  if (fields.rotationParticipantId) {
+    resolvedRotationId = await resolveRotationLinkForCreate(
+      ctx,
+      fields.rotationId,
+      fields.rotationParticipantId
+    );
+  }
+
+  const publishedBank = await getLatestPublishedBank(ctx, CURRENT_REVIEW_SCHEMA_VERSION);
+  const questionBankGeneration = publishedBank?.generation ?? BASELINE_QUESTION_BANK_GENERATION;
+
+  return ctx.db.insert('reviewForms', {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    questionBankGeneration,
+
+    // V2: Access tokens
+    buddyAccessToken,
+    jcAccessToken,
+    tokenExpiresAt: null, // No expiry by default
+
+    // V2: Visibility control (default: hidden until admin reveals)
+    buddyResponsesVisibleToJC: false,
+    jcResponsesVisibleToBuddy: false,
+    visibilityChangedAt: null,
+    visibilityChangedBy: null,
+
+    rotationYear: fields.rotationYear,
+    rotationNumber: fields.rotationNumber,
+    buddyUserId: fields.buddyUserId,
+    buddyName: fields.buddyName,
+    juniorCommanderUserId: fields.juniorCommanderUserId,
+    juniorCommanderName: fields.juniorCommanderName,
+    ageGroup: fields.ageGroup,
+    evaluationDate: fields.evaluationDate,
+    rotationId: resolvedRotationId,
+    rotationParticipantId: fields.rotationParticipantId,
+    nextRotationPreference: null,
+    buddyEvaluation: null,
+    jcReflection: null,
+    jcFeedback: null,
+    status: 'not_started',
+    submittedAt: null,
+    submittedBy: null,
+    createdBy,
+  });
+}
+
 /**
  * Create a new review form
  */
@@ -582,97 +717,28 @@ export const createReviewForm = mutation({
     rotationParticipantId: v.optional(v.id('rotationParticipants')),
     questionBankProtocol: questionBankProtocolValidator,
   },
-  // fallow-ignore-next-line complexity
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, { sessionId: args.sessionId });
     if (!user) {
       throw new Error('Not authenticated');
     }
 
-    // Verify buddy user exists if provided
-    if (args.buddyUserId !== null) {
-      const buddyUser = await ctx.db.get('users', args.buddyUserId);
-      if (!buddyUser) {
-        throw new Error('Buddy user not found');
-      }
-    }
-
-    // Verify JC user exists if provided
-    if (args.juniorCommanderUserId) {
-      const jcUser = await ctx.db.get('users', args.juniorCommanderUserId);
-      if (!jcUser) {
-        throw new Error('Junior Commander user not found');
-      }
-    }
-
-    // Generate secure access tokens
-    const buddyAccessToken = generateSecureToken();
-    const jcAccessToken = generateSecureToken();
-
-    // Ensure tokens are unique (check for collisions)
-    const existingBuddyToken = await ctx.db
-      .query('reviewForms')
-      .withIndex('by_buddy_access_token', (q) => q.eq('buddyAccessToken', buddyAccessToken))
-      .first();
-    const existingJCToken = await ctx.db
-      .query('reviewForms')
-      .withIndex('by_jc_access_token', (q) => q.eq('jcAccessToken', jcAccessToken))
-      .first();
-
-    if (existingBuddyToken || existingJCToken) {
-      throw new Error('Token collision detected. Please try again.');
-    }
-
-    // Validate rotation number
-    validateRotationNumber(args.rotationNumber);
-
-    let resolvedRotationId = args.rotationId;
-
-    if (args.rotationParticipantId) {
-      resolvedRotationId = await resolveRotationLinkForCreate(
-        ctx,
-        args.rotationId,
-        args.rotationParticipantId
-      );
-    }
-
-    const publishedBank = await getLatestPublishedBank(ctx, CURRENT_REVIEW_SCHEMA_VERSION);
-    const questionBankGeneration = publishedBank?.generation ?? BASELINE_QUESTION_BANK_GENERATION;
-
-    const formId = await ctx.db.insert('reviewForms', {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      questionBankGeneration,
-
-      // V2: Access tokens
-      buddyAccessToken,
-      jcAccessToken,
-      tokenExpiresAt: null, // No expiry by default
-
-      // V2: Visibility control (default: hidden until admin reveals)
-      buddyResponsesVisibleToJC: false,
-      jcResponsesVisibleToBuddy: false,
-      visibilityChangedAt: null,
-      visibilityChangedBy: null,
-
-      rotationYear: args.rotationYear,
-      rotationNumber: args.rotationNumber,
-      buddyUserId: args.buddyUserId,
-      buddyName: args.buddyName,
-      juniorCommanderUserId: args.juniorCommanderUserId,
-      juniorCommanderName: args.juniorCommanderName,
-      ageGroup: args.ageGroup,
-      evaluationDate: args.evaluationDate,
-      rotationId: resolvedRotationId,
-      rotationParticipantId: args.rotationParticipantId,
-      nextRotationPreference: null,
-      buddyEvaluation: null,
-      jcReflection: null,
-      jcFeedback: null,
-      status: 'not_started',
-      submittedAt: null,
-      submittedBy: null,
-      createdBy: user._id,
-    });
+    const formId = await insertReviewForm(
+      ctx,
+      {
+        rotationYear: args.rotationYear,
+        rotationNumber: args.rotationNumber,
+        buddyUserId: args.buddyUserId,
+        buddyName: args.buddyName,
+        juniorCommanderUserId: args.juniorCommanderUserId,
+        juniorCommanderName: args.juniorCommanderName,
+        ageGroup: args.ageGroup,
+        evaluationDate: args.evaluationDate,
+        rotationId: args.rotationId,
+        rotationParticipantId: args.rotationParticipantId,
+      },
+      user._id
+    );
 
     // Return form ID and tokens for admin to distribute
     const form = await ctx.db.get('reviewForms', formId);
@@ -726,18 +792,35 @@ export const updateParticulars = mutation({
       throw new Error('Not authorized to update particulars');
     }
 
-    const updates: Partial<typeof form> = {};
-    if (args.rotationYear !== undefined) updates.rotationYear = args.rotationYear;
-    if (args.rotationNumber !== undefined) applyRotationNumberUpdate(updates, args.rotationNumber);
-    if (args.buddyName !== undefined) updates.buddyName = args.buddyName;
-    if (args.juniorCommanderName !== undefined)
-      updates.juniorCommanderName = args.juniorCommanderName;
-    if (args.ageGroup !== undefined) updates.ageGroup = args.ageGroup;
-    if (args.evaluationDate !== undefined) updates.evaluationDate = args.evaluationDate;
-
-    await ctx.db.patch('reviewForms', args.formId, updates);
+    await ctx.db.patch('reviewForms', args.formId, buildParticularsPatch(args));
   },
 });
+
+/** Particulars fields a caller may change. Each omitted field keeps its stored value. */
+type ParticularsFields = {
+  rotationYear?: number;
+  rotationNumber?: number;
+  buddyName?: string;
+  juniorCommanderName?: string;
+  ageGroup?: 'RK' | 'DR' | 'AR' | 'ER';
+  evaluationDate?: number;
+};
+
+/** Build the patch for the provided particulars only. Shared by the legacy and operator updates. */
+// fallow-ignore-next-line complexity
+function buildParticularsPatch(fields: ParticularsFields): Partial<Doc<'reviewForms'>> {
+  const updates: Partial<Doc<'reviewForms'>> = {};
+  if (fields.rotationYear !== undefined) updates.rotationYear = fields.rotationYear;
+  if (fields.rotationNumber !== undefined)
+    applyRotationNumberUpdate(updates, fields.rotationNumber);
+  if (fields.buddyName !== undefined) updates.buddyName = fields.buddyName;
+  if (fields.juniorCommanderName !== undefined) {
+    updates.juniorCommanderName = fields.juniorCommanderName;
+  }
+  if (fields.ageGroup !== undefined) updates.ageGroup = fields.ageGroup;
+  if (fields.evaluationDate !== undefined) updates.evaluationDate = fields.evaluationDate;
+  return updates;
+}
 
 /**
  * Update the buddy evaluation section
@@ -1028,22 +1111,7 @@ export const regenerateAccessTokens = mutation({
     }
 
     // Generate new tokens
-    const buddyAccessToken = generateSecureToken();
-    const jcAccessToken = generateSecureToken();
-
-    // Ensure tokens are unique
-    const existingBuddyToken = await ctx.db
-      .query('reviewForms')
-      .withIndex('by_buddy_access_token', (q) => q.eq('buddyAccessToken', buddyAccessToken))
-      .first();
-    const existingJCToken = await ctx.db
-      .query('reviewForms')
-      .withIndex('by_jc_access_token', (q) => q.eq('jcAccessToken', jcAccessToken))
-      .first();
-
-    if (existingBuddyToken || existingJCToken) {
-      throw new Error('Token collision detected. Please try again.');
-    }
+    const { buddyAccessToken, jcAccessToken } = await generateUniqueAccessTokens(ctx);
 
     // Update form with new tokens
     await ctx.db.patch('reviewForms', args.formId, {
@@ -1406,15 +1474,234 @@ export const updateParticularsByToken = mutation({
       throw new Error('Access token has expired');
     }
 
-    const updates: Partial<typeof form> = {};
-    if (args.rotationYear !== undefined) updates.rotationYear = args.rotationYear;
-    if (args.rotationNumber !== undefined) applyRotationNumberUpdate(updates, args.rotationNumber);
-    if (args.buddyName !== undefined) updates.buddyName = args.buddyName;
-    if (args.juniorCommanderName !== undefined)
-      updates.juniorCommanderName = args.juniorCommanderName;
-    if (args.ageGroup !== undefined) updates.ageGroup = args.ageGroup;
-    if (args.evaluationDate !== undefined) updates.evaluationDate = args.evaluationDate;
+    await ctx.db.patch('reviewForms', args.formId, buildParticularsPatch(args));
+  },
+});
 
-    await ctx.db.patch('reviewForms', args.formId, updates);
+// ---------------------------------------------------------------------------
+// Operator endpoints (CLI). Each one requires reviews:manage and reads or writes only
+// after that check. They sit outside the reference-data write gate.
+// ---------------------------------------------------------------------------
+
+type ReviewFormStatus = Doc<'reviewForms'>['status'];
+
+/**
+ * Operator projection of a review form. Built with explicit keys so the access tokens,
+ * question responses and section content never reach an operator result.
+ */
+function toOperatorForm(form: Doc<'reviewForms'>) {
+  const {
+    _id,
+    rotationYear,
+    rotationNumber,
+    rotationId,
+    rotationParticipantId,
+    buddyName,
+    juniorCommanderName,
+    ageGroup,
+    evaluationDate,
+    status,
+  } = form;
+  return {
+    id: _id,
+    year: rotationYear,
+    rotationNumber,
+    rotationId: rotationId ?? null,
+    participantId: rotationParticipantId ?? null,
+    buddyName,
+    juniorCommanderName,
+    ageGroup,
+    evaluationDate,
+    status,
+  };
+}
+
+async function requireReviewsManage(
+  ctx: Parameters<typeof getAuthUser>[0],
+  args: { sessionId: SessionId }
+) {
+  const user = await getAuthUser(ctx, args);
+  requireAuthenticatedPermission(user, REVIEWS_MANAGE_PERMISSION);
+  return user;
+}
+
+function requireOperatorYear(value: number): number {
+  if (!Number.isInteger(value)) throw invalidReferenceInput('Invalid review form year');
+  return value;
+}
+
+function requireOperatorRotationNumber(value: number): number {
+  if (!Number.isInteger(value) || value < 1 || value > 4) {
+    throw invalidReferenceInput('rotationNumber must be between 1 and 4');
+  }
+  return value;
+}
+
+function requireFormId(ctx: MutationCtx, id: string): Id<'reviewForms'> {
+  const formId = ctx.db.normalizeId('reviewForms', id);
+  if (formId === null) throw invalidReferenceInput('Invalid review form ID');
+  return formId;
+}
+
+/** Pick one of the four year, slot and status indexes, the same choice getAllReviewFormsByYear makes. */
+function operatorFormRows(
+  ctx: QueryCtx,
+  year: number,
+  rotationNumber: number | undefined,
+  status: ReviewFormStatus | undefined
+) {
+  if (rotationNumber !== undefined && status !== undefined) {
+    return ctx.db
+      .query('reviewForms')
+      .withIndex('by_year_number_and_status', (q) =>
+        q.eq('rotationYear', year).eq('rotationNumber', rotationNumber).eq('status', status)
+      );
+  }
+  if (rotationNumber !== undefined) {
+    return ctx.db
+      .query('reviewForms')
+      .withIndex('by_rotation_year_number', (q) =>
+        q.eq('rotationYear', year).eq('rotationNumber', rotationNumber)
+      );
+  }
+  if (status !== undefined) {
+    return ctx.db
+      .query('reviewForms')
+      .withIndex('by_year_and_status', (q) => q.eq('rotationYear', year).eq('status', status));
+  }
+  return ctx.db
+    .query('reviewForms')
+    .withIndex('by_rotation_year', (q) => q.eq('rotationYear', year));
+}
+
+export const listForOperator = query({
+  args: {
+    ...SessionIdArg,
+    year: v.number(),
+    rotationNumber: v.optional(v.number()),
+    status: v.optional(reviewFormStatusValidator),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args): Promise<Page<ReturnType<typeof toOperatorForm>>> => {
+    await requireReviewsManage(ctx, args);
+    const year = requireOperatorYear(args.year);
+    const rotationNumber =
+      args.rotationNumber === undefined
+        ? undefined
+        : requireOperatorRotationNumber(args.rotationNumber);
+    const rows = operatorFormRows(ctx, year, rotationNumber, args.status)
+      .filter((q) =>
+        q.or(q.eq(q.field('archivedAt'), null), q.eq(q.field('archivedAt'), undefined))
+      )
+      .order('desc');
+    const page = await paginateReferencePage(rows, args.paginationOpts);
+    return {
+      items: page.page.map(toOperatorForm),
+      nextCursor: page.isDone ? null : page.continueCursor,
+    };
+  },
+});
+
+export const getForOperator = query({
+  args: { ...SessionIdArg, id: v.string() },
+  handler: async (ctx, args) => {
+    await requireReviewsManage(ctx, args);
+    const formId = ctx.db.normalizeId('reviewForms', args.id);
+    if (formId === null) return null;
+    const form = await ctx.db.get('reviewForms', formId);
+    return form === null ? null : toOperatorForm(form);
+  },
+});
+
+/**
+ * Create a review form for a rotation participant. The year, slot, evaluation date and junior
+ * commander name come from the participant and its rotation. Both user IDs stay null.
+ */
+export const createForOperator = mutation({
+  args: {
+    ...SessionIdArg,
+    participantId: v.string(),
+    buddyName: v.string(),
+  },
+  handler: async (ctx, args): Promise<{ formId: Id<'reviewForms'> }> => {
+    const user = await requireReviewsManage(ctx, args);
+    const participantId = ctx.db.normalizeId('rotationParticipants', args.participantId);
+    if (participantId === null) throw invalidReferenceInput('Invalid participant ID');
+
+    const participant = await ctx.db.get('rotationParticipants', participantId);
+    if (!participant) throw referenceRowNotFound('Participant not found');
+    const rotation = await ctx.db.get('rotations', participant.rotationId);
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
+
+    const buddyName = requireNonblankName(args.buddyName, 'Buddy name');
+    const formId = await insertReviewForm(
+      ctx,
+      {
+        rotationYear: rotation.rotationYear,
+        rotationNumber: rotation.rotationQuarter,
+        buddyUserId: null,
+        buddyName,
+        juniorCommanderUserId: null,
+        juniorCommanderName: participant.fullName,
+        ageGroup: participant.ageGroup,
+        evaluationDate: rotation.evaluationDate,
+        rotationId: rotation._id,
+        rotationParticipantId: participant._id,
+      },
+      user._id
+    );
+    return { formId };
+  },
+});
+
+/**
+ * Update the particulars of a review form. Only the provided fields change. A submitted
+ * form refuses every change.
+ */
+export const updateParticularsForOperator = mutation({
+  args: {
+    ...SessionIdArg,
+    formId: v.string(),
+    evaluationDate: v.optional(v.number()),
+    buddyName: v.optional(v.string()),
+    juniorCommanderName: v.optional(v.string()),
+    ageGroup: v.optional(ageGroupValidator),
+  },
+  handler: async (ctx, args): Promise<{ formId: Id<'reviewForms'> }> => {
+    await requireReviewsManage(ctx, args);
+
+    const provided = [
+      args.evaluationDate,
+      args.buddyName,
+      args.juniorCommanderName,
+      args.ageGroup,
+    ].some((value) => value !== undefined);
+    if (!provided) throw invalidReferenceInput('At least one field must be provided');
+    if (args.evaluationDate !== undefined && !Number.isInteger(args.evaluationDate)) {
+      throw invalidReferenceInput('Invalid evaluation date');
+    }
+
+    const formId = requireFormId(ctx, args.formId);
+    const form = await ctx.db.get('reviewForms', formId);
+    if (!form) throw referenceRowNotFound('Review form not found');
+    if (form.status === 'submitted') throw invalidReferenceInput('Cannot edit submitted form');
+
+    await ctx.db.patch(
+      'reviewForms',
+      formId,
+      buildParticularsPatch({
+        evaluationDate: args.evaluationDate,
+        buddyName:
+          args.buddyName === undefined
+            ? undefined
+            : requireNonblankName(args.buddyName, 'Buddy name'),
+        juniorCommanderName:
+          args.juniorCommanderName === undefined
+            ? undefined
+            : requireNonblankName(args.juniorCommanderName, 'Junior commander name'),
+        ageGroup: args.ageGroup,
+      })
+    );
+    return { formId };
   },
 });
