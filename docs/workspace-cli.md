@@ -18,7 +18,7 @@ pnpm -s jcep auth login --dev
 pnpm -s jcep applications list --dev --json
 ```
 
-`apps/cli/deployments.json` sets the production URL to `https://prestigious-emu-905.convex.cloud`. A production command needs a stored production login. Without one it exits 3 `NOT_LOGGED_IN`. There is no implicit dev fallback: use `--dev` for dev work.
+`apps/cli/deployments.json` sets the production URL to `https://prestigious-emu-905.convex.cloud`. A production command needs a stored production login. Without one it exits 3 `NOT_LOGGED_IN`. Run `pnpm -s jcep auth login --prod` to store one. There is no implicit dev fallback: use `--dev` for dev work.
 
 `pnpm -s` suppresses pnpm's own status lines, which matters when stdout must stay a single JSON line.
 
@@ -214,7 +214,7 @@ Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deploy
 
 ## Rotations and rosters
 
-Every command in this section needs `rotations:manage`, except `review-forms link` (see [Review forms](#review-forms)). Each write needs `--dev` or `--prod`. A write asks for confirmation in a terminal; without a terminal, add `--yes`. `--json` always needs `--yes` for a write.
+Every command in this section needs `rotations:manage`. Each write needs `--dev` or `--prod`. A write asks for confirmation in a terminal; without a terminal, add `--yes`. `--json` always needs `--yes` for a write.
 
 | Command                                             | What it does                                                                            | Flags                                                                                               | Result (`data`)                                      |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
@@ -235,6 +235,8 @@ Rules:
 - **Stale-link repair.** A review form that points at a deleted participant does not block a new link. Link it again with `review-forms link`.
 - **Delete guard.** Deleting a rotation with participants exits 4 `REFERENCE_IN_USE`. Remove the participants first. Deleting an empty rotation clears the rotation link on its forms.
 - **Reads.** `rotations list` and `rotations show` keep the reference shape: `{items, nextCursor}` and `{id, year, slot, evaluationDate, label}`.
+- **Full IDs.** Roster lists show the full participant and application IDs.
+- **Copy IDs.** Copy the full Convex document ID for rotation delete and roster writes. A malformed ID exits 2 with `USAGE_INVALID_ARGUMENT`.
 
 Dev examples (use a synthetic label and an unused year and slot):
 
@@ -268,6 +270,8 @@ Rules:
 - **Live link.** A form linked to another live participant exits 7 `CONFLICT`. Remove that participant from its rotation first, then link again.
 - **Submitted forms.** An update to a submitted form exits 2 `INVALID_INPUT`.
 - **Continuation.** The hint after a human list repeats every active filter.
+- **Full IDs.** Review form lists show the full form ID.
+- **Copy IDs.** Copy the full Convex document ID for review form show, update, and link. A malformed ID exits 2 with `USAGE_INVALID_ARGUMENT`.
 
 Dev example:
 
@@ -292,11 +296,11 @@ pnpm -s jcep review-forms list --year 2099 --rotation 1 --dev --json
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Success, including empty results, a no-op write, a cancelled confirmation, and help.                                                          | none                                                                                                                                                                                                     |
 | 1    | Unexpected internal failure.                                                                                                                  | `INTERNAL`                                                                                                                                                                                               |
-| 2    | Usage error, refused before any deployment or credential access; also a rejected input payload.                                               | `USAGE_UNKNOWN_COMMAND`, `USAGE_INVALID_ARGUMENT`, `USAGE_FLAG_NOT_FOR_COMMAND`, `USAGE_TARGET_CONFLICT`, `USAGE_TARGET_REQUIRED`, `USAGE_CONFIRMATION_REQUIRED`, `USAGE_CODE_REQUIRED`, `INVALID_INPUT` |
+| 2    | Usage error or rejected input payload.                                                                                                        | `USAGE_UNKNOWN_COMMAND`, `USAGE_INVALID_ARGUMENT`, `USAGE_FLAG_NOT_FOR_COMMAND`, `USAGE_TARGET_CONFLICT`, `USAGE_TARGET_REQUIRED`, `USAGE_CONFIRMATION_REQUIRED`, `USAGE_CODE_REQUIRED`, `INVALID_INPUT` |
 | 3    | Not logged in, or the login code was rejected.                                                                                                | `NOT_LOGGED_IN`, `LOGIN_CODE_REJECTED`                                                                                                                                                                   |
 | 4    | Missing the required permission, or a reference row is protected from the write.                                                              | `FORBIDDEN`, `REFERENCE_IN_USE`                                                                                                                                                                          |
 | 5    | The target is unreachable, unconfigured, login-disabled, or the write gate is closed. A write whose response was lost may still have applied. | `TARGET_UNAVAILABLE`, `TARGET_NOT_CONFIGURED`, `LOGIN_DISABLED`, `WRITE_DISABLED`, `CONFIG_NOT_READY`                                                                                                    |
-| 6    | The requested row does not exist (including a malformed ID).                                                                                  | `NOT_FOUND`                                                                                                                                                                                              |
+| 6    | The target could not match the requested row. On commands without ID validation, a malformed ID also exits 6.                                 | `NOT_FOUND`                                                                                                                                                                                              |
 | 7    | The write conflicts with the current row or another publication.                                                                              | `CONFLICT`                                                                                                                                                                                               |
 
 ## JSON output

@@ -22,6 +22,14 @@ const SAVED_AT = 1_690_000_000_000;
 const DEV_URL = 'https://dev.convex.cloud';
 const DEV_EVALUATION_DATE = Date.UTC(2030, 2, 1);
 
+/** Valid 32-character Convex document IDs, used wherever a command validates an ID. */
+const ROTATION_ID = 'md76q9hsg6kyzn9szzn8brsdz18b1nqw';
+const PARTICIPANT_ID = 'm971d75d9rn6sd1zbf1a9w0prx8b1d08';
+const APPLICATION_ID = 'kx728f11b2nyf1n3wc2ewy1wd58b0wz9';
+const FORM_ID = 'ks74tkz7qt78xz4dyp2a03tmj17vvthw';
+/** A valid 37-character ID, the longest length the CLI accepts. */
+const LONG_ID = '0123456789abcdefghjkmnpqrstvwxyz01234';
+
 const OPERATOR: FakeIdentity = {
   userId: 'users_roster_operator',
   name: 'Sam Tan',
@@ -128,19 +136,27 @@ describe('nested rotation roster commands', () => {
     expect(result.stderr).toEqual([]);
   });
 
-  it('prints a readable roster table in human mode', async () => {
+  it('prints a readable roster table in human mode with full IDs on each row', async () => {
     const harness = createHarness({
       backend: {
         listRotationParticipants: async () => [
-          { id: 'part-1', applicationId: 'app-1', fullName: 'Ada Lim', ageGroup: 'RK' },
+          {
+            id: PARTICIPANT_ID,
+            applicationId: APPLICATION_ID,
+            fullName: 'Ada Lim',
+            ageGroup: 'RK',
+          },
+          { id: LONG_ID, applicationId: ROTATION_ID, fullName: 'Ben Ong', ageGroup: 'DR' },
         ],
       },
     });
-    const result = await harness.run(['rotations', 'participants', 'list', 'rot-1', '--dev']);
+    const result = await harness.run(['rotations', 'participants', 'list', ROTATION_ID, '--dev']);
     expect(result.exitCode).toBe(0);
     expect(result.stdout[0]).toMatch(/NAME\s+AGE GROUP\s+PARTICIPANT ID\s+APPLICATION ID/);
     expect(result.stdout[1]).toContain('Ada Lim');
-    expect(result.stdout[1]).toContain('part-1');
+    expect(result.stdout[1]).toContain(PARTICIPANT_ID);
+    expect(result.stdout[1]).toContain(APPLICATION_ID);
+    expect(result.stdout[2]).toContain(LONG_ID);
   });
 
   it('adds a participant with the exact arguments and the --yes skip', async () => {
@@ -149,9 +165,9 @@ describe('nested rotation roster commands', () => {
       'rotations',
       'participants',
       'add',
-      'rot-1',
+      ROTATION_ID,
       '--application',
-      'app-1',
+      APPLICATION_ID,
       '--age-group',
       'DR',
       '--dev',
@@ -161,7 +177,7 @@ describe('nested rotation roster commands', () => {
     expect(result.exitCode).toBe(0);
     expect(result.backendCalls.find((c) => c.method === 'addRotationParticipant')?.args).toEqual([
       SESSION_ID,
-      { rotationId: 'rot-1', applicationId: 'app-1', ageGroup: 'DR' },
+      { rotationId: ROTATION_ID, applicationId: APPLICATION_ID, ageGroup: 'DR' },
     ]);
     expect(envelope(result.stdout).data).toEqual({ participantId: 'participant-fake-default' });
   });
@@ -172,9 +188,9 @@ describe('nested rotation roster commands', () => {
       'rotations',
       'participants',
       'set-age-group',
-      'rot-1',
+      ROTATION_ID,
       '--application',
-      'app-1',
+      APPLICATION_ID,
       '--age-group',
       'none',
       '--dev',
@@ -184,7 +200,10 @@ describe('nested rotation roster commands', () => {
     expect(result.exitCode).toBe(0);
     expect(
       result.backendCalls.find((c) => c.method === 'setRotationParticipantAgeGroup')?.args
-    ).toEqual([SESSION_ID, { rotationId: 'rot-1', applicationId: 'app-1', ageGroup: null }]);
+    ).toEqual([
+      SESSION_ID,
+      { rotationId: ROTATION_ID, applicationId: APPLICATION_ID, ageGroup: null },
+    ]);
   });
 
   it('assigns with the destination rotation and the age group', async () => {
@@ -193,9 +212,9 @@ describe('nested rotation roster commands', () => {
       'rotations',
       'participants',
       'assign',
-      'app-1',
+      APPLICATION_ID,
       '--rotation',
-      'rot-2',
+      ROTATION_ID,
       '--age-group',
       'AR',
       '--dev',
@@ -204,7 +223,7 @@ describe('nested rotation roster commands', () => {
     ]);
     expect(result.exitCode).toBe(0);
     expect(result.backendCalls.find((c) => c.method === 'assignRotationParticipant')?.args).toEqual(
-      [SESSION_ID, { applicationId: 'app-1', rotationId: 'rot-2', ageGroup: 'AR' }]
+      [SESSION_ID, { applicationId: APPLICATION_ID, rotationId: ROTATION_ID, ageGroup: 'AR' }]
     );
   });
 
@@ -214,15 +233,18 @@ describe('nested rotation roster commands', () => {
       'rotations',
       'participants',
       'remove',
-      'part-9',
+      PARTICIPANT_ID,
       '--dev',
       '--yes',
       '--json',
     ]);
     expect(result.exitCode).toBe(0);
-    expect(envelope(result.stdout).data).toEqual({ participantId: 'part-9', removed: true });
+    expect(envelope(result.stdout).data).toEqual({
+      participantId: PARTICIPANT_ID,
+      removed: true,
+    });
     expect(result.backendCalls.find((c) => c.method === 'removeRotationParticipant')?.args).toEqual(
-      [SESSION_ID, 'part-9']
+      [SESSION_ID, PARTICIPANT_ID]
     );
   });
 });
@@ -330,9 +352,16 @@ describe('rotation write commands', () => {
 
   it('deletes a rotation and prints the deleted flag in JSON', async () => {
     const harness = createHarness();
-    const result = await harness.run(['rotations', 'delete', 'rot-1', '--dev', '--yes', '--json']);
+    const result = await harness.run([
+      'rotations',
+      'delete',
+      ROTATION_ID,
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
     expect(result.exitCode).toBe(0);
-    expect(envelope(result.stdout).data).toEqual({ rotationId: 'rot-1', deleted: true });
+    expect(envelope(result.stdout).data).toEqual({ rotationId: ROTATION_ID, deleted: true });
   });
 
   it('shows the roster copy when the rotation still has participants', async () => {
@@ -343,7 +372,14 @@ describe('rotation write commands', () => {
         },
       },
     });
-    const result = await harness.run(['rotations', 'delete', 'rot-1', '--dev', '--yes', '--json']);
+    const result = await harness.run([
+      'rotations',
+      'delete',
+      ROTATION_ID,
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
     expect(result.exitCode).toBe(4);
     expect(envelope(result.stdout).error).toMatchObject({
       code: 'REFERENCE_IN_USE',
@@ -408,16 +444,43 @@ describe('review form commands', () => {
     expect(badRotation.backendCalls).toEqual([]);
   });
 
+  it('prints the full form ID on each row of the review form list', async () => {
+    const projected = (id: string) => ({
+      id,
+      year: 2025,
+      rotationNumber: 1,
+      rotationId: ROTATION_ID,
+      participantId: PARTICIPANT_ID,
+      buddyName: 'Buddy',
+      juniorCommanderName: 'Ada Lim',
+      ageGroup: 'RK' as const,
+      evaluationDate: DEV_EVALUATION_DATE,
+      status: 'not_started' as const,
+    });
+    const harness = createHarness({
+      backend: {
+        listReviewForms: async () => ({
+          items: [projected(FORM_ID), projected(LONG_ID)],
+          nextCursor: null,
+        }),
+      },
+    });
+    const result = await harness.run(['review-forms', 'list', '--year', '2025', '--dev']);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.find((line) => line.startsWith(FORM_ID))).toContain('Ada Lim');
+    expect(result.stdout.find((line) => line.startsWith(LONG_ID))).toBeDefined();
+  });
+
   it('maps a missing form to NOT_FOUND with fixed copy', async () => {
     const harness = createHarness();
-    const result = await harness.run(['review-forms', 'show', 'form-missing', '--dev', '--json']);
+    const result = await harness.run(['review-forms', 'show', FORM_ID, '--dev', '--json']);
     expect(result.exitCode).toBe(6);
     expect(envelope(result.stdout).error?.code).toBe('NOT_FOUND');
   });
 
   it('shows a form as the projected row in JSON', async () => {
     const row = {
-      id: 'form-1',
+      id: FORM_ID,
       year: 2030,
       rotationNumber: 1,
       rotationId: 'rot-1',
@@ -429,7 +492,7 @@ describe('review form commands', () => {
       status: 'not_started' as const,
     };
     const harness = createHarness({ backend: { getReviewForm: async () => row } });
-    const result = await harness.run(['review-forms', 'show', 'form-1', '--dev', '--json']);
+    const result = await harness.run(['review-forms', 'show', FORM_ID, '--dev', '--json']);
     expect(result.exitCode).toBe(0);
     expect(envelope(result.stdout).data).toEqual(row);
   });
@@ -439,7 +502,7 @@ describe('review form commands', () => {
     const result = await harness.run([
       'review-forms',
       'update',
-      'form-1',
+      FORM_ID,
       '--dev',
       '--yes',
       '--json',
@@ -453,7 +516,7 @@ describe('review form commands', () => {
     const blank = await harness.run([
       'review-forms',
       'update',
-      'form-1',
+      FORM_ID,
       '--jc-name',
       '   ',
       '--dev',
@@ -466,7 +529,7 @@ describe('review form commands', () => {
     const named = await harness.run([
       'review-forms',
       'update',
-      'form-1',
+      FORM_ID,
       '--jc-name',
       'Ada Lim',
       '--dev',
@@ -476,7 +539,7 @@ describe('review form commands', () => {
     expect(named.exitCode).toBe(0);
     expect(named.backendCalls.find((c) => c.method === 'updateReviewForm')?.args).toEqual([
       SESSION_ID,
-      { formId: 'form-1', juniorCommanderName: 'Ada Lim' },
+      { formId: FORM_ID, juniorCommanderName: 'Ada Lim' },
     ]);
   });
 
@@ -512,9 +575,9 @@ describe('review form commands', () => {
     const result = await harness.run([
       'review-forms',
       'link',
-      'form-1',
+      FORM_ID,
       '--participant',
-      'part-2',
+      PARTICIPANT_ID,
       '--dev',
       '--yes',
       '--json',
@@ -563,7 +626,7 @@ describe('review form commands', () => {
     const result = await harness.run([
       'review-forms',
       'update',
-      'form-1',
+      FORM_ID,
       '--buddy-name',
       'Buddy',
       '--dev',
@@ -587,7 +650,7 @@ describe('target, confirmation and cancellation', () => {
       'rotations',
       'participants',
       'remove',
-      'part-9',
+      PARTICIPANT_ID,
       '--yes',
       '--json',
     ]);
@@ -613,7 +676,13 @@ describe('target, confirmation and cancellation', () => {
 
   it('cancels at the prompt in a terminal, changes nothing, and says so', async () => {
     const harness = createHarness({ stdinIsTTY: true, inputs: ['n'] });
-    const result = await harness.run(['rotations', 'participants', 'remove', 'part-9', '--dev']);
+    const result = await harness.run([
+      'rotations',
+      'participants',
+      'remove',
+      PARTICIPANT_ID,
+      '--dev',
+    ]);
     expect(result.exitCode).toBe(0);
     expect(result.stderr.join('\n')).toContain('Cancelled. Nothing was changed.');
     expect(writeCalls(result)).toEqual([]);
@@ -625,7 +694,7 @@ describe('target, confirmation and cancellation', () => {
       'rotations',
       'participants',
       'remove',
-      'part-9',
+      PARTICIPANT_ID,
       '--dev',
       '--json',
     ]);
@@ -636,7 +705,13 @@ describe('target, confirmation and cancellation', () => {
 
   it('confirms at the prompt with y and performs the write', async () => {
     const harness = createHarness({ stdinIsTTY: true, inputs: ['y'] });
-    const result = await harness.run(['rotations', 'participants', 'remove', 'part-9', '--dev']);
+    const result = await harness.run([
+      'rotations',
+      'participants',
+      'remove',
+      PARTICIPANT_ID,
+      '--dev',
+    ]);
     expect(result.exitCode).toBe(0);
     expect(writeCalls(result)).toEqual(['removeRotationParticipant']);
     expect(result.reads.length).toBeGreaterThan(0);
@@ -648,7 +723,7 @@ describe('target, confirmation and cancellation', () => {
       'rotations',
       'participants',
       'remove',
-      'part-9',
+      PARTICIPANT_ID,
       '--prod',
       '--yes',
       '--json',
@@ -657,6 +732,194 @@ describe('target, confirmation and cancellation', () => {
     expect(result.resolveDeploymentCalls).toEqual(['prod']);
     expect(result.credentialCalls.map((call) => call.target)).toEqual(['prod']);
     expect(writeCalls(result)).toEqual([]);
+  });
+});
+
+/** Each validated command, the ID fields it reads, and the flags a valid run needs. */
+interface IdValidationCase {
+  title: string;
+  /** Fixed label the failure message names, e.g. `rotation ID`. */
+  label: string;
+  argv: (badId: string) => string[];
+}
+
+const READ_SUFFIX = ['--dev', '--json'];
+const WRITE_SUFFIX = ['--dev', '--yes', '--json'];
+
+const ID_VALIDATION_CASES: readonly IdValidationCase[] = [
+  {
+    title: 'rotations delete',
+    label: 'rotation ID',
+    argv: (id) => ['rotations', 'delete', id, ...WRITE_SUFFIX],
+  },
+  {
+    title: 'rotations participants remove',
+    label: 'participant ID',
+    argv: (id) => ['rotations', 'participants', 'remove', id, ...WRITE_SUFFIX],
+  },
+  {
+    title: 'rotations participants add (rotation ID)',
+    label: 'rotation ID',
+    argv: (id) => [
+      'rotations',
+      'participants',
+      'add',
+      id,
+      '--application',
+      APPLICATION_ID,
+      '--age-group',
+      'RK',
+      ...WRITE_SUFFIX,
+    ],
+  },
+  {
+    title: 'rotations participants add (application ID)',
+    label: 'application ID',
+    argv: (id) => [
+      'rotations',
+      'participants',
+      'add',
+      ROTATION_ID,
+      '--application',
+      id,
+      '--age-group',
+      'RK',
+      ...WRITE_SUFFIX,
+    ],
+  },
+  {
+    title: 'rotations participants assign (application ID)',
+    label: 'application ID',
+    argv: (id) => [
+      'rotations',
+      'participants',
+      'assign',
+      id,
+      '--rotation',
+      ROTATION_ID,
+      '--age-group',
+      'RK',
+      ...WRITE_SUFFIX,
+    ],
+  },
+  {
+    title: 'rotations participants assign (rotation ID)',
+    label: 'rotation ID',
+    argv: (id) => [
+      'rotations',
+      'participants',
+      'assign',
+      APPLICATION_ID,
+      '--rotation',
+      id,
+      '--age-group',
+      'RK',
+      ...WRITE_SUFFIX,
+    ],
+  },
+  {
+    title: 'rotations participants set-age-group (rotation ID)',
+    label: 'rotation ID',
+    argv: (id) => [
+      'rotations',
+      'participants',
+      'set-age-group',
+      id,
+      '--application',
+      APPLICATION_ID,
+      '--age-group',
+      'RK',
+      ...WRITE_SUFFIX,
+    ],
+  },
+  {
+    title: 'rotations participants set-age-group (application ID)',
+    label: 'application ID',
+    argv: (id) => [
+      'rotations',
+      'participants',
+      'set-age-group',
+      ROTATION_ID,
+      '--application',
+      id,
+      '--age-group',
+      'RK',
+      ...WRITE_SUFFIX,
+    ],
+  },
+  {
+    title: 'review-forms show',
+    label: 'form ID',
+    argv: (id) => ['review-forms', 'show', id, ...READ_SUFFIX],
+  },
+  {
+    title: 'review-forms update',
+    label: 'form ID',
+    argv: (id) => ['review-forms', 'update', id, '--buddy-name', 'Buddy', ...WRITE_SUFFIX],
+  },
+  {
+    title: 'review-forms link (form ID)',
+    label: 'form ID',
+    argv: (id) => ['review-forms', 'link', id, '--participant', PARTICIPANT_ID, ...WRITE_SUFFIX],
+  },
+  {
+    title: 'review-forms link (participant ID)',
+    label: 'participant ID',
+    argv: (id) => ['review-forms', 'link', FORM_ID, '--participant', id, ...WRITE_SUFFIX],
+  },
+];
+
+/** A 32-character value with one character outside the Crockford alphabet (`l`). */
+const OFF_ALPHABET_ID = 'md76q9hsg6kyzn9szzn8brsdz18b1nql';
+
+describe('document ID input validation', () => {
+  it.each(ID_VALIDATION_CASES.map((c) => ({ ...c, badId: 'invalid-id' })))(
+    'refuses a malformed $label before any backend, credential or prompt use: $title',
+    async ({ argv, label, badId }) => {
+      const harness = createHarness();
+      const result = await harness.run(argv(badId));
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toEqual([]);
+      expect(envelope(result.stdout)).toMatchObject({
+        ok: false,
+        error: { code: 'USAGE_INVALID_ARGUMENT' },
+      });
+      expect(envelope(result.stdout).error?.message).toContain(`Invalid ${label}.`);
+      expect(result.backendCalls).toEqual([]);
+      expect(result.credentialCalls).toEqual([]);
+      expect(result.reads).toEqual([]);
+    }
+  );
+
+  it.each(ID_VALIDATION_CASES.map((c) => ({ ...c, badId: OFF_ALPHABET_ID })))(
+    'refuses a 32-character ID with a character outside the alphabet: $title',
+    async ({ argv, label, badId }) => {
+      const harness = createHarness();
+      const result = await harness.run(argv(badId));
+      expect(result.exitCode).toBe(2);
+      expect(envelope(result.stdout).error?.message).toContain(`Invalid ${label}.`);
+      expect(result.backendCalls).toEqual([]);
+      expect(result.credentialCalls).toEqual([]);
+    }
+  );
+
+  it('refuses a malformed ID before the prompt in a terminal, so no answer is read', async () => {
+    const harness = createHarness({ stdinIsTTY: true, inputs: ['y'] });
+    const result = await harness.run(['rotations', 'delete', 'invalid-id', '--dev']);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr.join('\n')).toContain('Invalid rotation ID.');
+    expect(result.reads).toEqual([]);
+    expect(result.backendCalls).toEqual([]);
+  });
+
+  it('accepts a valid 37-character ID and passes it to the backend unchanged', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['rotations', 'delete', LONG_ID, '--dev', '--yes', '--json']);
+    expect(result.exitCode).toBe(0);
+    expect(result.backendCalls.find((c) => c.method === 'deleteRotation')?.args).toEqual([
+      SESSION_ID,
+      LONG_ID,
+    ]);
   });
 });
 
@@ -689,6 +952,34 @@ describe('skill activate', () => {
     expect(result.stderr).toEqual([]);
     expect(result.credentialCalls).toEqual([]);
   });
+
+  it('names each reference module and its permission on one line', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['skill', 'activate']);
+    const hasLineWith = (...parts: string[]) =>
+      result.stdout.some((line) => parts.every((part) => line.includes(part)));
+    expect(hasLineWith('programme-candidates', 'applications:manage')).toBe(true);
+    expect(hasLineWith('age-groups', 'settings:read')).toBe(true);
+    expect(hasLineWith('review-questions', 'reviews:manage')).toBe(true);
+    expect(hasLineWith('programme-schedule', 'settings:read')).toBe(true);
+    expect(hasLineWith('programme-content', 'settings:read')).toBe(true);
+    expect(hasLineWith('reference-contracts', 'settings:read')).toBe(true);
+  });
+
+  it('shows a dev roster write example with placeholders and the replacement note', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['skill', 'activate']);
+    expect(result.stdout).toContain(
+      '  Dev roster write:    pnpm -s jcep rotations participants add ROTATION_ID --application APPLICATION_ID --age-group RK --dev --yes --json'
+    );
+    expect(result.stdout).toContain('  Replace ROTATION_ID and APPLICATION_ID with IDs from dev.');
+  });
+
+  it('states that the guide reads production by default', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['skill', 'activate']);
+    expect(result.stdout).toContain('Reads target production by default.');
+  });
 });
 
 describe('rotations help', () => {
@@ -698,6 +989,22 @@ describe('rotations help', () => {
     const text = result.stdout.join('\n');
     expect(text).toContain('participants list');
     expect(text).toContain('participants set-age-group');
+  });
+
+  it('asks for full document IDs on delete and roster writes', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['rotations', '--help']);
+    expect(result.stdout.join('\n')).toContain(
+      'Use full Convex document IDs for delete and roster writes.'
+    );
+  });
+
+  it('asks for full document IDs on show, update and link in review forms help', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['review-forms', '--help']);
+    expect(result.stdout.join('\n')).toContain(
+      'Use full Convex document IDs for show, update and link.'
+    );
   });
 });
 

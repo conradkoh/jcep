@@ -8,15 +8,21 @@ const GUIDE_HEADER: readonly string[] = [
   '',
   'Run every command from the repository root as: pnpm -s jcep <module> <command>',
   'Add --dev or --prod to choose the target. Add --json for one JSON envelope on stdout.',
+  'Reads target production by default.',
 ];
 
 const PERMISSIONS: readonly string[] = [
   'Permissions',
-  '  applications       applications:manage',
-  '  rotations          rotations:manage',
-  '  review-forms       reviews:manage for list, show, create and update',
-  '                     rotations:manage for link',
-  '  reference data     settings:read for reference-contracts; each other reference module needs its own read permission',
+  '  applications          applications:manage',
+  '  rotations             rotations:manage',
+  '  review-forms          reviews:manage for list, show, create and update',
+  '                        rotations:manage for link',
+  '  programme-candidates  applications:manage',
+  '  age-groups            settings:read for reads, settings:write for writes',
+  '  review-questions      reviews:manage',
+  '  programme-schedule    settings:read for reads, settings:write for writes',
+  '  programme-content     settings:read for reads, settings:write for writes',
+  '  reference-contracts   settings:read',
 ];
 
 const WRITES: readonly string[] = [
@@ -33,7 +39,8 @@ const EXAMPLES: readonly string[] = [
   '  Safe dev read:       pnpm -s jcep rotations list --dev --json',
   '  Login prompt:        pnpm -s jcep auth login --dev',
   '  Read after write:    pnpm -s jcep rotations show <rotationId> --dev --json',
-  '  Dev roster write:    pnpm -s jcep rotations participants list <rotationId> --dev --json',
+  '  Dev roster write:    pnpm -s jcep rotations participants add ROTATION_ID --application APPLICATION_ID --age-group RK --dev --yes --json',
+  '  Replace ROTATION_ID and APPLICATION_ID with IDs from dev.',
 ];
 
 /**
