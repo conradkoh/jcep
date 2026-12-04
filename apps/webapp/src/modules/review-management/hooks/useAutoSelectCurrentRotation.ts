@@ -6,7 +6,7 @@ import { useEffect, useRef } from 'react';
 import type { Rotation } from '@/modules/rotations/types';
 
 interface UseAutoSelectCurrentRotationOptions {
-  /** False when the URL already names a view, so automatic selection must not replace it. */
+  /** Allows default rotation selection on Generate when the route has no rotation filter keys. */
   enabled: boolean;
   selectedRotationId: Id<'rotations'> | null;
   rotations: Rotation[] | undefined;

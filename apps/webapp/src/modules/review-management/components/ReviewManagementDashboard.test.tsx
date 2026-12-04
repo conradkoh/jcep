@@ -79,6 +79,26 @@ const ROTATION_2025 = {
   participantCount: 1,
 };
 
+/** The rotation that matches the present year and the default rotation number. */
+function currentRotationFixture() {
+  return {
+    ...ROTATION_2025,
+    _id: 'current',
+    label: null,
+    rotationYear: new Date().getFullYear(),
+    rotationQuarter: getDefaultRotationNumber(),
+  };
+}
+
+/** A loaded rotation that is not the current one. The picker shows its label. */
+const OTHER_ROTATION = {
+  ...ROTATION_2025,
+  _id: 'other',
+  label: 'Other Rotation',
+  rotationYear: new Date().getFullYear() - 1,
+  rotationQuarter: 1,
+};
+
 function reviewForm(overrides: Record<string, unknown>) {
   return {
     _id: 'f1',
@@ -289,8 +309,59 @@ describe('ReviewManagementDashboard', () => {
 
       renderDashboard('');
 
-      expect(fake.push).toHaveBeenCalledTimes(1);
-      expect(fake.push.mock.calls[0]?.[0]).toContain('rotationId=current');
+      expect(fake.replace).toHaveBeenCalledTimes(1);
+      expect(fake.push).not.toHaveBeenCalled();
+      const url = new URL(fake.replace.mock.calls[0]?.[0] as string, 'http://localhost');
+      expect(url.searchParams.get('year')).toBe(String(new Date().getFullYear()));
+      expect(url.searchParams.get('rotation')).toBe(String(getDefaultRotationNumber()));
+      expect(url.searchParams.get('rotationId')).toBe('current');
+    });
+
+    it('does not replace the URL again when it rerenders with the same route', () => {
+      fake.rotations = [currentRotationFixture()];
+      const { rerender } = renderDashboard('');
+
+      rerender(<ReviewManagementDashboard />);
+
+      expect(fake.replace).toHaveBeenCalledTimes(1);
+      expect(fake.push).not.toHaveBeenCalled();
+    });
+
+    it('replaces an eligible Generate route that holds only the status key', () => {
+      fake.rotations = [currentRotationFixture()];
+
+      renderDashboard('tab=generate&formStatus=archived');
+
+      expect(fake.replace).toHaveBeenCalledTimes(1);
+      expect(fake.push).not.toHaveBeenCalled();
+      const url = new URL(fake.replace.mock.calls[0]?.[0] as string, 'http://localhost');
+      expect(url.searchParams.get('tab')).toBe('generate');
+      expect(url.searchParams.get('formStatus')).toBe('archived');
+    });
+
+    it.each([
+      ['a year', 'tab=generate&year=2025'],
+      ['an empty year', 'tab=generate&year='],
+      ['a rotation', 'tab=generate&rotation=2'],
+      ['an invalid rotation', 'tab=generate&rotation=5'],
+      ['an empty identifier', 'tab=generate&rotationId='],
+      ['an unknown identifier', 'tab=generate&rotationId=unknown'],
+    ])('neither replaces nor pushes when the route holds %s', (_label, query) => {
+      fake.rotations = [currentRotationFixture()];
+
+      renderDashboard(query);
+
+      expect(fake.replace).not.toHaveBeenCalled();
+      expect(fake.push).not.toHaveBeenCalled();
+    });
+
+    it('neither replaces nor pushes on a Browse route with no rotation filter keys', () => {
+      fake.rotations = [currentRotationFixture()];
+
+      renderDashboard('tab=browse');
+
+      expect(fake.replace).not.toHaveBeenCalled();
+      expect(fake.push).not.toHaveBeenCalled();
     });
 
     it('does not replace an explicit Browse URL with an automatic rotation', () => {
@@ -306,6 +377,53 @@ describe('ReviewManagementDashboard', () => {
       renderDashboard('tab=browse&year=2025&rotation=2');
 
       expect(fake.push).not.toHaveBeenCalled();
+      expect(fake.replace).not.toHaveBeenCalled();
+    });
+
+    it('does not let a delayed list replace a Browse click that is still uncommitted', async () => {
+      const user = userEvent.setup();
+      fake.rotations = undefined;
+      const { rerender } = renderDashboard('');
+
+      await user.click(screen.getByRole('tab', { name: /Browse All Forms/ }));
+      expect(fake.push).toHaveBeenCalledTimes(1);
+
+      // The URL does not commit yet, so the route still has no rotation filter keys.
+      fake.rotations = [currentRotationFixture()];
+      rerender(<ReviewManagementDashboard />);
+
+      expect(fake.replace).not.toHaveBeenCalled();
+      expect(fake.push).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not let a delayed list replace an explicit rotation choice', async () => {
+      const user = userEvent.setup();
+      fake.rotations = [OTHER_ROTATION];
+      const { rerender } = renderDashboard('');
+
+      await user.click(screen.getByRole('combobox', { name: 'Rotation to manage' }));
+      await user.click(await screen.findByRole('option', { name: /Other Rotation/ }));
+
+      expect(fake.push).toHaveBeenCalledTimes(1);
+      const chosen = new URL(fake.push.mock.calls[0]?.[0] as string, 'http://localhost');
+      expect(chosen.searchParams.get('rotationId')).toBe('other');
+
+      // The current rotation arrives before the chosen URL commits.
+      fake.rotations = [OTHER_ROTATION, currentRotationFixture()];
+      rerender(<ReviewManagementDashboard />);
+
+      expect(fake.replace).not.toHaveBeenCalled();
+      expect(fake.push).toHaveBeenCalledTimes(1);
+
+      // Commit the chosen URL. The matching panel renders and the replacement still does not run.
+      fake.params = new URLSearchParams(chosen.search);
+      fake.rotationRecord = { rotation: OTHER_ROTATION, participants: [PARTICIPANT] };
+      rerender(<ReviewManagementDashboard />);
+
+      expect(fake.getRotationWithParticipants).toHaveBeenLastCalledWith({ rotationId: 'other' });
+      expect(await screen.findByText('Other Rotation')).toBeInTheDocument();
+      expect(fake.replace).not.toHaveBeenCalled();
+      expect(fake.push).toHaveBeenCalledTimes(1);
     });
 
     it('does not replace explicit Generate filters without a rotation identifier', () => {

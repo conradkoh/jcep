@@ -126,6 +126,7 @@ export function ReviewManagementDashboard() {
     handleYearChange,
     handleRotationChange,
     handleRotationIdChange,
+    handleAutoSelectRotation,
     handleTabChange,
     handleFormStatusChange,
   } = useReviewManagementFilters(rotations);
@@ -153,9 +154,7 @@ export function ReviewManagementDashboard() {
     isLoading: isLoadingRotations,
     currentYear,
     currentRotationNumber,
-    onSelect: (rotationId, year, rotationNumber) => {
-      handleRotationIdChange(rotationId, { year, rotationNumber });
-    },
+    onSelect: handleAutoSelectRotation,
   });
 
   return (

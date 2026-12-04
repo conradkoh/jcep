@@ -2,7 +2,7 @@
 
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import {
   buildReviewManagementFormHref,
@@ -100,11 +100,40 @@ export function useReviewManagementFilters(rotations: readonly Rotation[] | unde
     [searchParams]
   );
 
+  /**
+   * Set synchronously before every explicit push, and kept for this mount.
+   * A delayed automatic replacement then cannot overwrite a user's navigation.
+   */
+  const hasExplicitNavigation = useRef(false);
+
   const writeUrl = useCallback(
-    (changes: ManagementUrlChange, options?: { scroll: false }) => {
-      router.push(buildManagementUrl(searchParams, { tab, formStatus }, changes), options);
+    (
+      changes: ManagementUrlChange,
+      options?: { scroll: false },
+      method: 'push' | 'replace' = 'push'
+    ) => {
+      if (method === 'replace' && hasExplicitNavigation.current) return;
+      const href = buildManagementUrl(searchParams, { tab, formStatus }, changes);
+      if (method === 'replace') {
+        router.replace(href, options);
+        return;
+      }
+      hasExplicitNavigation.current = true;
+      router.push(href, options);
     },
     [router, searchParams, tab, formStatus]
+  );
+
+  /** Writes the automatic selection without a history entry. */
+  const handleAutoSelectRotation = useCallback(
+    (rotationId: Id<'rotations'>, year: number, rotationNumber: number) => {
+      writeUrl(
+        { year: String(year), rotation: String(rotationNumber), rotationId },
+        { scroll: false },
+        'replace'
+      );
+    },
+    [writeUrl]
   );
 
   const handleYearChange = useCallback((year: string) => writeUrl({ year }), [writeUrl]);
@@ -159,6 +188,7 @@ export function useReviewManagementFilters(rotations: readonly Rotation[] | unde
     handleYearChange,
     handleRotationChange,
     handleRotationIdChange,
+    handleAutoSelectRotation,
     handleViewCurrentRotation,
     handleTabChange,
     handleFormStatusChange,

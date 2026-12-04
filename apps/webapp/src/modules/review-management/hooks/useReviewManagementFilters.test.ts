@@ -373,6 +373,48 @@ describe('useReviewManagementFilters', () => {
     });
   });
 
+  describe('automatic selection and explicit navigation', () => {
+    const CHOSEN_ID = 'r7' as Id<'rotations'>;
+
+    it('replaces the URL with the chosen rotation and keeps both tab keys', () => {
+      const { result } = renderFilters('tab=generate&formStatus=archived');
+
+      act(() => result.current.handleAutoSelectRotation(CHOSEN_ID, 2026, 4));
+
+      expect(nav.push).not.toHaveBeenCalled();
+      const url = new URL(nav.replace.mock.lastCall?.[0] as string, ORIGIN);
+      expect(url.pathname).toBe('/app/review-management');
+      expect(Object.fromEntries(url.searchParams.entries())).toEqual({
+        tab: 'generate',
+        formStatus: 'archived',
+        year: '2026',
+        rotation: '4',
+        rotationId: 'r7',
+      });
+      expect(nav.replace.mock.lastCall?.[1]).toEqual({ scroll: false });
+    });
+
+    it('ignores an automatic replacement after an explicit push in the same mount', () => {
+      const { result, rerender } = renderFilters('tab=generate');
+
+      act(() => result.current.handleTabChange('browse'));
+      rerender({ list: LOADED });
+      act(() => result.current.handleAutoSelectRotation(CHOSEN_ID, 2026, 4));
+
+      expect(nav.push).toHaveBeenCalledTimes(1);
+      expect(nav.replace).not.toHaveBeenCalled();
+    });
+
+    it('keeps ignoring automatic replacement after a later explicit push on the same mount', () => {
+      const { result } = renderFilters('tab=generate');
+
+      act(() => result.current.handleYearChange('2024'));
+      act(() => result.current.handleAutoSelectRotation(CHOSEN_ID, 2026, 4));
+
+      expect(nav.replace).not.toHaveBeenCalled();
+    });
+  });
+
   describe('form links', () => {
     it('builds a form link that carries the current tabs and filters', () => {
       const { result } = renderFilters(BROWSE_ARCHIVED);
