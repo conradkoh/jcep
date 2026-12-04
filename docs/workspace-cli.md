@@ -18,23 +18,25 @@ pnpm -s jcep auth login --dev
 pnpm -s jcep applications list --dev --json
 ```
 
-`apps/cli/deployments.json` currently has `"prod": { "convexUrl": null }`, so any production command exits 5 with `TARGET_NOT_CONFIGURED` until the URL is set. There is no implicit dev fallback: use `--dev` for dev work.
+`apps/cli/deployments.json` sets the production URL to `https://prestigious-emu-905.convex.cloud`. A production command needs a stored production login. Without one it exits 3 `NOT_LOGGED_IN`. There is no implicit dev fallback: use `--dev` for dev work.
 
 `pnpm -s` suppresses pnpm's own status lines, which matters when stdout must stay a single JSON line.
 
 ## Modules and commands
 
-| Module                 | Summary                                                      |
-| ---------------------- | ------------------------------------------------------------ |
-| `auth`                 | Log in, log out, and show who you are.                       |
-| `applications`         | List, show, count, archive, and unarchive applications.      |
-| `programme-candidates` | List, show, create, update, and delete candidates.           |
-| `age-groups`           | List, show, create, update, and delete age groups.           |
-| `review-questions`     | Read, create, update, publish, and delete question banks.    |
-| `programme-schedule`   | List, show, create, update, and delete the schedule.         |
-| `programme-content`    | Read, create, update, publish, and delete content revisions. |
-| `rotations`            | List and show rotations.                                     |
-| `reference-contracts`  | List and show the shipped code contracts.                    |
+| Module                 | Summary                                                         |
+| ---------------------- | --------------------------------------------------------------- |
+| `auth`                 | Log in, log out, and show who you are.                          |
+| `applications`         | List, show, count, archive, and unarchive applications.         |
+| `programme-candidates` | List, show, create, update, and delete candidates.              |
+| `age-groups`           | List, show, create, update, and delete age groups.              |
+| `review-questions`     | Read, create, update, publish, and delete question banks.       |
+| `programme-schedule`   | List, show, create, update, and delete the schedule.            |
+| `programme-content`    | Read, create, update, publish, and delete content revisions.    |
+| `rotations`            | List, show, create, update, delete rotations and their rosters. |
+| `review-forms`         | List, show, create, update, and link review forms.              |
+| `reference-contracts`  | List and show the shipped code contracts.                       |
+| `skill`                | Print the operator guide. No login needed.                      |
 
 `auth` commands:
 
@@ -64,7 +66,7 @@ Every reference module shares one command shape:
 | `update <id>` | Updates one row from a JSON `--input` file, or publishes a draft with `--publish`. |
 | `delete <id>` | Deletes one row. A draft delete leaves a tombstone.                                |
 
-Modules with no write permission (`rotations`, `reference-contracts`) register only `list` and `show`; `create`, `update`, and `delete` do not exist on them.
+`reference-contracts` has no write permission and registers only `list` and `show`. `rotations` adds roster and rotation writes; they are documented in [Rotations and rosters](#rotations-and-rosters).
 
 ## Reference data commands
 
@@ -76,14 +78,16 @@ Modules with no write permission (`rotations`, `reference-contracts`) register o
 | `review-questions`     | `list` `show` `create` `update` `delete`      | `reviews:manage`                   | `--drafts`                    |
 | `programme-schedule`   | `list` `show` `create` `update` `delete`      | `settings:read` / `settings:write` | none                          |
 | `programme-content`    | `list` `show` `create` `update` `delete`      | `settings:read` / `settings:write` | `--drafts`                    |
-| `rotations`            | `list` `show`                                 | `rotations:manage`                 | `--year <yyyy>`               |
+| `rotations`            | `list` `show` (writes: see below)             | `rotations:manage`                 | `--year <yyyy>`               |
 | `reference-contracts`  | `list` `show`                                 | `settings:read`                    | none                          |
 
-`rotations` projects only `id`, `year`, `slot`, `evaluationDate`, and `label`; it never reads participants, review forms, or applications. `reference-contracts` is read-only by design: no write endpoint exists. It reports the seven shipped contracts in fixed order: the candidate batch year rule, rotation calendar defaults, rotation slots, review form statuses, review form sections, review form schema versions, and the review year window.
+The reference `rotations list` and `show` project only `id`, `year`, `slot`, `evaluationDate`, and `label`; they never read participants, review forms, or applications. `reference-contracts` is read-only by design: no write endpoint exists. It reports the seven shipped contracts in fixed order: the candidate batch year rule, rotation calendar defaults, rotation slots, review form statuses, review form sections, review form schema versions, and the review year window.
 
 `review-questions` ids are `schemaVersion:generation` (`1:1`, `1:2`). `programme-content` ids are the generation string (`1`, `2`). Both list published revisions newest first; pass `--drafts` to list drafts instead.
 
 ## Write lifecycle
+
+The versioned lifecycle below applies to `programme-candidates`, `age-groups`, `review-questions`, `programme-schedule`, and `programme-content` only. Rotation, roster, and review form writes use the confirmation rules in this section's last paragraph, not revisions.
 
 - `create <id> --input <path>` inserts a draft at revision 1.
 - `update <id> --input <path> --expect-revision <n>` updates a draft. A same-payload update at the expected revision returns the current row without bumping `revision`.
@@ -101,7 +105,7 @@ Writes ask for confirmation in a terminal. Without a terminal, add `--yes`. `--j
 
 ## Write gate
 
-Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deployment sets `JCEP_REFERENCE_WRITES_ENABLED=true`. Reads always work; the CLI cannot override the gate. The gated modules are `programme-candidates`, `age-groups`, `review-questions`, `programme-schedule`, and `programme-content`; `auth`, `applications`, `rotations`, and `reference-contracts` are unaffected.
+Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deployment sets `JCEP_REFERENCE_WRITES_ENABLED=true`. Reads always work; the CLI cannot override the gate. The gated modules are `programme-candidates`, `age-groups`, `review-questions`, `programme-schedule`, and `programme-content`; `auth`, `applications`, `rotations`, `review-forms`, `skill`, and `reference-contracts` are unaffected. Roster and review form writes need `rotations:manage` or `reviews:manage` on the server and skip this gate.
 
 ## Example JSON input and output per writable DTO
 
@@ -208,6 +212,73 @@ Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deploy
 }
 ```
 
+## Rotations and rosters
+
+Every command in this section needs `rotations:manage`, except `review-forms link` (see [Review forms](#review-forms)). Each write needs `--dev` or `--prod`. A write asks for confirmation in a terminal; without a terminal, add `--yes`. `--json` always needs `--yes` for a write.
+
+| Command                                             | What it does                                                                            | Flags                                                                                               | Result (`data`)                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `rotations create`                                  | Creates one rotation.                                                                   | `--year <yyyy>`, `--slot <1-4>`, `--evaluation-date <yyyy-mm-dd>`, `--label <text>` (optional)      | `{rotationId}`                                       |
+| `rotations update <rotationId>`                     | Changes the evaluation date or the label. Omitted fields keep their values.             | `--evaluation-date <yyyy-mm-dd>`, `--label <text>`. Give at least one. `--label=` clears the label. | `{rotationId}`                                       |
+| `rotations delete <rotationId>`                     | Deletes a rotation with no participants. Review forms keep their year and slot.         | none                                                                                                | `{rotationId, deleted: true}`                        |
+| `rotations participants list <rotationId>`          | Lists the roster by name, then participant ID.                                          | none                                                                                                | `{items: [{id, applicationId, fullName, ageGroup}]}` |
+| `rotations participants add <rotationId>`           | Adds one application to this rotation only.                                             | `--application <applicationId>`, `--age-group RK\|DR\|AR\|ER`                                       | `{participantId}`                                    |
+| `rotations participants remove <participantId>`     | Removes one participant. Linked review forms stay and lose their participant link.      | none                                                                                                | `{participantId, removed: true}`                     |
+| `rotations participants assign <applicationId>`     | Places an application on a rotation. It may move the application from another rotation. | `--rotation <rotationId>`, `--age-group RK\|DR\|AR\|ER`                                             | `{participantId}`                                    |
+| `rotations participants set-age-group <rotationId>` | Sets the age group on this rotation. `none` removes the application from this rotation. | `--application <applicationId>`, `--age-group RK\|DR\|AR\|ER\|none`                                 | `{participantId}`; `null` after `none`               |
+
+Rules:
+
+- **UTC dates.** A `yyyy-mm-dd` value is read as midnight UTC. A date that does not exist, such as `2025-02-30`, exits 2 `USAGE_INVALID_ARGUMENT`.
+- **Move semantics.** `assign` and `set-age-group` move an application that has exactly one row on another rotation. If the application already has a row on the destination, that row keeps its ID and takes the new age group. If the application has two or more rows elsewhere and none on the destination, the command exits 7 `CONFLICT`. Remove the intended row with `rotations participants remove <participantId>`, then retry.
+- **Unlinking.** Removing, moving, unassigning, or clearing a participant clears `participantId` on every linked review form, archived forms included, in the same write. The forms stay, with their year and slot.
+- **Stale-link repair.** A review form that points at a deleted participant does not block a new link. Link it again with `review-forms link`.
+- **Delete guard.** Deleting a rotation with participants exits 4 `REFERENCE_IN_USE`. Remove the participants first. Deleting an empty rotation clears the rotation link on its forms.
+- **Reads.** `rotations list` and `rotations show` keep the reference shape: `{items, nextCursor}` and `{id, year, slot, evaluationDate, label}`.
+
+Dev examples (use a synthetic label and an unused year and slot):
+
+```bash
+pnpm -s jcep rotations create --year 2099 --slot 1 --evaluation-date 2099-03-01 --label "Synthetic test" --dev --yes --json
+pnpm -s jcep rotations participants add <rotationId> --application <applicationId> --age-group RK --dev --yes --json
+pnpm -s jcep rotations participants list <rotationId> --dev --json
+pnpm -s jcep rotations show <rotationId> --dev --json
+```
+
+## Review forms
+
+`review-forms` needs `reviews:manage`, except `link`, which needs `rotations:manage`. Writes need `--dev` or `--prod`, and they skip the reference write gate.
+
+| Command                        | What it does                                                        | Flags                                                                                                     | Result (`data`)           |
+| ------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `review-forms list`            | Lists active forms for one year, newest first. One page of 50 rows. | `--year <yyyy>` (required), `--rotation <1-4>`, `--status <status>`, `--cursor <token>`                   | `{items, nextCursor}`     |
+| `review-forms show <formId>`   | Shows one form, including an archived form.                         | none                                                                                                      | form projection           |
+| `review-forms create`          | Creates a form from a participant.                                  | `--participant <participantId>`, `--buddy-name <name>`                                                    | `{formId}`                |
+| `review-forms update <formId>` | Changes the particulars. Give at least one field.                   | `--evaluation-date <yyyy-mm-dd>`, `--buddy-name <name>`, `--jc-name <name>`, `--age-group RK\|DR\|AR\|ER` | `{formId}`                |
+| `review-forms link <formId>`   | Links a form to a participant.                                      | `--participant <participantId>`                                                                           | `{formId, participantId}` |
+
+Statuses are `not_started`, `in_progress`, `complete`, and `submitted`.
+
+Form projection fields: `id`, `year`, `rotationNumber`, `rotationId`, `participantId`, `buddyName`, `juniorCommanderName`, `ageGroup`, `evaluationDate` (UTC milliseconds), and `status`. Access tokens and question responses never appear in any operator result.
+
+Rules:
+
+- **Create.** The year, slot, evaluation date, and junior commander name come from the participant. Both user links stay empty.
+- **One active form per participant.** A second create or link for the same participant exits 4 `REFERENCE_IN_USE`.
+- **Live link.** A form linked to another live participant exits 7 `CONFLICT`. Remove that participant from its rotation first, then link again.
+- **Submitted forms.** An update to a submitted form exits 2 `INVALID_INPUT`.
+- **Continuation.** The hint after a human list repeats every active filter.
+
+Dev example:
+
+```bash
+pnpm -s jcep review-forms list --year 2099 --rotation 1 --dev --json
+```
+
+## Skill guide
+
+`pnpm -s jcep skill activate` prints the operator guide: the modules, the permissions, the write rules, and examples. It is offline. It reads no credential and contacts no deployment. Its JSON form is one envelope with `"target": null`, `"command": "skill.activate"`, and `"data": {"lines": [...]}`.
+
 ## Pagination
 
 - `list` returns 50 rows per page. `nextCursor` is `null` on the last page.
@@ -258,6 +329,11 @@ Failure shape:
 - `review-questions.list` / `show`: the bank row `{id, schemaVersion, generation, state, revision, content}`; list returns `{items, nextCursor}`.
 - `programme-content.list` / `show`: the content row `{id, generation, state, revision, content}`; list returns `{items, nextCursor}`.
 - `rotations.list` / `show`: `{id, year, slot, evaluationDate, label}`; list returns `{items, nextCursor}`.
+- `rotations.create` / `update`: `{rotationId}`. `rotations.delete`: `{rotationId, deleted: true}`.
+- `rotations.participants.list`: `{items: [{id, applicationId, fullName, ageGroup}]}`. `add`, `assign`, `set-age-group`: `{participantId}`. `remove`: `{participantId, removed: true}`.
+- `review-forms.list`: `{items, nextCursor}`. `show`: the form projection. `create` / `update`: `{formId}`. `link`: `{formId, participantId}`.
+- Any cancelled write: `{changed: false}`.
+- `skill.activate`: `{lines}` with `target` set to `null`.
 - `reference-contracts.list`: `{items: [{id, title}], nextCursor: null}`. `reference-contracts show`: `{id, title, value}`.
 - Every reference `create` / `update` / `delete` / `publish`: the resulting row, or `{id, deleted: true, revision}` for a delete.
 
@@ -304,7 +380,7 @@ Rules:
 - No environment variable selects a target or overrides a URL. The resolver reads exactly one file per target and never falls back to the other target.
 - Production accepts only `https://<deployment-name>.convex.cloud` (no path, port, query, fragment, or credentials). Dev additionally accepts `http://localhost[:port]` and `http://127.0.0.1[:port]` for a local `convex dev`.
 - A missing or invalid value exits 5 with `TARGET_NOT_CONFIGURED`. `details.missing` is exactly `prod.convexUrl in apps/cli/deployments.json` for production and exactly `CONVEX_URL or VITE_CONVEX_URL in services/backend/.env.local (created by pnpm dev)` for dev.
-- While `apps/cli/deployments.json` keeps `"prod": { "convexUrl": null }`, any production command fails with exit 5 `TARGET_NOT_CONFIGURED`; there is no implicit dev fallback, so dev work uses `--dev`.
+- The production URL is `https://prestigious-emu-905.convex.cloud`, set in `apps/cli/deployments.json`. Production commands with no stored login exit 3 `NOT_LOGGED_IN`; there is no implicit dev fallback, so dev work uses `--dev`.
 - A stored login is bound to the deployment URL it was created against. A credential for another deployment is refused with `NOT_LOGGED_IN` / `stored_login_other_deployment` and is never sent.
 
 How to set the production URL:
