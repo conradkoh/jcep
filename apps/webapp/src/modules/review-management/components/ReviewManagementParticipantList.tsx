@@ -7,6 +7,7 @@ import { ReviewManagementParticipantListItem } from './ReviewManagementParticipa
 import { DataList } from '@/components/ui/data-list';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import type { ReviewForm } from '@/modules/review/types';
+import type { ReviewFormHref } from '@/modules/review/utils/reviewNavigation';
 import type { RotationParticipant } from '@/modules/rotations/types';
 
 function findFormForParticipant(
@@ -21,6 +22,7 @@ export interface ReviewManagementParticipantListProps {
   forms: ReviewForm[] | undefined;
   onGenerate: (participant: RotationParticipant) => void;
   ageGroupOptions: readonly AgeGroupOption[];
+  getFormHref: ReviewFormHref;
 }
 
 export function ReviewManagementParticipantList({
@@ -28,6 +30,7 @@ export function ReviewManagementParticipantList({
   forms,
   onGenerate,
   ageGroupOptions,
+  getFormHref,
 }: ReviewManagementParticipantListProps) {
   return (
     <DataList>
@@ -38,6 +41,7 @@ export function ReviewManagementParticipantList({
           form={findFormForParticipant(forms, participant._id)}
           onGenerate={onGenerate}
           ageGroupOptions={ageGroupOptions}
+          getFormHref={getFormHref}
         />
       ))}
     </DataList>

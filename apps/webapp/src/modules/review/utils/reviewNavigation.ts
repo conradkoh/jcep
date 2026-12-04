@@ -1,3 +1,5 @@
+import type { Id } from '@workspace/backend/convex/_generated/dataModel';
+
 export const REVIEW_LIST_PATH = '/app/review';
 export const REVIEW_MANAGEMENT_PATH = '/app/review-management';
 
@@ -20,6 +22,8 @@ type SearchParams = Pick<URLSearchParams, 'get'>;
 
 export type ReviewManagementTab = 'generate' | 'browse';
 export type ReviewManagementFormStatus = 'active' | 'archived';
+/** Builds the detail link for one review form. */
+export type ReviewFormHref = (formId: Id<'reviewForms'>) => string;
 
 /**
  * Reads the Review Management tab state from a URL.
@@ -56,4 +60,25 @@ export function resolveReviewReturnTo(key: string | null, source?: SearchParams)
   if (key !== REVIEW_MANAGEMENT_RETURN_KEY) return REVIEW_LIST_PATH;
   const query = copyReviewManagementParams(source).toString();
   return query ? `${REVIEW_MANAGEMENT_PATH}?${query}` : REVIEW_MANAGEMENT_PATH;
+}
+
+/**
+ * Builds a form detail link from Review Management.
+ * The link carries the Review Management tab state so Back restores it.
+ *
+ * @param formId - The review form to open
+ * @param source - The current Review Management search parameters
+ */
+export function buildReviewManagementFormHref(
+  formId: Id<'reviewForms'>,
+  source: SearchParams
+): string {
+  // Canonical tabs come first so every link has one fixed key order.
+  const { tab, formStatus } = readReviewManagementTabs(source);
+  const params = new URLSearchParams({ tab, formStatus });
+  copyReviewManagementParams(source).forEach((value, key) => {
+    if (!params.has(key)) params.set(key, value);
+  });
+  params.set('returnTo', REVIEW_MANAGEMENT_RETURN_KEY);
+  return `${REVIEW_LIST_PATH}/${formId}?${params.toString()}`;
 }

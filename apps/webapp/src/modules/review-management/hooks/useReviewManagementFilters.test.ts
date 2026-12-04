@@ -236,6 +236,16 @@ describe('useReviewManagementFilters', () => {
     });
   });
 
+  describe('form links', () => {
+    it('builds a form link that carries the current tabs and filters', () => {
+      const { result } = renderFilters(BROWSE_ARCHIVED);
+
+      expect(result.current.getFormHref('f9' as Id<'reviewForms'>)).toBe(
+        '/app/review/f9?tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1&returnTo=review-management'
+      );
+    });
+  });
+
   describe('rerendering with a changed route', () => {
     it('reflects a changed URL in the returned state', () => {
       const { result, rerender } = renderFilters(BROWSE_ARCHIVED);

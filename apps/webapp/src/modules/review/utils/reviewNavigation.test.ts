@@ -1,8 +1,14 @@
+import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { describe, expect, it } from 'vitest';
 
-import { resolveReviewReturnTo } from './reviewNavigation';
+import {
+  buildReviewManagementFormHref,
+  readReviewManagementTabs,
+  resolveReviewReturnTo,
+} from './reviewNavigation';
 
 const ORIGIN = 'http://localhost';
+const FORM_ID = 'f1' as Id<'reviewForms'>;
 
 /** Parses a returned destination so the test compares pathname and query separately. */
 function parseDestination(href: string) {
@@ -53,5 +59,38 @@ describe('resolveReviewReturnTo', () => {
 
     expect(destination.pathname).toBe('/app/review-management');
     expect(destination.query).toEqual({ year: '2025&tab=evil#frag' });
+  });
+});
+
+describe('buildReviewManagementFormHref', () => {
+  it('builds a Browse link that returns with its tabs and filters', () => {
+    const source = new URLSearchParams(
+      'tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1'
+    );
+
+    expect(buildReviewManagementFormHref(FORM_ID, source)).toBe(
+      '/app/review/f1?tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1&returnTo=review-management'
+    );
+  });
+
+  it('defaults the tabs to Generate Forms and Active when the source has no tab values', () => {
+    expect(buildReviewManagementFormHref(FORM_ID, new URLSearchParams('year=2025'))).toBe(
+      '/app/review/f1?tab=generate&formStatus=active&year=2025&returnTo=review-management'
+    );
+  });
+});
+
+describe('readReviewManagementTabs', () => {
+  it('reads the literal Browse and Archived values', () => {
+    expect(readReviewManagementTabs(new URLSearchParams('tab=browse&formStatus=archived'))).toEqual(
+      { tab: 'browse', formStatus: 'archived' }
+    );
+  });
+
+  it('defaults unknown tab values to Generate Forms and Active', () => {
+    expect(readReviewManagementTabs(new URLSearchParams('tab=bogus&formStatus=bogus'))).toEqual({
+      tab: 'generate',
+      formStatus: 'active',
+    });
   });
 });

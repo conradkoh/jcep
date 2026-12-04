@@ -20,7 +20,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { useAllReviewFormsByYear } from '@/modules/review/hooks/useReviewForm';
-import type { ReviewManagementFormStatus } from '@/modules/review/utils/reviewNavigation';
+import type {
+  ReviewFormHref,
+  ReviewManagementFormStatus,
+} from '@/modules/review/utils/reviewNavigation';
 import { getDefaultRotationNumber } from '@/modules/review/utils/rotationUtils';
 import { useListRotations } from '@/modules/rotations/hooks/useRotations';
 
@@ -32,6 +35,7 @@ function BrowseFormsSection({
   onRotationChange,
   formStatus,
   onFormStatusChange,
+  getFormHref,
 }: {
   selectedYear: number;
   selectedRotation: string;
@@ -39,6 +43,7 @@ function BrowseFormsSection({
   onRotationChange: (rotation: string) => void;
   formStatus: ReviewManagementFormStatus;
   onFormStatusChange: (value: unknown) => void;
+  getFormHref: ReviewFormHref;
 }) {
   const rotationNumber = selectedRotation === 'all' ? undefined : Number(selectedRotation);
 
@@ -93,6 +98,7 @@ function BrowseFormsSection({
         ageGroupOptions={ageGroups.options}
         formStatus={formStatus}
         onFormStatusChange={onFormStatusChange}
+        getFormHref={getFormHref}
       />
     </div>
   );
@@ -115,6 +121,7 @@ export function ReviewManagementDashboard() {
     tab,
     formStatus,
     shouldAutoSelectCurrentRotation,
+    getFormHref,
     handleYearChange,
     handleRotationChange,
     handleRotationIdChange,
@@ -201,7 +208,10 @@ export function ReviewManagementDashboard() {
           </Card>
 
           {selectedRotationId ? (
-            <ReviewManagementRotationPanel rotationId={selectedRotationId} />
+            <ReviewManagementRotationPanel
+              rotationId={selectedRotationId}
+              getFormHref={getFormHref}
+            />
           ) : (
             <Card>
               <CardContent className="py-10 text-center text-muted-foreground">
@@ -249,6 +259,7 @@ export function ReviewManagementDashboard() {
             onRotationChange={handleRotationChange}
             formStatus={formStatus}
             onFormStatusChange={handleFormStatusChange}
+            getFormHref={getFormHref}
           />
         </TabsContent>
       </Tabs>

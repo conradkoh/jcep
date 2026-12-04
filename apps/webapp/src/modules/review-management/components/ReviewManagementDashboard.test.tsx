@@ -1,10 +1,13 @@
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type * as ConvexReact from 'convex/react';
 import { getFunctionName } from 'convex/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ReviewManagementDashboard } from './ReviewManagementDashboard';
 
+import type { AgeGroupOption } from '@/modules/jcep/types';
+import { AdminReviewListingTable } from '@/modules/review/components/admin/AdminReviewListingTable';
 import { getDefaultRotationNumber } from '@/modules/review/utils/rotationUtils';
 
 /**
@@ -47,25 +50,16 @@ vi.mock('convex-helpers/react/sessions', () => ({
   useSessionMutation: () => vi.fn(),
 }));
 
+const AGE_GROUP_OPTIONS = vi.hoisted<AgeGroupOption[]>(() => [
+  { code: 'RK', reviewLabel: 'Ranger Kids', applicationDescription: 'Rangers Kids' },
+  { code: 'ER', reviewLabel: 'Expedition Rangers', applicationDescription: 'Expedition Rangers' },
+]);
+
 vi.mock('convex/react', async (importOriginal) => {
   const actual = await importOriginal<typeof ConvexReact>();
   return {
     ...actual,
-    useQuery: () => ({
-      ready: true,
-      value: [
-        {
-          code: 'RK',
-          reviewLabel: 'Ranger Kids',
-          applicationDescription: 'Rangers Kids',
-        },
-        {
-          code: 'ER',
-          reviewLabel: 'Expedition Rangers',
-          applicationDescription: 'Expedition Rangers',
-        },
-      ],
-    }),
+    useQuery: () => ({ ready: true, value: AGE_GROUP_OPTIONS }),
   };
 });
 
@@ -111,6 +105,36 @@ function panelOf(tab: HTMLElement): HTMLElement {
   const panel = document.getElementById(id);
   if (!panel) throw new Error(`No panel for tab ${id}`);
   return panel;
+}
+
+const PARTICIPANT = {
+  _id: 'p1',
+  rotationId: 'r1',
+  applicationId: 'a1',
+  fullName: 'Alice Tan',
+  ageGroup: 'ER',
+  addedAt: 1000,
+  addedBy: 'u1',
+};
+
+/** Finds the table row or mobile list item that holds one fixture, by its JC name. */
+function findRow(role: 'row' | 'listitem', name: string): HTMLElement {
+  const match = screen.getAllByRole(role).find((row) => within(row).queryByText(name));
+  if (!match) throw new Error(`No ${role} contains ${name}`);
+  return match;
+}
+
+/** Opens one row's action menu and returns the View Form anchor from it. */
+async function openViewFormLink(
+  user: ReturnType<typeof userEvent.setup>,
+  scope: HTMLElement,
+  trigger: string
+): Promise<HTMLAnchorElement> {
+  await user.click(within(scope).getByRole('button', { name: trigger }));
+  // Base UI opens the menu after the click settles, so wait for the item.
+  const anchor = (await screen.findByRole('menuitem', { name: 'View Form' })).closest('a');
+  if (!anchor) throw new Error('View Form is not inside a link');
+  return anchor;
 }
 
 describe('ReviewManagementDashboard', () => {
@@ -220,6 +244,85 @@ describe('ReviewManagementDashboard', () => {
       renderDashboard('tab=generate&year=2025&rotation=2');
 
       expect(fake.push).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('form detail links from Review Management', () => {
+    it('links a Browse Archived row back to Browse Archived on desktop', async () => {
+      const user = userEvent.setup();
+      renderDashboard('tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1');
+
+      const anchor = await openViewFormLink(user, findRow('row', 'Archived JC'), 'Open menu');
+
+      expect(anchor).toHaveAttribute(
+        'href',
+        '/app/review/f2?tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1&returnTo=review-management'
+      );
+    });
+
+    it('links a Browse Archived list item back to Browse Archived on mobile', async () => {
+      const user = userEvent.setup();
+      renderDashboard('tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1');
+
+      const anchor = await openViewFormLink(user, findRow('listitem', 'Archived JC'), 'Actions');
+
+      expect(anchor).toHaveAttribute(
+        'href',
+        '/app/review/f2?tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1&returnTo=review-management'
+      );
+    });
+
+    it('links both Generate View anchors back to Generate with the same filters', async () => {
+      fake.rotationRecord = {
+        rotation: { ...ROTATION_2025, label: null },
+        participants: [PARTICIPANT],
+      };
+      fake.rotationForms = [reviewForm({ _id: 'f1', rotationParticipantId: 'p1' })];
+      renderDashboard('tab=generate&formStatus=archived&year=2025&rotation=2&rotationId=r1');
+
+      const views = screen.getAllByRole('link', { name: 'View' });
+
+      expect(views).toHaveLength(2);
+      for (const view of views) {
+        expect(view).toHaveAttribute(
+          'href',
+          '/app/review/f1?tab=generate&formStatus=archived&year=2025&rotation=2&rotationId=r1&returnTo=review-management'
+        );
+      }
+    });
+  });
+
+  describe('shared admin listing without a form link function', () => {
+    const FORM = reviewForm({ _id: 'f1', juniorCommanderName: 'Plain JC' }) as never;
+
+    it('keeps the plain form destination on desktop', async () => {
+      const user = userEvent.setup();
+      render(
+        <AdminReviewListingTable
+          forms={[FORM]}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+          showArchiveAction
+        />
+      );
+
+      const anchor = await openViewFormLink(user, findRow('row', 'Plain JC'), 'Open menu');
+
+      expect(anchor).toHaveAttribute('href', '/app/review/f1');
+    });
+
+    it('keeps the plain form destination on mobile', async () => {
+      const user = userEvent.setup();
+      render(
+        <AdminReviewListingTable
+          forms={[FORM]}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+          showArchiveAction
+        />
+      );
+
+      const anchor = await openViewFormLink(user, findRow('listitem', 'Plain JC'), 'Actions');
+
+      expect(anchor).toHaveAttribute('href', '/app/review/f1');
     });
   });
 });

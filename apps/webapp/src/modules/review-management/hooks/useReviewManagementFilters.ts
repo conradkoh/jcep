@@ -5,7 +5,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback } from 'react';
 
 import {
+  buildReviewManagementFormHref,
   REVIEW_MANAGEMENT_PATH,
+  type ReviewFormHref,
   type ReviewManagementFormStatus,
   type ReviewManagementTab,
   readReviewManagementTabs,
@@ -90,6 +92,12 @@ export function useReviewManagementFilters() {
   const route = readRouteFilters(searchParams);
   const { selectedYear, selectedRotation, tab, formStatus } = route;
 
+  /** Form links from this page return here with the same tabs and filters. */
+  const getFormHref: ReviewFormHref = useCallback(
+    (formId) => buildReviewManagementFormHref(formId, searchParams),
+    [searchParams]
+  );
+
   const writeUrl = useCallback(
     (changes: ManagementUrlChange, options?: { scroll: false }) => {
       router.push(buildManagementUrl(searchParams, { tab, formStatus }, changes), options);
@@ -145,6 +153,7 @@ export function useReviewManagementFilters() {
 
   return {
     ...route,
+    getFormHref,
     handleYearChange,
     handleRotationChange,
     handleRotationIdChange,

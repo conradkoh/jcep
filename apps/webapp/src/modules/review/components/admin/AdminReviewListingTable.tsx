@@ -26,6 +26,7 @@ import {
   useUnarchiveReviewForm,
 } from '../../hooks/useReviewForm';
 import type { ReviewForm } from '../../types';
+import type { ReviewFormHref } from '../../utils/reviewNavigation';
 import { formatRotationLabel, getReviewFormRotationNumber } from '../../utils/rotationUtils';
 import {
   ReviewFormBuddyProgressBadge,
@@ -79,6 +80,8 @@ export interface AdminReviewListingTableProps {
   showUnarchiveAction?: boolean;
   /** The resolved age-group catalogue used to render labels. */
   ageGroupOptions: readonly AgeGroupOption[];
+  /** Builds the View Form link. Omit it to keep the plain form URL. */
+  getFormHref?: ReviewFormHref;
 }
 
 /**
@@ -99,6 +102,7 @@ export function AdminReviewListingTable({
   showArchiveAction,
   showUnarchiveAction,
   ageGroupOptions,
+  getFormHref,
 }: AdminReviewListingTableProps) {
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -296,7 +300,7 @@ export function AdminReviewListingTable({
                           Copy JC Link
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <Link href={`/app/review/${form._id}`}>
+                        <Link href={getFormHref?.(form._id) ?? `/app/review/${form._id}`}>
                           <DropdownMenuItem className="cursor-pointer">
                             <ExternalLink className="mr-2 h-4 w-4" />
                             View Form
@@ -351,6 +355,7 @@ export function AdminReviewListingTable({
           forms={forms}
           copiedToken={copiedToken}
           ageGroupOptions={ageGroupOptions}
+          getFormHref={getFormHref}
           showArchiveAction={showArchiveAction}
           showUnarchiveAction={showUnarchiveAction}
           archivingFormId={archivingFormId}

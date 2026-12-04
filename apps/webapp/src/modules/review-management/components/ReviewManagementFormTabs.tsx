@@ -6,7 +6,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import { AdminReviewListingTable } from '@/modules/review/components/admin/AdminReviewListingTable';
 import type { ReviewForm } from '@/modules/review/types';
-import type { ReviewManagementFormStatus } from '@/modules/review/utils/reviewNavigation';
+import type {
+  ReviewFormHref,
+  ReviewManagementFormStatus,
+} from '@/modules/review/utils/reviewNavigation';
 
 interface ReviewManagementFormTabsProps {
   activeForms: ReviewForm[] | undefined;
@@ -15,6 +18,8 @@ interface ReviewManagementFormTabsProps {
   /** The selected status tab, owned by the route. */
   formStatus: ReviewManagementFormStatus;
   onFormStatusChange: (value: unknown) => void;
+  /** Builds each View Form link so Back returns to this tab state. */
+  getFormHref: ReviewFormHref;
 }
 
 /**
@@ -27,6 +32,7 @@ export function ReviewManagementFormTabs({
   ageGroupOptions,
   formStatus,
   onFormStatusChange,
+  getFormHref,
 }: ReviewManagementFormTabsProps) {
   return (
     <Tabs value={formStatus} onValueChange={onFormStatusChange}>
@@ -56,6 +62,7 @@ export function ReviewManagementFormTabs({
             onFormDeleted={() => {}}
             showArchiveAction
             ageGroupOptions={ageGroupOptions}
+            getFormHref={getFormHref}
           />
         )}
       </TabsContent>
@@ -66,6 +73,7 @@ export function ReviewManagementFormTabs({
             onFormDeleted={() => {}}
             showUnarchiveAction
             ageGroupOptions={ageGroupOptions}
+            getFormHref={getFormHref}
           />
         )}
       </TabsContent>
