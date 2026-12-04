@@ -5,10 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 import { RequireLogin } from '@/modules/auth/RequireLogin';
 import { ReviewFormCreate } from '@/modules/review/components/v1/ReviewFormCreate';
-
-const RETURN_TO_PATHS: Record<string, string> = {
-  'review-management': '/app/review-management',
-};
+import { resolveReviewReturnTo } from '@/modules/review/utils/reviewNavigation';
 
 /**
  * Content component for the review form creation page.
@@ -17,8 +14,7 @@ const RETURN_TO_PATHS: Record<string, string> = {
 function ReviewCreatePageContent() {
   const authState = useAuthState();
   const searchParams = useSearchParams();
-  const returnTo = searchParams.get('returnTo');
-  const redirectTo = returnTo ? (RETURN_TO_PATHS[returnTo] ?? '/app/review') : '/app/review';
+  const redirectTo = resolveReviewReturnTo(searchParams.get('returnTo'));
 
   if (!authState || authState.state !== 'authenticated') {
     return (
