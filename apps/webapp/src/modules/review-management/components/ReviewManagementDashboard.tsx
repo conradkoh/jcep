@@ -118,6 +118,7 @@ export function ReviewManagementDashboard() {
     selectedYear,
     selectedRotation,
     selectedRotationId,
+    selectedRotationMeta,
     tab,
     formStatus,
     shouldAutoSelectCurrentRotation,
@@ -127,7 +128,7 @@ export function ReviewManagementDashboard() {
     handleRotationIdChange,
     handleTabChange,
     handleFormStatusChange,
-  } = useReviewManagementFilters();
+  } = useReviewManagementFilters(rotations);
 
   const handleRotationEntityChange = (rotationId: Id<'rotations'> | null) => {
     if (!rotationId) {
@@ -156,8 +157,6 @@ export function ReviewManagementDashboard() {
       handleRotationIdChange(rotationId, { year, rotationNumber });
     },
   });
-
-  const selectedRotationMeta = rotations?.find((r) => r._id === selectedRotationId);
 
   return (
     <div className="space-y-6">

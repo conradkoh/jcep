@@ -17,15 +17,20 @@ import { getDefaultRotationNumber } from '@/modules/review/utils/rotationUtils';
 const fake = vi.hoisted(() => ({
   params: new URLSearchParams(),
   push: vi.fn(),
-  rotations: [] as unknown[],
+  replace: vi.fn(),
+  rotations: [] as unknown[] | undefined,
   rotationRecord: null as unknown,
   rotationForms: [] as unknown[],
   activeForms: [] as unknown[],
   archivedForms: [] as unknown[],
+  /** Records the arguments of each panel and Browse query that the page sends. */
+  getRotationWithParticipants: vi.fn(),
+  getReviewFormsByRotation: vi.fn(),
+  getAllReviewFormsByYear: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: fake.push }),
+  useRouter: () => ({ push: fake.push, replace: fake.replace }),
   useSearchParams: () => fake.params,
 }));
 
@@ -36,10 +41,13 @@ vi.mock('convex-helpers/react/sessions', () => ({
       case 'rotations:listRotations':
         return fake.rotations;
       case 'rotations:getRotationWithParticipants':
+        fake.getRotationWithParticipants(args);
         return fake.rotationRecord;
       case 'reviewForms:getReviewFormsByRotation':
+        fake.getReviewFormsByRotation(args);
         return fake.rotationForms;
       case 'reviewForms:getAllReviewFormsByYear':
+        fake.getAllReviewFormsByYear(args);
         return (args as { includeArchived?: boolean }).includeArchived
           ? fake.archivedForms
           : fake.activeForms;
@@ -140,6 +148,10 @@ async function openViewFormLink(
 describe('ReviewManagementDashboard', () => {
   beforeEach(() => {
     fake.push.mockReset();
+    fake.replace.mockReset();
+    fake.getRotationWithParticipants.mockClear();
+    fake.getReviewFormsByRotation.mockClear();
+    fake.getAllReviewFormsByYear.mockClear();
     fake.rotations = [ROTATION_2025];
     fake.rotationRecord = null;
     fake.rotationForms = [];
@@ -196,6 +208,71 @@ describe('ReviewManagementDashboard', () => {
         'aria-selected',
         'false'
       );
+    });
+  });
+
+  describe('malformed and unresolved route filters', () => {
+    const CURRENT_YEAR = new Date().getFullYear();
+
+    it('shows the current year and All Rotations for a malformed Browse URL', () => {
+      renderDashboard('tab=browse&year=abc&rotation=5&rotationId=not-a-rotation-id');
+
+      expect(screen.getByRole('combobox', { name: 'Year' })).toHaveTextContent(
+        String(CURRENT_YEAR)
+      );
+      expect(screen.getByRole('combobox', { name: 'Rotation' })).toHaveTextContent('All Rotations');
+    });
+
+    it('queries both Browse lists with the current year and no rotation number', () => {
+      renderDashboard('tab=browse&year=abc&rotation=5');
+
+      const calls = fake.getAllReviewFormsByYear.mock.calls.map(
+        ([args]) => args as Record<string, unknown>
+      );
+      expect(calls.length).toBeGreaterThan(0);
+      for (const args of calls) {
+        expect(args.year).toBe(CURRENT_YEAR);
+        expect(args.rotationNumber).toBeUndefined();
+      }
+    });
+
+    it('makes no panel query and shows No rotation selected for an unknown identifier', () => {
+      renderDashboard('tab=generate&year=2025&rotation=2&rotationId=unknown');
+
+      expect(screen.getByText('No rotation selected')).toBeInTheDocument();
+      expect(fake.getRotationWithParticipants).not.toHaveBeenCalled();
+      expect(fake.getReviewFormsByRotation).not.toHaveBeenCalled();
+    });
+
+    it('keeps the unknown identifier unresolved before and after the rotation list loads', () => {
+      fake.rotations = undefined;
+      const { rerender } = renderDashboard('tab=generate&rotationId=unknown');
+
+      expect(screen.getByText('No rotation selected')).toBeInTheDocument();
+      expect(fake.getRotationWithParticipants).not.toHaveBeenCalled();
+
+      fake.rotations = [ROTATION_2025];
+      rerender(<ReviewManagementDashboard />);
+
+      expect(screen.getByText('No rotation selected')).toBeInTheDocument();
+      expect(fake.getRotationWithParticipants).not.toHaveBeenCalled();
+      expect(fake.getReviewFormsByRotation).not.toHaveBeenCalled();
+    });
+
+    it('sends both panel queries for the known identifier once the rotation list resolves it', () => {
+      fake.rotations = undefined;
+      fake.rotationRecord = { rotation: ROTATION_2025, participants: [PARTICIPANT] };
+      const { rerender } = renderDashboard('tab=generate&year=2025&rotation=2&rotationId=r1');
+
+      expect(fake.getRotationWithParticipants).not.toHaveBeenCalled();
+      expect(fake.getReviewFormsByRotation).not.toHaveBeenCalled();
+
+      fake.rotations = [ROTATION_2025];
+      rerender(<ReviewManagementDashboard />);
+
+      expect(fake.getRotationWithParticipants).toHaveBeenCalledWith({ rotationId: 'r1' });
+      expect(fake.getReviewFormsByRotation).toHaveBeenCalledWith({ rotationId: 'r1' });
+      expect(screen.queryByText('No rotation selected')).not.toBeInTheDocument();
     });
   });
 

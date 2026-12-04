@@ -4,23 +4,43 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useReviewManagementFilters } from './useReviewManagementFilters';
 
+import { resolveReviewReturnTo } from '@/modules/review/utils/reviewNavigation';
+import type { Rotation } from '@/modules/rotations/types';
+
 /** Shared mutable boundary for the Next navigation double. */
 const nav = vi.hoisted(() => ({
   params: new URLSearchParams(),
   push: vi.fn(),
+  replace: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: nav.push }),
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
   useSearchParams: () => nav.params,
 }));
 
+const ORIGIN = 'http://localhost';
 const ROTATION_ID = 'r1' as Id<'rotations'>;
+
+/** A typed rotation row for the identifier r1, linked to Rotation 2 of 2025. */
+const ROTATION_R1: Rotation = {
+  _id: ROTATION_ID,
+  _creationTime: 0,
+  rotationYear: 2025,
+  rotationQuarter: 2,
+  evaluationDate: 0,
+  createdAt: 0,
+  createdBy: 'u1' as Id<'users'>,
+  participantCount: 1,
+};
+
+/** A loaded list that contains r1 and nothing else. */
+const LOADED: readonly Rotation[] = [ROTATION_R1];
 
 /** Returns the query of the most recent push as a plain object for literal comparison. */
 function lastPushedQuery(): { pathname: string; query: Record<string, string> } {
   const href = nav.push.mock.lastCall?.[0] as string;
-  const url = new URL(href, 'http://localhost');
+  const url = new URL(href, ORIGIN);
   return { pathname: url.pathname, query: Object.fromEntries(url.searchParams.entries()) };
 }
 
@@ -28,9 +48,19 @@ function setUrl(query: string) {
   nav.params = new URLSearchParams(query);
 }
 
-function renderFilters(query: string) {
+type HookProps = { list: readonly Rotation[] | undefined };
+
+/** Renders the filter hook with a route query and an explicit rotation list. `undefined` means loading. */
+function renderFiltersWith(query: string, list: readonly Rotation[] | undefined) {
   setUrl(query);
-  return renderHook(() => useReviewManagementFilters());
+  return renderHook(({ list: rotations }: HookProps) => useReviewManagementFilters(rotations), {
+    initialProps: { list },
+  });
+}
+
+/** Renders the filter hook with a route query and the loaded list that holds r1. */
+function renderFilters(query: string) {
+  return renderFiltersWith(query, LOADED);
 }
 
 const BROWSE_ARCHIVED = 'tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1';
@@ -38,6 +68,7 @@ const BROWSE_ARCHIVED = 'tab=browse&formStatus=archived&year=2025&rotation=2&rot
 describe('useReviewManagementFilters', () => {
   beforeEach(() => {
     nav.push.mockReset();
+    nav.replace.mockReset();
     setUrl('');
   });
 
@@ -68,6 +99,12 @@ describe('useReviewManagementFilters', () => {
       expect(result.current.selectedRotationId).toBeNull();
     });
 
+    it('allows current rotation selection on Generate with only the status key', () => {
+      const { result } = renderFilters('tab=generate&formStatus=archived');
+
+      expect(result.current.shouldAutoSelectCurrentRotation).toBe(true);
+    });
+
     it('prevents current rotation selection when the URL names a Browse state', () => {
       const { result } = renderFilters('tab=browse');
 
@@ -78,6 +115,106 @@ describe('useReviewManagementFilters', () => {
       const { result } = renderFilters('tab=generate&year=2025');
 
       expect(result.current.shouldAutoSelectCurrentRotation).toBe(false);
+    });
+
+    it.each([
+      ['an empty year', 'tab=generate&year='],
+      ['an invalid year', 'tab=generate&year=abc'],
+      ['an empty rotation', 'tab=generate&rotation='],
+      ['an invalid rotation', 'tab=generate&rotation=5'],
+      ['an empty identifier', 'tab=generate&rotationId='],
+      ['an unknown identifier', 'tab=generate&rotationId=unknown'],
+    ])('counts %s as a present rotation filter key', (_label, query) => {
+      const { result } = renderFilters(query);
+
+      expect(result.current.shouldAutoSelectCurrentRotation).toBe(false);
+    });
+  });
+
+  describe('malformed and unresolved route filters', () => {
+    it('uses the visible defaults for malformed scalars and an unknown identifier', () => {
+      const { result } = renderFilters('tab=generate&year=abc&rotation=5&rotationId=unknown');
+
+      expect(result.current.selectedYear).toBe(new Date().getFullYear());
+      expect(result.current.selectedRotation).toBe('all');
+      expect(result.current.selectedRotationId).toBeNull();
+      expect(result.current.shouldAutoSelectCurrentRotation).toBe(false);
+    });
+
+    it('keeps an unknown identifier unresolved while the rotation list is loading', () => {
+      const { result } = renderFiltersWith('tab=generate&rotationId=unknown', undefined);
+
+      expect(result.current.selectedRotationId).toBeNull();
+    });
+
+    it('resolves a known identifier only after its rotation list arrives', () => {
+      const { result, rerender } = renderFiltersWith(
+        'tab=generate&year=2025&rotationId=r1',
+        undefined
+      );
+
+      expect(result.current.selectedRotationId).toBeNull();
+
+      rerender({ list: LOADED });
+
+      expect(result.current.selectedRotationId).toBe(ROTATION_ID);
+    });
+
+    it('treats an identifier missing from the loaded list as no selected rotation', () => {
+      const { result } = renderFilters('tab=generate&rotationId=unknown');
+
+      expect(result.current.selectedRotationId).toBeNull();
+    });
+
+    it('treats an empty loaded list as no selected rotation', () => {
+      const { result } = renderFiltersWith('tab=generate&rotationId=r1', []);
+
+      expect(result.current.selectedRotationId).toBeNull();
+    });
+
+    it('keeps a valid explicit year that differs from the linked rotation year', () => {
+      const { result } = renderFilters('tab=generate&year=2023&rotationId=r1');
+
+      expect(result.current.selectedYear).toBe(2023);
+      expect(result.current.selectedRotationId).toBe(ROTATION_ID);
+    });
+
+    it('keeps the linked rotation year when it lies outside the picker window', () => {
+      const OLD_ROTATION: Rotation = {
+        ...ROTATION_R1,
+        _id: 'r2' as Id<'rotations'>,
+        rotationYear: 2020,
+      };
+      const { result } = renderFiltersWith('tab=generate&year=2020&rotationId=r2', [
+        ROTATION_R1,
+        OLD_ROTATION,
+      ]);
+
+      expect(result.current.selectedYear).toBe(2020);
+    });
+  });
+
+  describe('form Back round trip', () => {
+    it.each([
+      ['Browse Archived', 'tab=browse&formStatus=archived&year=2025&rotation=2&rotationId=r1'],
+      ['Generate Active', 'tab=generate&formStatus=active&year=2025&rotation=2&rotationId=r1'],
+    ])('restores the same tabs, year, rotation, and identifier for %s', (_label, query) => {
+      const { result, rerender } = renderFilters(query);
+
+      const formHref = result.current.getFormHref('f9' as Id<'reviewForms'>);
+      const formUrl = new URL(formHref, ORIGIN);
+      const backHref = resolveReviewReturnTo(
+        formUrl.searchParams.get('returnTo'),
+        formUrl.searchParams
+      );
+      setUrl(new URL(backHref, ORIGIN).search.slice(1));
+      rerender({ list: LOADED });
+
+      expect(result.current.tab).toBe(new URLSearchParams(query).get('tab'));
+      expect(result.current.formStatus).toBe(new URLSearchParams(query).get('formStatus'));
+      expect(result.current.selectedYear).toBe(2025);
+      expect(result.current.selectedRotation).toBe('2');
+      expect(result.current.selectedRotationId).toBe(ROTATION_ID);
     });
   });
 
@@ -251,7 +388,7 @@ describe('useReviewManagementFilters', () => {
       const { result, rerender } = renderFilters(BROWSE_ARCHIVED);
 
       setUrl('tab=generate&year=2023');
-      rerender();
+      rerender({ list: LOADED });
 
       expect(result.current.tab).toBe('generate');
       expect(result.current.formStatus).toBe('active');

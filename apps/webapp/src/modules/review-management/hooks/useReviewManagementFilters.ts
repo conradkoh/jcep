@@ -9,13 +9,16 @@ import {
   REVIEW_MANAGEMENT_PATH,
   type ReviewFormHref,
   type ReviewManagementFormStatus,
+  type ReviewManagementStateKey,
   type ReviewManagementTab,
+  readReviewManagementRotation,
   readReviewManagementTabs,
+  readReviewManagementYear,
 } from '@/modules/review/utils/reviewNavigation';
+import type { Rotation } from '@/modules/rotations/types';
 
-type ManagementUrlKey = 'tab' | 'formStatus' | 'year' | 'rotation' | 'rotationId';
 /** A `null` value deletes the key from the URL. A missing key keeps its current value. */
-type ManagementUrlChange = Partial<Record<ManagementUrlKey, string | null>>;
+type ManagementUrlChange = Partial<Record<ReviewManagementStateKey, string | null>>;
 type RouteParams = Pick<URLSearchParams, 'get' | 'has'>;
 
 function isReviewManagementTab(value: unknown): value is ReviewManagementTab {
@@ -36,24 +39,21 @@ function hasNoRotationFilter(params: RouteParams): boolean {
   return !params.has('year') && !params.has('rotation') && !params.has('rotationId');
 }
 
-/** Reads the year. A missing or empty year defaults to the current year. */
-function readYear(params: RouteParams): number {
-  return Number.parseInt(params.get('year') || String(new Date().getFullYear()));
-}
-
-/** Reads the rotation identifier. An empty value means no identifier. */
-function readRotationId(params: RouteParams): Id<'rotations'> | null {
-  const value = params.get('rotationId');
-  return value ? (value as Id<'rotations'>) : null;
-}
-
-/** Reads the route state. Automatic rotation selection runs only on a bare Generate route. */
-function readRouteFilters(params: RouteParams) {
+/** Reads route state. Generate can auto-select when the URL has no rotation filter keys. */
+// fallow-ignore-next-line complexity
+function readRouteFilters(params: RouteParams, rotations: readonly Rotation[] | undefined) {
   const { tab, formStatus } = readReviewManagementTabs(params);
+  const rotationId = params.get('rotationId');
+  const selectedRotationMeta = rotations?.find((rotation) => rotation._id === rotationId);
   return {
-    selectedYear: readYear(params),
-    selectedRotation: params.get('rotation') || 'all',
-    selectedRotationId: readRotationId(params),
+    selectedYear: readReviewManagementYear(
+      params.get('year'),
+      new Date().getFullYear(),
+      selectedRotationMeta?.rotationYear
+    ),
+    selectedRotation: readReviewManagementRotation(params.get('rotation')),
+    selectedRotationId: selectedRotationMeta?._id ?? null,
+    selectedRotationMeta,
     tab,
     formStatus,
     shouldAutoSelectCurrentRotation: tab === 'generate' && hasNoRotationFilter(params),
@@ -85,11 +85,13 @@ function buildManagementUrl(
  * Owns the Review Management route state.
  * The URL is the only source of truth for the tabs, the year, the rotation, and the rotation identifier.
  * Every write keeps both tab keys in the URL.
+ *
+ * @param rotations - The loaded rotation list, used to resolve the rotation identifier
  */
-export function useReviewManagementFilters() {
+export function useReviewManagementFilters(rotations: readonly Rotation[] | undefined) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const route = readRouteFilters(searchParams);
+  const route = readRouteFilters(searchParams, rotations);
   const { selectedYear, selectedRotation, tab, formStatus } = route;
 
   /** Form links from this page return here with the same tabs and filters. */
