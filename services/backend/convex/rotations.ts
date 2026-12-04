@@ -3,12 +3,19 @@ import { v } from 'convex/values';
 import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import { mutation, query } from './_generated/server';
+import type { Doc, Id } from './_generated/dataModel';
+import { type MutationCtx, mutation, query } from './_generated/server';
 import { resolveRotationLinkForCreate } from './reviewForms';
 import { ROTATIONS_MANAGE_PERMISSION, requireAuthenticatedPermission } from '../application/auth';
 import type { Page, RotationMetadata } from '../application/referenceOperatorContracts';
 import { paginateReferencePage } from './utils/referencePagination';
-import { invalidReferenceInput } from './utils/referenceWrites';
+import {
+  invalidReferenceInput,
+  referenceConflict,
+  referenceInUse,
+  referenceRowNotFound,
+  requireNonblankName,
+} from './utils/referenceWrites';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
 const ageGroupValidator = v.union(
@@ -20,6 +27,10 @@ const ageGroupValidator = v.union(
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
+/** Shown when an application holds more than one membership and the target has no row yet. */
+const MULTIPLE_MEMBERSHIPS_MESSAGE =
+  'Application is on more than one rotation. Remove the intended assignment by participant ID, then try again.';
+
 async function requireRotationsManage(
   ctx: Parameters<typeof getAuthUser>[0],
   args: { sessionId: SessionId }
@@ -29,6 +40,89 @@ async function requireRotationsManage(
     unauthorizedMessage: 'Admin only',
   });
   return user;
+}
+
+/**
+ * Delete one roster row and clear its link from review forms first, in the same mutation.
+ * The forms stay. Archived forms are included. Only the participant link is cleared.
+ * Both supported form link writers set `rotationId`, so the rotation index finds every linked form.
+ */
+async function deleteParticipant(
+  ctx: MutationCtx,
+  participant: Pick<Doc<'rotationParticipants'>, '_id' | 'rotationId'>
+): Promise<void> {
+  const linkedForms = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_rotation', (q) => q.eq('rotationId', participant.rotationId))
+    .filter((q) => q.eq(q.field('rotationParticipantId'), participant._id))
+    .collect();
+  for (const form of linkedForms) {
+    await ctx.db.patch('reviewForms', form._id, { rotationParticipantId: undefined });
+  }
+  await ctx.db.delete('rotationParticipants', participant._id);
+}
+
+/**
+ * Put an application on a rotation and return the roster row id.
+ * - A row already on the rotation keeps its id and takes the requested age group.
+ * - One other membership moves to the rotation. Its link cleanup runs first.
+ * - Two or more other memberships are ambiguous, so the move is refused with CONFLICT.
+ *   The operator removes the intended source by participant ID instead.
+ */
+async function placeApplicantOnRotation(
+  ctx: MutationCtx,
+  args: {
+    application: Doc<'jcepApplications'>;
+    rotationId: Id<'rotations'>;
+    ageGroup: Doc<'rotationParticipants'>['ageGroup'];
+    addedBy: Id<'users'>;
+  }
+): Promise<Id<'rotationParticipants'>> {
+  const { application, rotationId, ageGroup, addedBy } = args;
+  const onRotation = await ctx.db
+    .query('rotationParticipants')
+    .withIndex('by_rotation_and_application', (q) =>
+      q.eq('rotationId', rotationId).eq('applicationId', application._id)
+    )
+    .first();
+  if (onRotation) {
+    if (onRotation.ageGroup !== ageGroup) {
+      await ctx.db.patch('rotationParticipants', onRotation._id, { ageGroup });
+    }
+    return onRotation._id;
+  }
+
+  await clearSingleMembership(ctx, application._id);
+  return ctx.db.insert('rotationParticipants', {
+    rotationId,
+    applicationId: application._id,
+    fullName: application.fullName,
+    ageGroup,
+    addedAt: Date.now(),
+    addedBy,
+  });
+}
+
+/**
+ * Remove the one membership that a move starts from. Reads at most two rows, so the query stays
+ * bounded. Two memberships are ambiguous, and the move is refused before any write.
+ */
+async function clearSingleMembership(ctx: MutationCtx, applicationId: Id<'jcepApplications'>) {
+  const memberships = await ctx.db
+    .query('rotationParticipants')
+    .withIndex('by_application', (q) => q.eq('applicationId', applicationId))
+    .take(2);
+  if (memberships.length > 1) throw referenceConflict(MULTIPLE_MEMBERSHIPS_MESSAGE);
+  for (const membership of memberships) {
+    await deleteParticipant(ctx, membership);
+  }
+}
+
+/** Normalize a rotation id for an operator write. A malformed id is refused as invalid input. */
+function requireRotationId(ctx: MutationCtx, id: string): Id<'rotations'> {
+  const rotationId = ctx.db.normalizeId('rotations', id);
+  if (rotationId === null) throw invalidReferenceInput('Invalid rotation ID');
+  return rotationId;
 }
 
 export const listRotations = query({
@@ -137,9 +231,14 @@ export const createRotation = mutation({
     label: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireRotationsManage(ctx, args);
-    if (args.rotationQuarter < 1 || args.rotationQuarter > 4) {
-      throw new Error('rotationQuarter must be between 1 and 4');
+    const user = await requireRotationsManage(ctx, args);
+    requireYear(args.rotationYear);
+    if (
+      !Number.isInteger(args.rotationQuarter) ||
+      args.rotationQuarter < 1 ||
+      args.rotationQuarter > 4
+    ) {
+      throw invalidReferenceInput('rotationQuarter must be between 1 and 4');
     }
     const existing = await ctx.db
       .query('rotations')
@@ -148,7 +247,7 @@ export const createRotation = mutation({
       )
       .first();
     if (existing) {
-      throw new Error('Rotation already exists for this year and rotation number');
+      throw referenceConflict('Rotation already exists for this year and rotation number');
     }
     const rotationId = await ctx.db.insert('rotations', {
       rotationYear: args.rotationYear,
@@ -156,7 +255,7 @@ export const createRotation = mutation({
       evaluationDate: args.evaluationDate,
       label: args.label,
       createdAt: Date.now(),
-      createdBy: (await requireRotationsManage(ctx, args))._id,
+      createdBy: user._id,
     });
     return { rotationId };
   },
@@ -180,6 +279,40 @@ export const updateRotation = mutation({
   },
 });
 
+/**
+ * Operator update of a rotation. Omitted fields keep their stored values.
+ * A null label clears it. Unlike the legacy `updateRotation`, this never clears a field by omission.
+ */
+export const updateForOperator = mutation({
+  args: {
+    ...SessionIdArg,
+    rotationId: v.string(),
+    evaluationDate: v.optional(v.number()),
+    label: v.optional(v.union(v.string(), v.null())),
+  },
+  handler: async (ctx, args): Promise<{ rotationId: Id<'rotations'> }> => {
+    await requireRotationsManage(ctx, args);
+    if (args.evaluationDate === undefined && args.label === undefined) {
+      throw invalidReferenceInput('At least one field must be provided');
+    }
+    if (args.evaluationDate !== undefined && !Number.isInteger(args.evaluationDate)) {
+      throw invalidReferenceInput('Invalid evaluation date');
+    }
+
+    const rotationId = requireRotationId(ctx, args.rotationId);
+    const rotation = await ctx.db.get('rotations', rotationId);
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
+
+    const patch: Partial<Doc<'rotations'>> = {};
+    if (args.evaluationDate !== undefined) patch.evaluationDate = args.evaluationDate;
+    if (args.label !== undefined) {
+      patch.label = args.label === null ? undefined : requireNonblankName(args.label, 'Label');
+    }
+    await ctx.db.patch('rotations', rotationId, patch);
+    return { rotationId };
+  },
+});
+
 export const deleteRotation = mutation({
   args: {
     ...SessionIdArg,
@@ -188,13 +321,26 @@ export const deleteRotation = mutation({
   handler: async (ctx, args) => {
     await requireRotationsManage(ctx, args);
     const rotation = await ctx.db.get('rotations', args.rotationId);
-    if (!rotation) throw new Error('Rotation not found');
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
     const participants = await ctx.db
       .query('rotationParticipants')
       .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
       .collect();
     if (participants.length > 0) {
-      throw new Error('Cannot delete rotation with participants. Remove all participants first.');
+      throw referenceInUse(
+        'Cannot delete rotation with participants. Remove all participants first.'
+      );
+    }
+    // Forms keep their year and slot. Only the rotation link is cleared.
+    const linkedForms = await ctx.db
+      .query('reviewForms')
+      .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
+      .collect();
+    for (const form of linkedForms) {
+      await ctx.db.patch('reviewForms', form._id, {
+        rotationId: undefined,
+        rotationParticipantId: undefined,
+      });
     }
     await ctx.db.delete('rotations', args.rotationId);
   },
@@ -249,11 +395,11 @@ export const addParticipant = mutation({
   handler: async (ctx, args) => {
     const user = await requireRotationsManage(ctx, args);
     const rotation = await ctx.db.get('rotations', args.rotationId);
-    if (!rotation) throw new Error('Rotation not found');
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
     const application = await ctx.db.get('jcepApplications', args.applicationId);
-    if (!application) throw new Error('Application not found');
+    if (!application) throw referenceRowNotFound('Application not found');
     if (application.archivedAt != null) {
-      throw new Error('Cannot add archived application to rotation');
+      throw invalidReferenceInput('Cannot add archived application to rotation');
     }
     const existing = await ctx.db
       .query('rotationParticipants')
@@ -262,7 +408,7 @@ export const addParticipant = mutation({
       )
       .first();
     if (existing) {
-      throw new Error('Participant already exists on this rotation');
+      throw referenceConflict('Participant already exists on this rotation');
     }
     const participantId = await ctx.db.insert('rotationParticipants', {
       rotationId: args.rotationId,
@@ -284,8 +430,38 @@ export const removeParticipant = mutation({
   handler: async (ctx, args) => {
     await requireRotationsManage(ctx, args);
     const participant = await ctx.db.get('rotationParticipants', args.participantId);
-    if (!participant) throw new Error('Participant not found');
-    await ctx.db.delete('rotationParticipants', args.participantId);
+    if (!participant) throw referenceRowNotFound('Participant not found');
+    await deleteParticipant(ctx, participant);
+  },
+});
+
+/**
+ * Operator roster read. Returns only the requested rotation's rows, ordered by name and then id.
+ * Returns null for a malformed or missing rotation id.
+ */
+export const listParticipantsForOperator = query({
+  args: {
+    ...SessionIdArg,
+    id: v.string(),
+  },
+  handler: async (ctx, args) => {
+    await requireRotationsManage(ctx, args);
+    const rotationId = ctx.db.normalizeId('rotations', args.id);
+    if (rotationId === null) return null;
+    const rotation = await ctx.db.get('rotations', rotationId);
+    if (!rotation) return null;
+    const rows = await ctx.db
+      .query('rotationParticipants')
+      .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
+      .collect();
+    return rows
+      .sort((a, b) => a.fullName.localeCompare(b.fullName) || a._id.localeCompare(b._id))
+      .map((row) => ({
+        id: row._id,
+        applicationId: row.applicationId,
+        fullName: row.fullName,
+        ageGroup: row.ageGroup,
+      }));
   },
 });
 
@@ -345,48 +521,30 @@ export const setApplicantAssignment = mutation({
   handler: async (ctx, args) => {
     const user = await requireRotationsManage(ctx, args);
     const application = await ctx.db.get('jcepApplications', args.applicationId);
-    if (!application) throw new Error('Application not found');
+    if (!application) throw referenceRowNotFound('Application not found');
     if (application.archivedAt != null) {
-      throw new Error('Cannot assign archived application');
+      throw invalidReferenceInput('Cannot assign archived application');
     }
 
-    const existing = await ctx.db
-      .query('rotationParticipants')
-      .withIndex('by_application', (q) => q.eq('applicationId', args.applicationId))
-      .first();
-
-    // Unassign
+    // Unassign removes the first membership only. This matches the legacy behaviour.
     if (args.rotationId === null) {
+      const existing = await ctx.db
+        .query('rotationParticipants')
+        .withIndex('by_application', (q) => q.eq('applicationId', args.applicationId))
+        .first();
       if (existing) {
-        await ctx.db.delete('rotationParticipants', existing._id);
+        await deleteParticipant(ctx, existing);
       }
       return { participantId: null };
     }
 
     const rotation = await ctx.db.get('rotations', args.rotationId);
-    if (!rotation) throw new Error('Rotation not found');
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
 
-    const ageGroup = args.ageGroup ?? application.ageGroupChoice1;
-
-    // Already on this rotation — update age group if changed
-    if (existing && existing.rotationId === args.rotationId) {
-      if (existing.ageGroup !== ageGroup) {
-        await ctx.db.patch('rotationParticipants', existing._id, { ageGroup });
-      }
-      return { participantId: existing._id };
-    }
-
-    // Move from another rotation — remove old first
-    if (existing) {
-      await ctx.db.delete('rotationParticipants', existing._id);
-    }
-
-    const participantId = await ctx.db.insert('rotationParticipants', {
+    const participantId = await placeApplicantOnRotation(ctx, {
+      application,
       rotationId: args.rotationId,
-      applicationId: args.applicationId,
-      fullName: application.fullName,
-      ageGroup,
-      addedAt: Date.now(),
+      ageGroup: args.ageGroup ?? application.ageGroupChoice1,
       addedBy: user._id,
     });
     return { participantId };
@@ -403,54 +561,32 @@ export const setRotationParticipantAgeGroup = mutation({
   handler: async (ctx, args) => {
     const user = await requireRotationsManage(ctx, args);
     const rotation = await ctx.db.get('rotations', args.rotationId);
-    if (!rotation) throw new Error('Rotation not found');
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
 
     const application = await ctx.db.get('jcepApplications', args.applicationId);
-    if (!application) throw new Error('Application not found');
+    if (!application) throw referenceRowNotFound('Application not found');
     if (application.archivedAt != null) {
-      throw new Error('Cannot assign archived application');
+      throw invalidReferenceInput('Cannot assign archived application');
     }
-
-    const existingOnRotation = await ctx.db
-      .query('rotationParticipants')
-      .withIndex('by_rotation_and_application', (q) =>
-        q.eq('rotationId', args.rotationId).eq('applicationId', args.applicationId)
-      )
-      .first();
 
     // Unassign from this rotation only
     if (args.ageGroup === null) {
+      const existingOnRotation = await ctx.db
+        .query('rotationParticipants')
+        .withIndex('by_rotation_and_application', (q) =>
+          q.eq('rotationId', args.rotationId).eq('applicationId', args.applicationId)
+        )
+        .first();
       if (existingOnRotation) {
-        await ctx.db.delete('rotationParticipants', existingOnRotation._id);
+        await deleteParticipant(ctx, existingOnRotation);
       }
       return { participantId: null };
     }
 
-    // Already on this rotation — update age group if changed
-    if (existingOnRotation) {
-      if (existingOnRotation.ageGroup !== args.ageGroup) {
-        await ctx.db.patch('rotationParticipants', existingOnRotation._id, {
-          ageGroup: args.ageGroup,
-        });
-      }
-      return { participantId: existingOnRotation._id };
-    }
-
-    // On a different rotation — move
-    const existingAnywhere = await ctx.db
-      .query('rotationParticipants')
-      .withIndex('by_application', (q) => q.eq('applicationId', args.applicationId))
-      .first();
-    if (existingAnywhere) {
-      await ctx.db.delete('rotationParticipants', existingAnywhere._id);
-    }
-
-    const participantId = await ctx.db.insert('rotationParticipants', {
+    const participantId = await placeApplicantOnRotation(ctx, {
+      application,
       rotationId: args.rotationId,
-      applicationId: args.applicationId,
-      fullName: application.fullName,
       ageGroup: args.ageGroup,
-      addedAt: Date.now(),
       addedBy: user._id,
     });
     return { participantId };
@@ -545,25 +681,29 @@ export const linkReviewFormToParticipant = mutation({
     await requireRotationsManage(ctx, args);
 
     const form = await ctx.db.get('reviewForms', args.formId);
-    if (!form) throw new Error('Review form not found');
-    if (form.archivedAt != null) throw new Error('Cannot link archived form');
+    if (!form) throw referenceRowNotFound('Review form not found');
+    if (form.archivedAt != null) throw invalidReferenceInput('Cannot link archived form');
 
     const participant = await ctx.db.get('rotationParticipants', args.participantId);
-    if (!participant) throw new Error('Participant not found');
+    if (!participant) throw referenceRowNotFound('Participant not found');
 
     const rotation = await ctx.db.get('rotations', participant.rotationId);
-    if (!rotation) throw new Error('Rotation not found');
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
 
     if (form.rotationYear !== rotation.rotationYear) {
-      throw new Error('Form year does not match participant rotation year');
+      throw invalidReferenceInput('Form year does not match participant rotation year');
     }
     if (form.rotationNumber !== rotation.rotationQuarter) {
-      throw new Error('Form rotation number does not match participant rotation');
+      throw invalidReferenceInput('Form rotation number does not match participant rotation');
     }
 
-    // Reject if form already linked to a different participant
-    if (form.rotationParticipantId != null && form.rotationParticipantId !== args.participantId) {
-      throw new Error('Form is already linked to another participant');
+    // A link to a deleted participant is stale. Only a link to a live participant blocks the move.
+    if (
+      form.rotationParticipantId != null &&
+      form.rotationParticipantId !== args.participantId &&
+      (await ctx.db.get('rotationParticipants', form.rotationParticipantId))
+    ) {
+      throw referenceConflict('Form is already linked to another participant');
     }
 
     // Canonical duplicate check: participant must not have another active linked form
