@@ -50,6 +50,8 @@ export function applicationsState(
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications,
+    candidates: [],
+    referenceWritesEnabled: true,
     unknownSessionReason: 'session_not_found',
     ...overrides,
   };

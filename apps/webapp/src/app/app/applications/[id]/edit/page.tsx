@@ -3,7 +3,7 @@
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useSessionMutation, useSessionQuery } from 'convex-helpers/react/sessions';
-import { ArrowLeft, Loader2, Shield } from 'lucide-react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use, useEffect, useState } from 'react';
@@ -12,13 +12,19 @@ import { toast } from 'sonner';
 import { APPLICATIONS_MANAGE_PERMISSION, useHasPermission } from '@/application/auth';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Textarea } from '@/components/ui/textarea';
 import { RequireLogin } from '@/modules/auth/RequireLogin';
-
-type AgeGroup = 'RK' | 'DR' | 'AR' | 'ER';
+import {
+  ContactNumberField,
+  FullNameField,
+  ServingPreferencesSection,
+} from '@/modules/jcep/components/ApplicationFormFields';
+import {
+  ApplicationAccessDenied,
+  ApplicationLoadingCard,
+  ApplicationNotFoundCard,
+} from '@/modules/jcep/components/ApplicationStateCards';
+import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroup } from '@/modules/jcep/types';
 
 interface FormData {
   fullName: string;
@@ -29,16 +35,10 @@ interface FormData {
   reasonForChoice2: string;
 }
 
-const AGE_GROUPS: { value: AgeGroup; label: string; description: string }[] = [
-  { value: 'RK', label: 'RK', description: 'Rangers Kids' },
-  { value: 'DR', label: 'DR', description: 'Discovery Rangers' },
-  { value: 'AR', label: 'AR', description: 'Adventure Rangers' },
-  { value: 'ER', label: 'ER', description: 'Expedition Rangers' },
-];
-
 function ApplicationEditContent({ applicationId }: { applicationId: Id<'jcepApplications'> }) {
   const router = useRouter();
   const isAdmin = useHasPermission(APPLICATIONS_MANAGE_PERMISSION);
+  const ageGroups = useAgeGroupOptions(isAdmin);
 
   const application = useSessionQuery(
     api.jcepApplications.getApplication,
@@ -128,50 +128,24 @@ function ApplicationEditContent({ applicationId }: { applicationId: Id<'jcepAppl
 
   // Non-admin users see access denied
   if (!isAdmin) {
-    return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto">
-          <Card className="p-8">
-            <div className="flex flex-col items-center justify-center space-y-4 text-center">
-              <Shield className="h-12 w-12 text-muted-foreground" />
-              <h1 className="text-2xl font-bold text-foreground">Access Denied</h1>
-              <p className="text-muted-foreground">
-                Only system administrators can edit JCEP applications.
-              </p>
-              <Link href="/app" className={buttonVariants({ variant: 'outline' })}>
-                Back to Dashboard
-              </Link>
-            </div>
-          </Card>
-        </div>
-      </div>
-    );
+    return <ApplicationAccessDenied action="edit" />;
   }
 
   if (application === undefined) {
+    return <ApplicationLoadingCard />;
+  }
+
+  if (application === null) {
+    return <ApplicationNotFoundCard />;
+  }
+
+  if (!ageGroups.isReady) {
     return (
       <div className="container mx-auto px-4 py-8">
         <div className="max-w-4xl mx-auto">
           <Card className="p-8">
             <div className="text-center">
-              <p className="text-muted-foreground">Loading application...</p>
-            </div>
-          </Card>
-        </div>
-      </div>
-    );
-  }
-
-  if (application === null) {
-    return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto">
-          <Card className="p-8">
-            <div className="text-center space-y-4">
-              <p className="text-muted-foreground">Application not found.</p>
-              <Link href="/app/applications" className={buttonVariants({ variant: 'outline' })}>
-                Back to Applications
-              </Link>
+              <p className="text-muted-foreground">{ageGroups.error ?? 'Loading application...'}</p>
             </div>
           </Card>
         </div>
@@ -204,39 +178,18 @@ function ApplicationEditContent({ applicationId }: { applicationId: Id<'jcepAppl
             <Card className="p-6">
               <h2 className="text-xl font-semibold text-foreground mb-4">Personal Information</h2>
               <div className="space-y-4">
-                <div>
-                  <Label htmlFor="fullName">
-                    Full Name <span className="text-red-600 dark:text-red-400">*</span>
-                  </Label>
-                  <Input
-                    id="fullName"
-                    value={formData.fullName}
-                    onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-                    placeholder="Enter full name"
-                    className="mt-1"
-                  />
-                  {errors.fullName && (
-                    <p className="text-sm text-red-600 dark:text-red-400 mt-1">{errors.fullName}</p>
-                  )}
-                </div>
-
-                <div>
-                  <Label htmlFor="contactNumber">
-                    Contact Number <span className="text-red-600 dark:text-red-400">*</span>
-                  </Label>
-                  <Input
-                    id="contactNumber"
-                    value={formData.contactNumber}
-                    onChange={(e) => setFormData({ ...formData, contactNumber: e.target.value })}
-                    placeholder="Enter contact number"
-                    className="mt-1"
-                  />
-                  {errors.contactNumber && (
-                    <p className="text-sm text-red-600 dark:text-red-400 mt-1">
-                      {errors.contactNumber}
-                    </p>
-                  )}
-                </div>
+                <FullNameField
+                  value={formData.fullName}
+                  onChange={(fullName) => setFormData({ ...formData, fullName })}
+                  placeholder="Enter full name"
+                  error={errors.fullName}
+                />
+                <ContactNumberField
+                  value={formData.contactNumber}
+                  onChange={(contactNumber) => setFormData({ ...formData, contactNumber })}
+                  placeholder="Enter contact number"
+                  error={errors.contactNumber}
+                />
               </div>
             </Card>
 
@@ -244,108 +197,14 @@ function ApplicationEditContent({ applicationId }: { applicationId: Id<'jcepAppl
             <Card className="p-6">
               <h2 className="text-xl font-semibold text-foreground mb-4">Serving Preferences</h2>
 
-              <div className="space-y-6">
-                <div>
-                  <Label>
-                    Age Group Choice 1 <span className="text-red-600 dark:text-red-400">*</span>
-                  </Label>
-                  <RadioGroup
-                    value={formData.ageGroupChoice1}
-                    onValueChange={(value) =>
-                      setFormData({ ...formData, ageGroupChoice1: value as AgeGroup })
-                    }
-                    className="mt-2 space-y-3"
-                  >
-                    {AGE_GROUPS.map((group) => (
-                      <div key={group.value} className="flex items-center space-x-2">
-                        <RadioGroupItem value={group.value} id={`choice1-${group.value}`} />
-                        <Label
-                          htmlFor={`choice1-${group.value}`}
-                          className="font-normal cursor-pointer"
-                        >
-                          {group.label} - {group.description}
-                        </Label>
-                      </div>
-                    ))}
-                  </RadioGroup>
-                  {errors.ageGroupChoice1 && (
-                    <p className="text-sm text-red-600 dark:text-red-400 mt-2">
-                      {errors.ageGroupChoice1}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <Label htmlFor="reasonForChoice1">
-                    Reason for Choice 1 <span className="text-red-600 dark:text-red-400">*</span>
-                  </Label>
-                  <Textarea
-                    id="reasonForChoice1"
-                    value={formData.reasonForChoice1}
-                    onChange={(e) => setFormData({ ...formData, reasonForChoice1: e.target.value })}
-                    placeholder="Please explain why this age group was chosen..."
-                    className="mt-1"
-                    rows={4}
-                  />
-                  {errors.reasonForChoice1 && (
-                    <p className="text-sm text-red-600 dark:text-red-400 mt-1">
-                      {errors.reasonForChoice1}
-                    </p>
-                  )}
-                </div>
-
-                <div className="border-t pt-4">
-                  <Label>Age Group Choice 2 (Optional)</Label>
-                  <RadioGroup
-                    value={formData.ageGroupChoice2}
-                    onValueChange={(value) =>
-                      setFormData({ ...formData, ageGroupChoice2: value as AgeGroup })
-                    }
-                    className="mt-2 space-y-3"
-                  >
-                    <div className="flex items-center space-x-2">
-                      <RadioGroupItem value="" id="choice2-none" />
-                      <Label htmlFor="choice2-none" className="font-normal cursor-pointer">
-                        No second choice
-                      </Label>
-                    </div>
-                    {AGE_GROUPS.map((group) => (
-                      <div key={group.value} className="flex items-center space-x-2">
-                        <RadioGroupItem value={group.value} id={`choice2-${group.value}`} />
-                        <Label
-                          htmlFor={`choice2-${group.value}`}
-                          className="font-normal cursor-pointer"
-                        >
-                          {group.label} - {group.description}
-                        </Label>
-                      </div>
-                    ))}
-                  </RadioGroup>
-                </div>
-
-                {formData.ageGroupChoice2 && (
-                  <div>
-                    <Label htmlFor="reasonForChoice2">
-                      Reason for Choice 2 <span className="text-red-600 dark:text-red-400">*</span>
-                    </Label>
-                    <Textarea
-                      id="reasonForChoice2"
-                      value={formData.reasonForChoice2}
-                      onChange={(e) =>
-                        setFormData({ ...formData, reasonForChoice2: e.target.value })
-                      }
-                      placeholder="Please explain why this age group was chosen..."
-                      className="mt-1"
-                      rows={4}
-                    />
-                    {errors.reasonForChoice2 && (
-                      <p className="text-sm text-red-600 dark:text-red-400 mt-1">
-                        {errors.reasonForChoice2}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
+              <ServingPreferencesSection
+                options={ageGroups.options}
+                value={formData}
+                onChange={(patch) => setFormData({ ...formData, ...patch })}
+                errors={errors}
+                reasonPlaceholder="Please explain why this age group was chosen..."
+                includeNoSecondChoice
+              />
             </Card>
 
             {/* Action Buttons */}

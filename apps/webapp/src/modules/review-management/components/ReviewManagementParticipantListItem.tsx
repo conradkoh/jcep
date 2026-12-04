@@ -14,7 +14,8 @@ import {
   DataListItemHeader,
 } from '@/components/ui/data-list';
 import { cn } from '@/lib/utils';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 import {
   ReviewFormBuddyProgressBadge,
   ReviewFormJCProgressBadge,
@@ -27,12 +28,14 @@ export interface ReviewManagementParticipantListItemProps {
   participant: RotationParticipant;
   form: ReviewForm | undefined;
   onGenerate: (participant: RotationParticipant) => void;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 export function ReviewManagementParticipantListItem({
   participant,
   form,
   onGenerate,
+  ageGroupOptions,
 }: ReviewManagementParticipantListItemProps) {
   return (
     <DataListItem>
@@ -48,10 +51,12 @@ export function ReviewManagementParticipantListItem({
       <DataListField label="Buddy">
         {form ? form.buddyName : <span className="text-muted-foreground">&mdash;</span>}
       </DataListField>
-      <DataListField label="Age Group">{getAgeGroupLabel(participant.ageGroup)}</DataListField>
+      <DataListField label="Age Group">
+        {getAgeGroupLabel(ageGroupOptions, participant.ageGroup)}
+      </DataListField>
       <DataListField label="Next Rotation Preference">
         {form?.nextRotationPreference ? (
-          getAgeGroupLabel(form.nextRotationPreference)
+          getAgeGroupLabel(ageGroupOptions, form.nextRotationPreference)
         ) : (
           <span className="text-muted-foreground">{form ? 'Pending' : <>&mdash;</>}</span>
         )}

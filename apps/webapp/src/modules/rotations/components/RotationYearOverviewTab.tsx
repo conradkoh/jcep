@@ -9,6 +9,7 @@ import { UnmatchedReviewFormsPanel } from './UnmatchedReviewFormsPanel';
 
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { ReviewYearSelect } from '@/modules/review/components/ReviewYearSelect';
 
 interface RotationYearOverviewTabProps {
@@ -21,6 +22,7 @@ interface RotationYearOverviewTabProps {
  * preferences, plus unmatched review forms. Year select options derive from
  * the rotations list so years without any rotations are still reachable.
  */
+// fallow-ignore-next-line complexity
 export function RotationYearOverviewTab({ isAdmin, rotations }: RotationYearOverviewTabProps) {
   const currentYear = new Date().getFullYear();
   const [selectedYear, setSelectedYear] = useState(currentYear);
@@ -32,6 +34,7 @@ export function RotationYearOverviewTab({ isAdmin, rotations }: RotationYearOver
   }, [rotations, currentYear]);
 
   const { data: overview, isLoading } = useRotationYearOverview(selectedYear, isAdmin);
+  const ageGroups = useAgeGroupOptions();
 
   return (
     <div className="space-y-6">
@@ -46,12 +49,16 @@ export function RotationYearOverviewTab({ isAdmin, rotations }: RotationYearOver
         </CardContent>
       </Card>
 
-      {isLoading || !overview ? (
+      {isLoading || !overview || ageGroups.isLoading ? (
         <Skeleton className="h-64 w-full" />
+      ) : ageGroups.error !== null ? (
+        <Card className="p-8">
+          <p className="text-muted-foreground text-center">{ageGroups.error}</p>
+        </Card>
       ) : (
         <>
-          <RotationYearTable overview={overview} />
-          <UnmatchedReviewFormsPanel overview={overview} />
+          <RotationYearTable overview={overview} ageGroupOptions={ageGroups.options} />
+          <UnmatchedReviewFormsPanel overview={overview} ageGroupOptions={ageGroups.options} />
         </>
       )}
     </div>

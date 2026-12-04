@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { moduleHelp, rootHelp } from './help';
 import { fixtureModule, secondFixtureModule } from '../../tests/support/fixtureModule';
+import { MODULES } from '../modules/index';
 
 describe('rootHelp', () => {
   it('renders the fixed root help byte for byte when no modules are registered', () => {
@@ -16,11 +17,34 @@ describe('rootHelp', () => {
       '  --prod          Target production. Default for reads.',
       '  --dev           Target the dev deployment, with its own stored login.',
       '  --json          Print one JSON line on stdout. Nothing on stderr.',
-      '  --yes           Skip the write confirmation. Archive and unarchive only.',
+      '  --yes           Skip the write confirmation. Any command that writes.',
       '  -h, --help      Show help.',
       '',
       'Run "pnpm jcep <module> --help" for a module\'s commands.',
     ]);
+  });
+
+  it('lists the production reference module after applications and nothing else', () => {
+    expect(MODULES.map((module) => module.name)).toEqual([
+      'auth',
+      'applications',
+      'programme-candidates',
+      'age-groups',
+      'review-questions',
+      'programme-schedule',
+      'programme-content',
+      'rotations',
+      'reference-contracts',
+    ]);
+    const lines = rootHelp(MODULES);
+    const applicationsIndex = lines.indexOf(
+      '  applications    List, show, count, archive, and unarchive applications.'
+    );
+    expect(lines[applicationsIndex + 1]).toBe(
+      '  programme-candidates List, show, create, update, and delete candidates.'
+    );
+    // Every module line stays inside the 80-column budget this suite enforces.
+    expect(lines.every((line) => line.length <= 80)).toBe(true);
   });
 
   it('lists registered modules between the intro and the global options', () => {

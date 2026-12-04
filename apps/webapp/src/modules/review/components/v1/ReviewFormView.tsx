@@ -12,6 +12,8 @@ import { useReviewFormAccess } from '../../hooks/useReviewFormAccess';
 import { getSectionAccessRules } from '../../utils/sectionAccessControl';
 import type { AccessLevel } from '../../utils/sectionAccessControl';
 
+import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
+
 interface ReviewFormViewProps {
   formId: Id<'reviewForms'>;
   accessToken?: string | null;
@@ -33,6 +35,8 @@ export function ReviewFormView({ formId, accessToken }: ReviewFormViewProps) {
     updateJCReflection,
     updateJCFeedback,
   } = useReviewFormAccess(formId, accessToken);
+
+  const ageGroups = useAgeGroupOptions();
 
   // Determine access level for section locking
   const accessLevel = useMemo<AccessLevel>(() => {
@@ -104,10 +108,18 @@ export function ReviewFormView({ formId, accessToken }: ReviewFormViewProps) {
     setActiveStep(id);
   };
 
-  if (isLoading) {
+  if (isLoading || ageGroups.isLoading) {
     return (
       <div className="flex items-center justify-center p-8">
         <p className="text-muted-foreground">Loading form...</p>
+      </div>
+    );
+  }
+
+  if (ageGroups.error !== null) {
+    return (
+      <div className="flex items-center justify-center p-8">
+        <p className="text-muted-foreground">{ageGroups.error}</p>
       </div>
     );
   }
@@ -142,6 +154,7 @@ export function ReviewFormView({ formId, accessToken }: ReviewFormViewProps) {
           juniorCommanderName={form.juniorCommanderName}
           ageGroup={form.ageGroup}
           isSubmitted={isSubmitted}
+          ageGroupOptions={ageGroups.options}
         />
 
         <Stepper activeStep={activeStep} steps={steps} onSelectStep={handleStepSelect} />
@@ -160,6 +173,7 @@ export function ReviewFormView({ formId, accessToken }: ReviewFormViewProps) {
           <JCReflectionSection
             form={form}
             canEdit={!isSubmitted && canEditJCReflection}
+            ageGroupOptions={ageGroups.options}
             onUpdate={async (data) => {
               await updateJCReflection({ formId, ...data });
             }}

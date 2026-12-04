@@ -1,9 +1,67 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type * as ConvexReact from 'convex/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { JCReflectionSection } from './JCReflectionSection';
 import type { ReviewForm } from '../../types';
+
+// `AgeGroupSelect` reads the public option catalogue through Convex. This section test does not
+// exercise that query, so stand in at the Convex adapter boundary with a ready catalogue.
+vi.mock('convex/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof ConvexReact>();
+  return {
+    ...actual,
+    useQuery: () => ({
+      ready: true,
+      value: [
+        { code: 'RK', reviewLabel: 'Ranger Kids', applicationDescription: 'Rangers Kids' },
+        {
+          code: 'DR',
+          reviewLabel: 'Discovery Rangers',
+          applicationDescription: 'Discovery Rangers',
+        },
+        {
+          code: 'AR',
+          reviewLabel: 'Adventure Rangers',
+          applicationDescription: 'Adventure Rangers',
+        },
+        {
+          code: 'ER',
+          reviewLabel: 'Expedition Rangers',
+          applicationDescription: 'Expedition Rangers',
+        },
+      ],
+    }),
+  };
+});
+
+/**
+ * Deliberately suffixed: the read-only assertions fail if the section stops reading the
+ * projection prop. `AgeGroupSelect` still reads the catalogue through the Convex mock above.
+ */
+const AGE_GROUP_OPTIONS = [
+  {
+    code: 'RK' as const,
+    reviewLabel: 'Ranger Kids (catalogue)',
+    applicationDescription: 'Rangers Kids',
+  },
+  {
+    code: 'DR' as const,
+    reviewLabel: 'Discovery Rangers (catalogue)',
+    applicationDescription: 'Discovery Rangers',
+  },
+  {
+    code: 'AR' as const,
+    reviewLabel: 'Adventure Rangers (catalogue)',
+    applicationDescription: 'Adventure Rangers',
+  },
+  {
+    code: 'ER' as const,
+    reviewLabel: 'Expedition Rangers (catalogue)',
+    applicationDescription: 'Expedition Rangers',
+  },
+];
 
 const createMockForm = (overrides?: Partial<ReviewForm>): ReviewForm => ({
   // biome-ignore lint/suspicious/noExplicitAny: Test mock requires type assertion
@@ -60,7 +118,14 @@ describe('JCReflectionSection', () => {
         },
       });
 
-      render(<JCReflectionSection form={form} canEdit={true} onUpdate={mockUpdate} />);
+      render(
+        <JCReflectionSection
+          form={form}
+          canEdit={true}
+          onUpdate={mockUpdate}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+        />
+      );
 
       // Click edit button
       const editButton = screen.getByRole('button', { name: /edit/i });
@@ -103,9 +168,16 @@ describe('JCReflectionSection', () => {
         },
       });
 
-      render(<JCReflectionSection form={form} canEdit={false} onUpdate={vi.fn()} />);
+      render(
+        <JCReflectionSection
+          form={form}
+          canEdit={false}
+          onUpdate={vi.fn()}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+        />
+      );
 
-      expect(screen.getByText('Discovery Rangers')).toBeInTheDocument();
+      expect(screen.getByText('Discovery Rangers (catalogue)')).toBeInTheDocument();
     });
 
     it('should not show nextRotationPreference when null', () => {
@@ -114,7 +186,14 @@ describe('JCReflectionSection', () => {
         jcReflection: null,
       });
 
-      render(<JCReflectionSection form={form} canEdit={false} onUpdate={vi.fn()} />);
+      render(
+        <JCReflectionSection
+          form={form}
+          canEdit={false}
+          onUpdate={vi.fn()}
+          ageGroupOptions={AGE_GROUP_OPTIONS}
+        />
+      );
 
       expect(
         screen.queryByText(/Discovery Rangers|Ranger Kids|Adventure Rangers|Expedition Rangers/)

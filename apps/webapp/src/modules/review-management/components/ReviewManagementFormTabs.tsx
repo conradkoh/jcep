@@ -4,12 +4,14 @@ import { Archive } from 'lucide-react';
 import { useState } from 'react';
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 import { AdminReviewListingTable } from '@/modules/review/components/admin/AdminReviewListingTable';
 import type { ReviewForm } from '@/modules/review/types';
 
 interface ReviewManagementFormTabsProps {
   activeForms: ReviewForm[] | undefined;
   archivedForms: ReviewForm[] | undefined;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 /**
@@ -19,6 +21,7 @@ interface ReviewManagementFormTabsProps {
 export function ReviewManagementFormTabs({
   activeForms,
   archivedForms,
+  ageGroupOptions,
 }: ReviewManagementFormTabsProps) {
   const [activeTab, setActiveTab] = useState<'active' | 'archived'>('active');
 
@@ -45,7 +48,12 @@ export function ReviewManagementFormTabs({
       </TabsList>
       <TabsContent value="active" className="mt-4">
         {activeForms && (
-          <AdminReviewListingTable forms={activeForms} onFormDeleted={() => {}} showArchiveAction />
+          <AdminReviewListingTable
+            forms={activeForms}
+            onFormDeleted={() => {}}
+            showArchiveAction
+            ageGroupOptions={ageGroupOptions}
+          />
         )}
       </TabsContent>
       <TabsContent value="archived" className="mt-4">
@@ -54,6 +62,7 @@ export function ReviewManagementFormTabs({
             forms={archivedForms}
             onFormDeleted={() => {}}
             showUnarchiveAction
+            ageGroupOptions={ageGroupOptions}
           />
         )}
       </TabsContent>

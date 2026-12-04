@@ -1,57 +1,27 @@
 # RR Outpost 1 - Junior Commander Exposure Programme 2025 Application
+
 ## Complete Form Specification Document
 
 ---
 
-## **SECTION 1 OF 4**
+## **SECTION 1 OF 4** — programme content (live data)
 
-### Form Title
-**RR Outpost 1 - Junior Commander Exposure Programme 2025 Application**
+The heading, the Royal Rangers Motto, the Pledge, the eight ordered Code entries and the
+acknowledgement paragraph are **stored data**, not documentation. `/apply` renders the published
+revision of `programmeApplicationContent`, and a submitted application records the generation the
+applicant saw (`programmeContentGeneration`). Read the live values with the operator CLI:
 
-### Introduction Text
+```bash
+pnpm -s jcep programme-content list --dev --json     # published revisions, newest generation first
+pnpm -s jcep programme-content show 1 --dev --json   # one revision by generation
+```
 
-We are delighted that you are interested to consider Royal Rangers as a ministry you would like to serve in.
+This document deliberately does not reproduce that text; a change to the programme wording is a
+content revision, made through the content command surface, not an edit here.
 
-The journey to becoming a commander is a challenging and rewarding opportunity for growth - Mentally, Physically, Spiritually, Socially.
-
----
-
-### Royal Rangers Motto
-
-**Royal Rangers Motto**
-
-"Ready" - Meaning of Motto: Ready for anything! Ready to work, play, serve, worship, live, and obey God's Word.
-
----
-
-### Royal Rangers Pledge
-
-**Royal Rangers Pledge**
-
-With God's help, I will do my best to: Serve God, my church, and my fellow man. To live by the Ranger Code. To make the golden rule my daily rule.
-
----
-
-### Royal Rangers Code
-
-**Royal Rangers Code**
-
-1. Alert: He is mentally, physically, and spiritually alert.
-2. Clean: He is clean in body, mind, and speech.
-3. Honest: He does not lie, cheat, or steal.
-4. Courageous: He is brave in spite of danger, criticism, or threats.
-5. Loyal: He is faithful to his church, family, outpost, and friends.
-6. Courteous: He is polite, kind, and thoughtful.
-7. Obedient: He obeys his parents, leaders, and those in authority.
-8. Spiritual: He prays, reads the Bible, and witnesses.
-
----
-
-### Acknowledgement
-
-**Acknowledgement**
-
-By applying for this programme, I agree to commit to coming for weekly programmes, and understand that my mentor(s) may give me feedback with the intention of preparing me to readiness towards becoming a commander.
+The introductory paragraph ("We are delighted that you are interested to consider Royal Rangers…")
+is not part of the content revision: it remains structural copy in
+`apps/webapp/src/app/apply/page.tsx`.
 
 ---
 
@@ -66,20 +36,22 @@ Your personal particulars will be used to add you to group chats and will be sha
 ---
 
 ### Field: Full Name
+
 **Full Name** *
 
-*Field Type:* Short-answer text
+_Field Type:_ Short-answer text
 
-*Required:* Yes
+_Required:_ Yes
 
 ---
 
 ### Field: Contact Number
+
 **Contact Number** *
 
-*Field Type:* Short-answer text
+_Field Type:_ Short-answer text
 
-*Required:* Yes
+_Required:_ Yes
 
 ---
 
@@ -93,16 +65,20 @@ As part of the programme, you will have at least one rotation where an age group
 
 Note: Your mentors and / or the JCEP team may reach out to you to discuss to see if you are willing to consider another age group if needs arise, or to discuss suitability.
 
+This section's introductory copy remains structural in `apps/webapp/src/app/apply/page.tsx`; the option labels and descriptions are live `ageGroupOptions` rows.
+
 ---
 
 ### Field: Age Group Choice 1
+
 **Age Group Choice 1** *
 
-*Field Type:* Radio buttons (single choice)
+_Field Type:_ Radio buttons (single choice)
 
-*Required:* Yes
+_Required:_ Yes
 
-*Options:*
+_Options:_
+
 - RK
 - DR
 - AR
@@ -111,22 +87,25 @@ Note: Your mentors and / or the JCEP team may reach out to you to discuss to see
 ---
 
 ### Field: Reason for Choice 1
+
 **Reason for Choice 1** *
 
-*Field Type:* Long-answer text
+_Field Type:_ Long-answer text
 
-*Required:* Yes
+_Required:_ Yes
 
 ---
 
 ### Field: Age Group Choice 2
+
 **Age Group Choice 2**
 
-*Field Type:* Radio buttons (single choice)
+_Field Type:_ Radio buttons (single choice)
 
-*Required:* No
+_Required:_ No
 
-*Options:*
+_Options:_
+
 - RK
 - DR
 - AR
@@ -135,17 +114,18 @@ Note: Your mentors and / or the JCEP team may reach out to you to discuss to see
 ---
 
 ### Field: Reason for Choice 2
+
 **Reason for Choice 2**
 
-*Field Type:* Long-answer text
+_Field Type:_ Long-answer text
 
-*Required:* No
+_Required:_ No
 
 ---
 
 ## **SECTION 4 OF 4**
 
-*[Section 4 not provided in images]*
+_[Section 4 not provided in images]_
 
 ---
 
@@ -157,18 +137,16 @@ Note: Your mentors and / or the JCEP team may reach out to you to discuss to see
 - **Optional Fields:** 2 (Age Group Choice 2, Reason for Choice 2)
 
 ## Age Group Abbreviations
-- **RK:** Rangers Kids
-- **DR:** Discovery Rangers
-- **AR:** Adventure Rangers
-- **ER:** Expedition Rangers
+
+Age-group codes and their order (RK, DR, AR, ER) are protocol. The displayed labels and application descriptions are rows in `ageGroupOptions` — read them with `pnpm -s jcep age-groups list --dev --json`. The review label and the application description can differ for the same code (RK is "Ranger Kids" in review surfaces and "Rangers Kids" on the application), and both spellings are intentional.
 
 ## Field Specifications Summary
 
-| Section | Field Name | Type | Required | Validation |
-|---------|------------|------|----------|------------|
-| 2 | Full Name | Short-answer text | Yes | Text input |
-| 2 | Contact Number | Short-answer text | Yes | Text input |
-| 3 | Age Group Choice 1 | Radio buttons | Yes | Single selection |
-| 3 | Reason for Choice 1 | Long-answer text | Yes | Text area |
-| 3 | Age Group Choice 2 | Radio buttons | No | Single selection |
-| 3 | Reason for Choice 2 | Long-answer text | No | Text area |
+| Section | Field Name          | Type              | Required | Validation       |
+| ------- | ------------------- | ----------------- | -------- | ---------------- |
+| 2       | Full Name           | Short-answer text | Yes      | Text input       |
+| 2       | Contact Number      | Short-answer text | Yes      | Text input       |
+| 3       | Age Group Choice 1  | Radio buttons     | Yes      | Single selection |
+| 3       | Reason for Choice 1 | Long-answer text  | Yes      | Text area        |
+| 3       | Age Group Choice 2  | Radio buttons     | No       | Single selection |
+| 3       | Reason for Choice 2 | Long-answer text  | No       | Text area        |

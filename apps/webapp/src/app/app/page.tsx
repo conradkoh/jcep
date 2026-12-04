@@ -1,5 +1,7 @@
 'use client';
 
+import { api } from '@workspace/backend/convex/_generated/api';
+import { useSessionQuery } from 'convex-helpers/react/sessions';
 import { Calendar, ClipboardList, FileText, Settings } from 'lucide-react';
 import Link from 'next/link';
 
@@ -26,6 +28,10 @@ export default function AppPage() {
   const canManageRotations = useHasPermission(ROTATIONS_MANAGE_PERMISSION);
   const canManageApplications = useHasPermission(APPLICATIONS_MANAGE_PERMISSION);
   const hasSystemAdminAccess = useHasPermission(SYSTEM_ADMIN_ACCESS_PERMISSION);
+  const schedule = useSessionQuery(
+    api.programmeSchedule.getDashboardSchedule,
+    isAuthenticated ? {} : 'skip'
+  );
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -85,13 +91,26 @@ export default function AppPage() {
                   title="Apply to JCEP"
                   description="Submit an application to join the programme"
                 />
-                <NavCard
-                  href="https://docs.google.com/spreadsheets/d/1oCii9CYZiTNhEi9IEkRD_40eTTzl4EAuyJPR9aBnZKI/edit?usp=drivesdk"
-                  icon={<Calendar className="h-6 w-6 text-primary" />}
-                  title="JCEP 2026 Schedule"
-                  description="View the programme schedule and important dates"
-                  external
-                />
+                {schedule?.ready === true ? (
+                  <NavCard
+                    href={schedule.value.url}
+                    icon={<Calendar className="h-6 w-6 text-primary" />}
+                    title={schedule.value.title}
+                    description={schedule.value.description}
+                    external
+                  />
+                ) : schedule === undefined ? (
+                  <div className="p-6 border border-border rounded-lg">
+                    <div className="h-5 w-40 rounded bg-muted animate-pulse" />
+                    <div className="mt-3 h-4 w-56 rounded bg-muted animate-pulse" />
+                  </div>
+                ) : (
+                  <div className="p-6 border border-dashed border-border rounded-lg">
+                    <p className="text-sm text-muted-foreground">
+                      The programme schedule is unavailable. Refresh the page to try again.
+                    </p>
+                  </div>
+                )}
               </div>
             </section>
           </div>

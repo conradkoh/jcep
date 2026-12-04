@@ -21,7 +21,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel, useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 import {
   ReviewFormBuddyProgressBadge,
   ReviewFormJCProgressBadge,
@@ -52,10 +53,12 @@ function ParticipantRow({
   participant,
   form,
   onGenerate,
+  ageGroupOptions,
 }: {
   participant: RotationParticipant;
   form: ReviewForm | undefined;
   onGenerate: (participant: RotationParticipant) => void;
+  ageGroupOptions: readonly AgeGroupOption[];
 }) {
   return (
     <TableRow>
@@ -66,11 +69,11 @@ function ParticipantRow({
         {form ? form.buddyName : <span className="text-muted-foreground">&mdash;</span>}
       </TableCell>
       <TableCell className="whitespace-normal align-top">
-        {getAgeGroupLabel(participant.ageGroup)}
+        {getAgeGroupLabel(ageGroupOptions, participant.ageGroup)}
       </TableCell>
       <TableCell className="whitespace-normal align-top break-words">
         {form?.nextRotationPreference ? (
-          getAgeGroupLabel(form.nextRotationPreference)
+          getAgeGroupLabel(ageGroupOptions, form.nextRotationPreference)
         ) : (
           <span className="text-muted-foreground">{form ? 'Pending' : <>&mdash;</>}</span>
         )}
@@ -142,6 +145,7 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
     true
   );
   const { forms, isLoading: isLoadingForms } = useReviewFormsByRotation(rotationId);
+  const ageGroups = useAgeGroupOptions();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedParticipant, setSelectedParticipant] = useState<RotationParticipant | null>(null);
@@ -161,7 +165,7 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
     setDialogOpen(true);
   }, []);
 
-  if (isLoadingRotation || isLoadingForms) {
+  if (isLoadingRotation || isLoadingForms || ageGroups.isLoading) {
     return (
       <Card>
         <CardHeader>
@@ -170,6 +174,16 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
         </CardHeader>
         <CardContent>
           <Skeleton className="h-40 w-full" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (ageGroups.error !== null) {
+    return (
+      <Card>
+        <CardContent className="py-8 text-center text-muted-foreground">
+          {ageGroups.error}
         </CardContent>
       </Card>
     );
@@ -236,6 +250,7 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
                         participant={participant}
                         form={findFormForParticipant(forms, participant._id)}
                         onGenerate={handleGenerate}
+                        ageGroupOptions={ageGroups.options}
                       />
                     ))}
                   </TableBody>
@@ -246,6 +261,7 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
                   participants={participants}
                   forms={forms}
                   onGenerate={handleGenerate}
+                  ageGroupOptions={ageGroups.options}
                 />
               </div>
             </>
@@ -257,6 +273,7 @@ export function ReviewManagementRotationPanel({ rotationId }: ReviewManagementRo
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         rotation={rotation}
+        ageGroupOptions={ageGroups.options}
         participant={
           selectedParticipant
             ? {

@@ -10,11 +10,21 @@ export function isLocalMigrationTarget(): boolean {
   return !process.env.CONVEX_DEPLOY_KEY;
 }
 
+/**
+ * Writes the reference-seed anchor, then runs every migration. The anchor is the first row of an
+ * otherwise empty table, so it must be written before the runner reads that table; a second run is
+ * a no-op because the anchor already exists.
+ */
 export async function runMigrations(): Promise<void> {
-  const convexArgs = isLocalMigrationTarget() ? [] : ['--prod'];
+  await runQuiet('migrations:ensureReferenceSeedAnchor');
+  await runQuiet('migrations:runAll');
+}
+
+async function runQuiet(functionName: string): Promise<void> {
+  const args = isLocalMigrationTarget() ? [] : ['--prod'];
   const cmd =
-    convexArgs.length > 0
-      ? $`npx convex run migrations:runAll ${convexArgs[0]}`.cwd(BACKEND_DIR)
-      : $`npx convex run migrations:runAll`.cwd(BACKEND_DIR);
+    args.length > 0
+      ? $`npx convex run ${functionName} ${args[0]}`.cwd(BACKEND_DIR)
+      : $`npx convex run ${functionName}`.cwd(BACKEND_DIR);
   await cmd.quiet();
 }

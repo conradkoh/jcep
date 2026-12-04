@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as ageGroups from "../ageGroups.js";
 import type * as appinfo from "../appinfo.js";
 import type * as attendance from "../attendance.js";
 import type * as auth from "../auth.js";
@@ -19,18 +20,25 @@ import type * as discussions from "../discussions.js";
 import type * as e2e from "../e2e.js";
 import type * as jcepApplications from "../jcepApplications.js";
 import type * as migration from "../migration.js";
+import type * as migrationData_auditedDataV1 from "../migrationData/auditedDataV1.js";
 import type * as migrations from "../migrations.js";
 import type * as presentations from "../presentations.js";
 import type * as programmeAdministration from "../programmeAdministration.js";
+import type * as programmeApplicationContent from "../programmeApplicationContent.js";
+import type * as programmeSchedule from "../programmeSchedule.js";
+import type * as referenceContracts from "../referenceContracts.js";
 import type * as reviewForms from "../reviewForms.js";
+import type * as reviewQuestionBanks from "../reviewQuestionBanks.js";
 import type * as rotations from "../rotations.js";
 import type * as serviceDesk from "../serviceDesk.js";
 import type * as sessions from "../sessions.js";
 import type * as system_auth_google from "../system/auth/google.js";
 import type * as system_invites from "../system/invites.js";
 import type * as system_users from "../system/users.js";
-import type * as utils_sectionCompletionHelpers from "../utils/sectionCompletionHelpers.js";
+import type * as utils_referencePagination from "../utils/referencePagination.js";
+import type * as utils_referenceWrites from "../utils/referenceWrites.js";
 import type * as utils_tokenUtils from "../utils/tokenUtils.js";
+import type * as utils_versionedPublication from "../utils/versionedPublication.js";
 
 import type {
   ApiFromModules,
@@ -39,6 +47,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  ageGroups: typeof ageGroups;
   appinfo: typeof appinfo;
   attendance: typeof attendance;
   auth: typeof auth;
@@ -50,18 +59,25 @@ declare const fullApi: ApiFromModules<{
   e2e: typeof e2e;
   jcepApplications: typeof jcepApplications;
   migration: typeof migration;
+  "migrationData/auditedDataV1": typeof migrationData_auditedDataV1;
   migrations: typeof migrations;
   presentations: typeof presentations;
   programmeAdministration: typeof programmeAdministration;
+  programmeApplicationContent: typeof programmeApplicationContent;
+  programmeSchedule: typeof programmeSchedule;
+  referenceContracts: typeof referenceContracts;
   reviewForms: typeof reviewForms;
+  reviewQuestionBanks: typeof reviewQuestionBanks;
   rotations: typeof rotations;
   serviceDesk: typeof serviceDesk;
   sessions: typeof sessions;
   "system/auth/google": typeof system_auth_google;
   "system/invites": typeof system_invites;
   "system/users": typeof system_users;
-  "utils/sectionCompletionHelpers": typeof utils_sectionCompletionHelpers;
+  "utils/referencePagination": typeof utils_referencePagination;
+  "utils/referenceWrites": typeof utils_referenceWrites;
   "utils/tokenUtils": typeof utils_tokenUtils;
+  "utils/versionedPublication": typeof utils_versionedPublication;
 }>;
 
 /**

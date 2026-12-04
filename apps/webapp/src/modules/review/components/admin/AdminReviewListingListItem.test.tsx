@@ -9,6 +9,32 @@ vi.mock('@/modules/review/components/ReviewFormVisibilityToggle', () => ({
   ReviewFormVisibilityToggle: () => <div>Visibility Mock</div>,
 }));
 
+/**
+ * Deliberately suffixed: the assertion fails if the component stops reading the projection.
+ */
+const AGE_GROUP_OPTIONS = [
+  {
+    code: 'RK' as const,
+    reviewLabel: 'Ranger Kids (catalogue)',
+    applicationDescription: 'Rangers Kids',
+  },
+  {
+    code: 'DR' as const,
+    reviewLabel: 'Discovery Rangers (catalogue)',
+    applicationDescription: 'Discovery Rangers',
+  },
+  {
+    code: 'AR' as const,
+    reviewLabel: 'Adventure Rangers (catalogue)',
+    applicationDescription: 'Adventure Rangers',
+  },
+  {
+    code: 'ER' as const,
+    reviewLabel: 'Expedition Rangers (catalogue)',
+    applicationDescription: 'Expedition Rangers',
+  },
+];
+
 const mockForm = {
   _id: 'f1' as never,
   rotationYear: 2026,
@@ -48,6 +74,7 @@ describe('AdminReviewListingListItem', () => {
         onArchive={onArchive}
         onUnarchive={onUnarchive}
         onDelete={onDelete}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
       />
     );
 
@@ -61,6 +88,7 @@ describe('AdminReviewListingListItem', () => {
 
     expect(screen.getByText('Buddy Smith')).toBeInTheDocument();
     expect(screen.getByText('JC Doe')).toBeInTheDocument();
+    expect(screen.getByText('Expedition Rangers (catalogue)')).toBeInTheDocument();
     expect(screen.getByText('Pending')).toBeInTheDocument();
     expect(screen.getAllByText('Not Started')).toHaveLength(3);
 

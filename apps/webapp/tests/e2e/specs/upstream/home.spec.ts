@@ -10,17 +10,18 @@ test.describe('Home Page', { tag: [TAG_UPSTREAM, TAG_NAV] }, () => {
     await homePage.navigate();
 
     const title = await homePage.getTitle();
-    expect(title).toBe('Next Convex App');
+    expect(title).toBe('JCEP');
 
     await expect(homePage.brandLink).toBeVisible();
-    await expect(homePage.brandLink).toHaveText('Next Convex');
+    await expect(homePage.brandLink).toHaveText('JCEP');
 
     await expect(homePage.heading).toBeVisible();
     const headingText = await homePage.getHeadingText();
-    expect(headingText).toContain('Convex + Next Starter App');
+    expect(headingText).toContain('Junior Commander Exposure Programme');
 
-    await expect(homePage.footer).toBeVisible();
-    const footerText = (await homePage.footer.textContent()) ?? '';
-    expect(footerText).toMatch(/App Version:/);
+    await expect(homePage.organisation).toBeVisible();
+
+    // The landing page footer is an empty layout slot; it is attached, not visible.
+    await expect(homePage.footer).toBeAttached();
   });
 });

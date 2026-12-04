@@ -28,6 +28,30 @@ vi.mock('@/components/ui/select', () => ({
   SelectValue: () => null,
 }));
 
+/** Deliberately suffixed: assertions fail if the component stops reading the projection. */
+const AGE_GROUP_OPTIONS = [
+  {
+    code: 'RK' as const,
+    reviewLabel: 'Ranger Kids (catalogue)',
+    applicationDescription: 'Rangers Kids',
+  },
+  {
+    code: 'DR' as const,
+    reviewLabel: 'Discovery Rangers (catalogue)',
+    applicationDescription: 'Discovery Rangers',
+  },
+  {
+    code: 'AR' as const,
+    reviewLabel: 'Adventure Rangers (catalogue)',
+    applicationDescription: 'Adventure Rangers',
+  },
+  {
+    code: 'ER' as const,
+    reviewLabel: 'Expedition Rangers (catalogue)',
+    applicationDescription: 'Expedition Rangers',
+  },
+];
+
 const mockApplicant: RosterApplicant = {
   applicationId: 'a1' as never,
   fullName: 'Alice Tan',
@@ -47,6 +71,7 @@ describe('RotationRosterListItem', () => {
         selectValue="__unassigned__"
         isUpdating={false}
         onAgeGroupChange={vi.fn()}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
       />
     );
 
@@ -55,7 +80,8 @@ describe('RotationRosterListItem', () => {
     expect(screen.getByText('App Preference')).toBeInTheDocument();
     expect(screen.getByText('Assignment')).toBeInTheDocument();
     expect(screen.getByText('Unassigned')).toBeInTheDocument();
-    expect(screen.getAllByText('Expedition Rangers').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Expedition Rangers (catalogue)').length).toBeGreaterThan(0);
+    expect(screen.getByText('Ranger Kids (catalogue)')).toBeInTheDocument();
   });
 
   it('uses a full-width select trigger', () => {
@@ -65,6 +91,7 @@ describe('RotationRosterListItem', () => {
         selectValue="__unassigned__"
         isUpdating={false}
         onAgeGroupChange={vi.fn()}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
       />
     );
 
@@ -80,6 +107,7 @@ describe('RotationRosterListItem', () => {
         selectValue="RK"
         isUpdating={false}
         onAgeGroupChange={vi.fn()}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
       />
     );
 

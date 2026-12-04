@@ -13,7 +13,7 @@ export function rootHelp(modules: readonly ModuleSpec[]): string[] {
       ? []
       : [
           'Modules:',
-          ...modules.map((module) => `  ${module.name.padEnd(16)}${module.summary}`),
+          ...modules.map((module) => `  ${moduleName(module.name)}${module.summary}`),
           '',
         ];
   return [...ROOT_HELP_INTRO, ...moduleLines, ...ROOT_HELP_GLOBAL_OPTIONS, ...ROOT_HELP_FOOTER];
@@ -51,7 +51,16 @@ function commandSummaryLine(command: CommandSpec): string {
 function flagBlock(flag: FlagSpec): string[] {
   const flagUsage = flag.value ? `${flag.name} <${flag.value.placeholder}>` : flag.name;
   return [
-    `      ${flagUsage.padEnd(FLAG_COLUMN)}${flag.summary}`,
+    `      ${paddedToken(flagUsage, FLAG_COLUMN)}${flag.summary}`,
     ...(flag.helpLines ?? []).map((extra) => `${INDENT}${extra}`),
   ];
+}
+
+/** A token at or past its column keeps one space so the description never fuses with it. */
+function paddedToken(token: string, column: number): string {
+  return token.length >= column ? `${token} ` : token.padEnd(column);
+}
+
+function moduleName(name: string): string {
+  return name.length >= 16 ? `${name} ` : name.padEnd(16);
 }

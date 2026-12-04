@@ -12,11 +12,18 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 import { formatRotationLabel } from '@/modules/review/utils/rotationUtils';
 
 // fallow-ignore-next-line complexity
-function ParticipantItem({ participant }: { participant: RotationYearParticipant }) {
+function ParticipantItem({
+  participant,
+  ageGroupOptions,
+}: {
+  participant: RotationYearParticipant;
+  ageGroupOptions: readonly AgeGroupOption[];
+}) {
   return (
     <li>
       <p className="font-medium text-sm break-words">{participant.fullName}</p>
@@ -30,7 +37,7 @@ function ParticipantItem({ participant }: { participant: RotationYearParticipant
       >
         {participant.reviewFormId
           ? participant.nextRotationPreference
-            ? getAgeGroupLabel(participant.nextRotationPreference)
+            ? getAgeGroupLabel(ageGroupOptions, participant.nextRotationPreference)
             : 'Pending'
           : 'No form'}
       </p>
@@ -38,7 +45,13 @@ function ParticipantItem({ participant }: { participant: RotationYearParticipant
   );
 }
 
-function RotationYearColumnCell({ column }: { column: RotationYearColumn }) {
+function RotationYearColumnCell({
+  column,
+  ageGroupOptions,
+}: {
+  column: RotationYearColumn;
+  ageGroupOptions: readonly AgeGroupOption[];
+}) {
   return (
     <TableCell className="whitespace-normal align-top">
       {column.participants.length === 0 ? (
@@ -46,7 +59,11 @@ function RotationYearColumnCell({ column }: { column: RotationYearColumn }) {
       ) : (
         <ul className="space-y-3">
           {column.participants.map((participant) => (
-            <ParticipantItem key={participant.participantId} participant={participant} />
+            <ParticipantItem
+              key={participant.participantId}
+              participant={participant}
+              ageGroupOptions={ageGroupOptions}
+            />
           ))}
         </ul>
       )}
@@ -59,7 +76,13 @@ function RotationYearColumnCell({ column }: { column: RotationYearColumn }) {
  * participants with the JC-stated next rotation preference from the linked
  * review form. Missing preference or form renders muted.
  */
-export function RotationYearTable({ overview }: { overview: RotationYearOverview }) {
+export function RotationYearTable({
+  overview,
+  ageGroupOptions,
+}: {
+  overview: RotationYearOverview;
+  ageGroupOptions: readonly AgeGroupOption[];
+}) {
   if (overview.rotations.length === 0) {
     return (
       <Card className="p-8">
@@ -87,7 +110,11 @@ export function RotationYearTable({ overview }: { overview: RotationYearOverview
           <TableBody>
             <TableRow>
               {overview.rotations.map((col) => (
-                <RotationYearColumnCell key={col.rotation._id} column={col} />
+                <RotationYearColumnCell
+                  key={col.rotation._id}
+                  column={col}
+                  ageGroupOptions={ageGroupOptions}
+                />
               ))}
             </TableRow>
           </TableBody>

@@ -1,0 +1,724 @@
+import { describe, expect, it } from 'vitest';
+
+import { createFakeBackend } from './support/fakeBackend';
+import type {
+  FakeBackend,
+  FakeBackendMethod,
+  FakeCandidate,
+  FakeIdentity,
+  FakeServerState,
+} from './support/fakeBackend';
+import { createFakeCredentialStore } from './support/fakeCredentialStore';
+import type { FakeCredentialStore } from './support/fakeCredentialStore';
+import { runCli } from './support/harness';
+import type { HarnessOptions } from './support/harness';
+import { moduleHelp, rootHelp } from '../src/core/help';
+import { MODULES } from '../src/modules/index';
+import { programmeCandidatesModule } from '../src/modules/programmeCandidates';
+import type { BackendFailureKind } from '../src/ports/JcepBackend';
+
+const SESSION_ID = 'session-reference-0001';
+const SAVED_AT = 1_690_000_000_000;
+const DEV_URL = 'https://dev.convex.cloud';
+
+const OPERATOR: FakeIdentity = {
+  userId: 'users_reference_operator',
+  name: 'Jane Tan',
+  accessLevel: 'user',
+  authMethod: 'login_code',
+  permissions: ['applications:manage'],
+};
+
+const MODULE_HELP = [
+  'Usage: pnpm jcep programme-candidates <command> [options]',
+  '',
+  'Commands:',
+  '  list                 List candidates. One page per run.',
+  '                       One page of 50 rows; continue with --cursor.',
+  '      --cursor <token> Continue from the previous page.',
+  '      --batch <yyyy>   Show one JCEP batch year only.',
+  '  show <id>            Show one candidate.',
+  '  create <id>          Create one candidate from --input.',
+  '      --input <path>   Read the record from this JSON file.',
+  '  update <id>          Update one candidate from --input.',
+  '      --input <path>   Read the record from this JSON file.',
+  '      --expect-revision <n> Required. The revision you read.',
+  '  delete <id>          Delete one candidate.',
+  '      --expect-revision <n> Required. The revision you read.',
+  '',
+  'Needs the applications:manage permission.',
+  'Writes ask for confirmation in a terminal. Without a terminal, add --yes.',
+  'Every list prints one page of 50 rows. Continue with --cursor.',
+];
+
+function candidate(
+  id: string,
+  fullName: string,
+  birthYear: number,
+  revision = 1,
+  deleted = false
+): FakeCandidate {
+  return { id, fullName, birthYear, revision, deleted };
+}
+
+function seededCandidates(): FakeCandidate[] {
+  return [
+    candidate('cand-008', 'Grace Chan', 2005),
+    candidate('cand-032', 'Joyce Tan', 2008),
+    candidate('cand-039', 'Shi En', 2008),
+  ];
+}
+
+interface Harness {
+  backend: FakeBackend;
+  credentials: FakeCredentialStore;
+  run(argv: readonly string[], options?: HarnessOptions): ReturnType<typeof runCli>;
+}
+
+function createHarness(
+  options: {
+    state?: FakeServerState;
+    failures?: Partial<Record<FakeBackendMethod, BackendFailureKind>>;
+    credential?: boolean;
+  } = {}
+): Harness {
+  const state: FakeServerState = options.state ?? {
+    sessions: { [SESSION_ID]: OPERATOR },
+    codes: {},
+    applications: [],
+    candidates: seededCandidates(),
+    referenceWritesEnabled: true,
+    unknownSessionReason: 'session_not_found',
+  };
+  const backend = createFakeBackend({ state, failures: options.failures });
+  const credentials = createFakeCredentialStore(
+    options.credential === false
+      ? {}
+      : {
+          files: [['dev', { sessionId: SESSION_ID, deploymentUrl: DEV_URL, savedAt: SAVED_AT }]],
+        }
+  );
+  return {
+    backend,
+    credentials,
+    run: (argv, runOptions = {}) =>
+      runCli(argv, {
+        modules: MODULES,
+        backend,
+        credentials,
+        ...runOptions,
+      }),
+  };
+}
+
+function envelope(stdout: readonly string[]): Record<string, unknown> {
+  expect(stdout).toHaveLength(1);
+  return JSON.parse(stdout[0]) as Record<string, unknown>;
+}
+
+function errorEnvelope(stdout: readonly string[]): {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+} {
+  const parsed = envelope(stdout);
+  const error = parsed.error as {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
+  return error;
+}
+
+describe('programme-candidates: list', () => {
+  it('prints one JSON envelope in machine order and nothing on stderr', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['programme-candidates', 'list', '--dev', '--json']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toEqual([]);
+    const parsed = envelope(result.stdout);
+    expect(parsed).toMatchObject({
+      ok: true,
+      target: 'dev',
+      command: 'programme-candidates.list',
+    });
+    expect(parsed.data).toEqual({
+      items: [
+        { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1 },
+        { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1 },
+        { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1 },
+      ],
+      nextCursor: null,
+    });
+    const listCall = harness.backend.calls.find((call) => call.method === 'listReference');
+    expect(listCall?.args).toEqual([SESSION_ID, 'programme-candidates', { cursor: null }]);
+  });
+
+  it('passes --batch as a birth-year filter and rejects a malformed year before any call', async () => {
+    const harness = createHarness();
+    const result = await harness.run([
+      'programme-candidates',
+      'list',
+      '--batch',
+      '2027',
+      '--dev',
+      '--json',
+    ]);
+    expect(result.exitCode).toBe(0);
+    const data = envelope(result.stdout).data as { items: { id: string }[] };
+    expect(data.items.map((row) => row.id)).toEqual(['cand-039', 'cand-032']);
+    const listCall = harness.backend.calls.find((call) => call.method === 'listReference');
+    expect(listCall?.args).toEqual([
+      SESSION_ID,
+      'programme-candidates',
+      { cursor: null, batchYear: 2027 },
+    ]);
+
+    const bad = await harness.run([
+      'programme-candidates',
+      'list',
+      '--batch',
+      '27',
+      '--dev',
+      '--json',
+    ]);
+    expect(bad.exitCode).toBe(2);
+    expect(harness.backend.calls.filter((call) => call.method === 'listReference')).toHaveLength(1);
+    expect(errorEnvelope(bad.stdout).message).toContain('Use a four-digit year');
+  });
+
+  it('paginates 51 rows with a cursor and repeats the same page identically', async () => {
+    const many = Array.from({ length: 51 }, (_, index) =>
+      candidate(`cand-${String(40 + index).padStart(3, '0')}`, `Person ${index}`, 2008)
+    );
+    const harness = createHarness({
+      state: {
+        sessions: { [SESSION_ID]: OPERATOR },
+        codes: {},
+        applications: [],
+        candidates: many,
+        referenceWritesEnabled: true,
+        unknownSessionReason: 'session_not_found',
+      },
+    });
+    const first = await harness.run(['programme-candidates', 'list', '--dev', '--json']);
+    const firstData = envelope(first.stdout).data as {
+      items: unknown[];
+      nextCursor: string | null;
+    };
+    expect(firstData.items).toHaveLength(50);
+    expect(firstData.nextCursor).toBe('50');
+
+    const second = await harness.run([
+      'programme-candidates',
+      'list',
+      '--cursor',
+      '50',
+      '--dev',
+      '--json',
+    ]);
+    const secondData = envelope(second.stdout).data as {
+      items: unknown[];
+      nextCursor: string | null;
+    };
+    expect(secondData.items).toHaveLength(1);
+    expect(secondData.nextCursor).toBeNull();
+
+    const repeat = await harness.run([
+      'programme-candidates',
+      'list',
+      '--cursor',
+      '50',
+      '--dev',
+      '--json',
+    ]);
+    expect(repeat.stdout).toEqual(second.stdout);
+  });
+
+  it('prints one row line per item and sends the cursor hint to stderr', async () => {
+    const many = Array.from({ length: 51 }, (_, index) =>
+      candidate(`cand-${String(40 + index).padStart(3, '0')}`, `Person ${index}`, 2008)
+    );
+    const harness = createHarness({
+      state: {
+        sessions: { [SESSION_ID]: OPERATOR },
+        codes: {},
+        applications: [],
+        candidates: many,
+        referenceWritesEnabled: true,
+        unknownSessionReason: 'session_not_found',
+      },
+    });
+    const result = await harness.run(['programme-candidates', 'list', '--dev']);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.filter((line) => line === 'Candidates on dev: 50')).toHaveLength(1);
+    expect(result.stdout.filter((line) => line.startsWith('cand-'))).toHaveLength(50);
+    expect(result.stderr).toContain(
+      'More rows: pnpm jcep programme-candidates list --cursor "50" --dev'
+    );
+  });
+});
+
+describe('programme-candidates: show', () => {
+  it('returns one row as JSON', async () => {
+    const harness = createHarness();
+    const result = await harness.run([
+      'programme-candidates',
+      'show',
+      'cand-008',
+      '--dev',
+      '--json',
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(envelope(result.stdout).data).toEqual({
+      id: 'cand-008',
+      fullName: 'Grace Chan',
+      birthYear: 2005,
+      revision: 1,
+    });
+  });
+
+  it('returns NOT_FOUND with no row content for an unknown id', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['programme-candidates', 'show', 'nope', '--dev', '--json']);
+    expect(result.exitCode).toBe(6);
+    const error = errorEnvelope(result.stdout);
+    expect(error.code).toBe('NOT_FOUND');
+    expect(error.message).toBe(
+      'No candidate nope on dev. Check the ID and the target (--prod or --dev).'
+    );
+  });
+});
+
+describe('programme-candidates: create', () => {
+  const createArgs = [
+    'programme-candidates',
+    'create',
+    'cand-040',
+    '--input',
+    'candidate.json',
+    '--dev',
+    '--yes',
+    '--json',
+  ];
+  const validPayload = { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008}' };
+
+  it('creates a candidate from the input file', async () => {
+    const harness = createHarness();
+    const result = await harness.run(createArgs, { inputFiles: validPayload });
+    expect(result.exitCode).toBe(0);
+    expect(envelope(result.stdout).data).toEqual({
+      id: 'cand-040',
+      fullName: 'Zoe Lim',
+      birthYear: 2008,
+      revision: 1,
+    });
+    expect(harness.backend.state.candidates.some((row) => row.id === 'cand-040')).toBe(true);
+  });
+
+  it('requires --input before contacting the deployment', async () => {
+    const harness = createHarness();
+    const result = await harness.run(
+      ['programme-candidates', 'create', 'cand-040', '--dev', '--yes', '--json'],
+      { inputFiles: validPayload }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).message).toContain('needs --input');
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      0
+    );
+  });
+
+  it('maps a malformed JSON payload to INVALID_INPUT', async () => {
+    const harness = createHarness();
+    const result = await harness.run(createArgs, {
+      inputFiles: { 'candidate.json': '{ not json' },
+    });
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).message).toBe('The input file is not valid JSON.');
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      0
+    );
+  });
+
+  it('rejects an unknown payload key', async () => {
+    const harness = createHarness();
+    const result = await harness.run(createArgs, {
+      inputFiles: {
+        'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008,"email":"zoe@example.com"}',
+      },
+    });
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).message).toBe('Invalid "email" in the input file.');
+  });
+
+  it('reads no file when the target is missing', async () => {
+    const harness = createHarness();
+    const result = await harness.run(
+      [
+        'programme-candidates',
+        'create',
+        'cand-040',
+        '--input',
+        'candidate.json',
+        '--yes',
+        '--json',
+      ],
+      { inputFiles: validPayload }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).code).toBe('USAGE_TARGET_REQUIRED');
+    expect(result.inputReadCalls).toEqual([]);
+  });
+
+  it('reads no file when confirmation is missing in a non-interactive run', async () => {
+    const harness = createHarness();
+    const result = await harness.run(
+      [
+        'programme-candidates',
+        'create',
+        'cand-040',
+        '--input',
+        'candidate.json',
+        '--dev',
+        '--json',
+      ],
+      { inputFiles: validPayload }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).code).toBe('USAGE_CONFIRMATION_REQUIRED');
+    expect(result.inputReadCalls).toEqual([]);
+  });
+});
+
+describe('programme-candidates: update and delete', () => {
+  const updatePayload = { 'update.json': '{"fullName":"Grace Updated"}' };
+
+  it('requires --expect-revision before reading the payload', async () => {
+    const harness = createHarness();
+    const result = await harness.run(
+      [
+        'programme-candidates',
+        'update',
+        'cand-008',
+        '--input',
+        'update.json',
+        '--dev',
+        '--yes',
+        '--json',
+      ],
+      { inputFiles: updatePayload }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).code).toBe('USAGE_INVALID_ARGUMENT');
+    expect(result.inputReadCalls).toEqual([]);
+  });
+
+  it('exits 7 with both revisions on a stale update and bumps on the current one', async () => {
+    const harness = createHarness();
+    const stale = await harness.run(
+      [
+        'programme-candidates',
+        'update',
+        'cand-008',
+        '--input',
+        'update.json',
+        '--expect-revision',
+        '99',
+        '--dev',
+        '--yes',
+        '--json',
+      ],
+      { inputFiles: updatePayload }
+    );
+    expect(stale.exitCode).toBe(7);
+    expect(errorEnvelope(stale.stdout)).toMatchObject({
+      code: 'CONFLICT',
+      details: { expectedRevision: 99, currentRevision: 1 },
+    });
+
+    const current = await harness.run(
+      [
+        'programme-candidates',
+        'update',
+        'cand-008',
+        '--input',
+        'update.json',
+        '--expect-revision',
+        '1',
+        '--dev',
+        '--yes',
+        '--json',
+      ],
+      { inputFiles: updatePayload }
+    );
+    expect(current.exitCode).toBe(0);
+    expect(envelope(current.stdout).data).toMatchObject({
+      id: 'cand-008',
+      fullName: 'Grace Updated',
+      revision: 2,
+    });
+  });
+
+  it('returns the tombstone, repeats it at the tombstone revision, and rejects a stale one', async () => {
+    const harness = createHarness();
+    const first = await harness.run([
+      'programme-candidates',
+      'delete',
+      'cand-008',
+      '--expect-revision',
+      '1',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(first.exitCode).toBe(0);
+    expect(envelope(first.stdout).data).toEqual({
+      id: 'cand-008',
+      deleted: true,
+      revision: 2,
+    });
+
+    const repeat = await harness.run([
+      'programme-candidates',
+      'delete',
+      'cand-008',
+      '--expect-revision',
+      '2',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(repeat.exitCode).toBe(0);
+    expect(envelope(repeat.stdout).data).toEqual({
+      id: 'cand-008',
+      deleted: true,
+      revision: 2,
+    });
+
+    const stale = await harness.run([
+      'programme-candidates',
+      'delete',
+      'cand-008',
+      '--expect-revision',
+      '1',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(stale.exitCode).toBe(7);
+    expect(errorEnvelope(stale.stdout).code).toBe('CONFLICT');
+  });
+});
+
+describe('programme-candidates: write gate and failures', () => {
+  function disabledState(): FakeServerState {
+    return {
+      sessions: { [SESSION_ID]: OPERATOR },
+      codes: {},
+      applications: [],
+      candidates: seededCandidates(),
+      referenceWritesEnabled: false,
+      unknownSessionReason: 'session_not_found',
+    };
+  }
+
+  const updateArgs = [
+    'programme-candidates',
+    'update',
+    'cand-008',
+    '--input',
+    'update.json',
+    '--expect-revision',
+    '1',
+    '--dev',
+    '--yes',
+    '--json',
+  ];
+
+  it.each([
+    [
+      'create',
+      [
+        'programme-candidates',
+        'create',
+        'cand-040',
+        '--input',
+        'create.json',
+        '--dev',
+        '--yes',
+        '--json',
+      ],
+    ],
+    ['update', updateArgs],
+    [
+      'delete',
+      [
+        'programme-candidates',
+        'delete',
+        'cand-008',
+        '--expect-revision',
+        '1',
+        '--dev',
+        '--yes',
+        '--json',
+      ],
+    ],
+  ])('%s exits 5 with WRITE_DISABLED and changes nothing', async (_verb, argv) => {
+    const harness = createHarness({ state: disabledState() });
+    const before = JSON.stringify(harness.backend.state.candidates);
+    const result = await harness.run(argv, {
+      inputFiles: {
+        'create.json': '{"fullName":"Zoe Lim","birthYear":2008}',
+        'update.json': '{"fullName":"Grace Updated"}',
+      },
+    });
+    expect(result.exitCode).toBe(5);
+    expect(result.stderr).toEqual([]);
+    expect(errorEnvelope(result.stdout).code).toBe('WRITE_DISABLED');
+    expect(JSON.stringify(harness.backend.state.candidates)).toBe(before);
+  });
+
+  it('prints the fixed line and operator hint in human mode', async () => {
+    const harness = createHarness({ state: disabledState() });
+    const result = await harness.run(
+      ['programme-candidates', 'delete', 'cand-008', '--expect-revision', '1', '--dev', '--yes'],
+      {}
+    );
+    expect(result.exitCode).toBe(5);
+    expect(result.stderr).toContain(
+      'Error: Reference data writes are disabled on dev. Nothing was changed.'
+    );
+    expect(result.stderr).toContain(
+      'An operator enables them by setting JCEP_REFERENCE_WRITES_ENABLED=true on dev.'
+    );
+  });
+
+  it('marks a lost write as outcome unknown and a lost read as a plain unavailable', async () => {
+    const writeHarness = createHarness({ failures: { writeReference: 'unreachable' } });
+    const write = await writeHarness.run(updateArgs, {
+      inputFiles: { 'update.json': '{"fullName":"Grace Updated"}' },
+    });
+    expect(write.exitCode).toBe(5);
+    const writeError = errorEnvelope(write.stdout);
+    expect(writeError.details?.writeOutcomeUnknown).toBe(true);
+    expect(writeError.message).toContain('pnpm jcep programme-candidates show cand-008');
+
+    const readHarness = createHarness({ failures: { listReference: 'unreachable' } });
+    const read = await readHarness.run(['programme-candidates', 'list', '--dev', '--json']);
+    expect(read.exitCode).toBe(5);
+    const readError = errorEnvelope(read.stdout);
+    expect(readError.details?.writeOutcomeUnknown).toBeUndefined();
+    expect(readError.message).not.toContain('may or may not');
+  });
+
+  it('maps forbidden to exit 4 with the permission, and a stale session to exit 3', async () => {
+    const forbiddenHarness = createHarness({ failures: { listReference: 'forbidden' } });
+    const forbidden = await forbiddenHarness.run([
+      'programme-candidates',
+      'list',
+      '--dev',
+      '--json',
+    ]);
+    expect(forbidden.exitCode).toBe(4);
+    expect(errorEnvelope(forbidden.stdout).details).toEqual({
+      permission: 'applications:manage',
+    });
+
+    const staleHarness = createHarness({
+      state: {
+        sessions: {},
+        codes: {},
+        applications: [],
+        candidates: [],
+        referenceWritesEnabled: true,
+        unknownSessionReason: 'session_not_found',
+      },
+    });
+    const stale = await staleHarness.run(['programme-candidates', 'list', '--dev', '--json']);
+    expect(stale.exitCode).toBe(3);
+    expect(staleHarness.credentials.files.has('dev')).toBe(false);
+  });
+
+  it('reports an unconfigured production target before reading a file', async () => {
+    const harness = createHarness();
+    const result = await harness.run(
+      [
+        'programme-candidates',
+        'create',
+        'cand-040',
+        '--input',
+        'candidate.json',
+        '--prod',
+        '--yes',
+        '--json',
+      ],
+      {
+        inputFiles: { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008}' },
+        resolveDeployment: () => ({
+          configured: false,
+          missing: 'prod.convexUrl in apps/cli/deployments.json',
+        }),
+      }
+    );
+    expect(result.exitCode).toBe(5);
+    expect(errorEnvelope(result.stdout).code).toBe('TARGET_NOT_CONFIGURED');
+    expect(result.inputReadCalls).toEqual([]);
+  });
+});
+
+describe('programme-candidates: interactive confirmation', () => {
+  it('cancels on a non-affirmative answer and changes nothing', async () => {
+    const harness = createHarness();
+    const before = JSON.stringify(harness.backend.state.candidates);
+    const result = await harness.run(
+      ['programme-candidates', 'create', 'cand-040', '--input', 'candidate.json', '--dev'],
+      {
+        stdinIsTTY: true,
+        inputs: ['n'],
+        inputFiles: { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008}' },
+      }
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toEqual([]);
+    expect(result.stderr).toContain('Create candidate on DEV?');
+    expect(
+      result.stderr.some((line) => line.trimStart().startsWith('ID') && line.includes('cand-040'))
+    ).toBe(true);
+    expect(result.stderr).toContain('Cancelled. Nothing was changed.');
+    expect(JSON.stringify(harness.backend.state.candidates)).toBe(before);
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      0
+    );
+  });
+});
+
+describe('programme-candidates: help', () => {
+  it('reproduces the module help byte for byte within 80 columns', () => {
+    expect(moduleHelp(programmeCandidatesModule)).toEqual(MODULE_HELP);
+    expect(MODULE_HELP.every((line) => line.length <= 80)).toBe(true);
+  });
+
+  it('is registered after applications in the root help', () => {
+    expect(MODULES.map((module) => module.name)).toEqual([
+      'auth',
+      'applications',
+      'programme-candidates',
+      'age-groups',
+      'review-questions',
+      'programme-schedule',
+      'programme-content',
+      'rotations',
+      'reference-contracts',
+    ]);
+    const lines = rootHelp(MODULES);
+    const applicationsIndex = lines.indexOf(
+      '  applications    List, show, count, archive, and unarchive applications.'
+    );
+    expect(lines[applicationsIndex + 1]).toBe(
+      '  programme-candidates List, show, create, update, and delete candidates.'
+    );
+    expect(lines.every((line) => line.length <= 80)).toBe(true);
+  });
+});

@@ -15,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface AdminReviewFiltersProps {
   year: number;
@@ -28,6 +29,7 @@ interface AdminReviewFiltersProps {
   onAgeGroupChange: (ageGroup: AgeGroup | 'all') => void;
   onSearchChange: (query: string) => void;
   onClearFilters: () => void;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 export function AdminReviewFilters({
@@ -42,6 +44,7 @@ export function AdminReviewFilters({
   onAgeGroupChange,
   onSearchChange,
   onClearFilters,
+  ageGroupOptions,
 }: AdminReviewFiltersProps) {
   const currentYear = new Date().getFullYear();
   const yearOptions = Array.from({ length: 6 }, (_, i) => currentYear - i);
@@ -144,10 +147,11 @@ export function AdminReviewFilters({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All age groups</SelectItem>
-              <SelectItem value="RK">Ranger Kids</SelectItem>
-              <SelectItem value="DR">Discovery Rangers</SelectItem>
-              <SelectItem value="AR">Adventure Rangers</SelectItem>
-              <SelectItem value="ER">Expedition Rangers</SelectItem>
+              {ageGroupOptions.map((option) => (
+                <SelectItem key={option.code} value={option.code}>
+                  {option.reviewLabel}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>

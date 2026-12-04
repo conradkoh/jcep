@@ -59,6 +59,8 @@ export interface CommandContext {
   json: boolean;
   interactive: boolean;
   yes: boolean;
+  /** Reads a bounded UTF-8 input file for a write command. Never echo the path or its content. */
+  readInput(path: string): Promise<string>;
   /** stderr in human mode; no-op in JSON mode. */
   note(line: string): void;
   withProgress<T>(message: string, work: () => Promise<T>): Promise<T>;

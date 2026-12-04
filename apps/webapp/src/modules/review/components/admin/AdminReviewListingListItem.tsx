@@ -35,7 +35,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 export interface AdminReviewListingListItemProps {
   form: ReviewForm;
@@ -48,6 +49,7 @@ export interface AdminReviewListingListItemProps {
   onArchive: (form: ReviewForm) => void;
   onUnarchive: (form: ReviewForm) => void;
   onDelete: (form: ReviewForm) => void;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 export function AdminReviewListingListItem({
@@ -61,6 +63,7 @@ export function AdminReviewListingListItem({
   onArchive,
   onUnarchive,
   onDelete,
+  ageGroupOptions,
 }: AdminReviewListingListItemProps) {
   const rotationLabel = formatRotationLabel(form.rotationYear, getReviewFormRotationNumber(form));
 
@@ -69,10 +72,12 @@ export function AdminReviewListingListItem({
       <DataListItemHeader title={rotationLabel} />
       <DataListField label="Buddy">{form.buddyName}</DataListField>
       <DataListField label="JC">{form.juniorCommanderName}</DataListField>
-      <DataListField label="Age Group">{getAgeGroupLabel(form.ageGroup)}</DataListField>
+      <DataListField label="Age Group">
+        {getAgeGroupLabel(ageGroupOptions, form.ageGroup)}
+      </DataListField>
       <DataListField label="Next Rotation Preference">
         {form.nextRotationPreference ? (
-          getAgeGroupLabel(form.nextRotationPreference)
+          getAgeGroupLabel(ageGroupOptions, form.nextRotationPreference)
         ) : (
           <span className="text-muted-foreground">Pending</span>
         )}

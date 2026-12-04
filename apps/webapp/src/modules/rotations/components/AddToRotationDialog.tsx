@@ -23,13 +23,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface AddToRotationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   form: UnmatchedReviewForm;
   rotationId: Id<'rotations'>;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 /**
@@ -44,6 +46,7 @@ export function AddToRotationDialog({
   onOpenChange,
   form,
   rotationId,
+  ageGroupOptions,
 }: AddToRotationDialogProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selected, setSelected] = useState<{
@@ -87,6 +90,7 @@ export function AddToRotationDialog({
   };
 
   const canSubmit = Boolean(selected);
+  const ageGroupLabel = getAgeGroupLabel(ageGroupOptions, form.ageGroup);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -95,7 +99,7 @@ export function AddToRotationDialog({
           <DialogTitle>Add to Rotation</DialogTitle>
           <DialogDescription>
             Add a junior commander to Rotation {form.rotationNumber} and link{' '}
-            {form.juniorCommanderName}&apos;s review form ({getAgeGroupLabel(form.ageGroup)}).
+            {form.juniorCommanderName}&apos;s review form ({ageGroupLabel}).
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -106,7 +110,7 @@ export function AddToRotationDialog({
             </div>
             <div className="flex justify-between gap-4">
               <span className="text-muted-foreground">Age Group</span>
-              <span className="font-medium text-foreground">{getAgeGroupLabel(form.ageGroup)}</span>
+              <span className="font-medium text-foreground">{ageGroupLabel}</span>
             </div>
           </div>
 
@@ -146,7 +150,7 @@ export function AddToRotationDialog({
                   >
                     <span className="font-medium text-sm break-words">{app.fullName}</span>
                     <Badge variant="outline" className="shrink-0">
-                      {getAgeGroupLabel(app.ageGroupChoice1)}
+                      {getAgeGroupLabel(ageGroupOptions, app.ageGroupChoice1)}
                     </Badge>
                   </button>
                 </li>

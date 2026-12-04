@@ -62,7 +62,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 /**
  * Props for the AdminReviewListingTable component.
@@ -76,6 +77,8 @@ export interface AdminReviewListingTableProps {
   showArchiveAction?: boolean;
   /** Whether to show the unarchive action in the dropdown menu */
   showUnarchiveAction?: boolean;
+  /** The resolved age-group catalogue used to render labels. */
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 /**
@@ -95,6 +98,7 @@ export function AdminReviewListingTable({
   onFormDeleted,
   showArchiveAction,
   showUnarchiveAction,
+  ageGroupOptions,
 }: AdminReviewListingTableProps) {
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -228,10 +232,10 @@ export function AdminReviewListingTable({
                 </TableCell>
                 <TableCell>{form.buddyName}</TableCell>
                 <TableCell>{form.juniorCommanderName}</TableCell>
-                <TableCell>{getAgeGroupLabel(form.ageGroup)}</TableCell>
+                <TableCell>{getAgeGroupLabel(ageGroupOptions, form.ageGroup)}</TableCell>
                 <TableCell>
                   {form.nextRotationPreference ? (
-                    getAgeGroupLabel(form.nextRotationPreference)
+                    getAgeGroupLabel(ageGroupOptions, form.nextRotationPreference)
                   ) : (
                     <span className="text-muted-foreground">Pending</span>
                   )}
@@ -346,6 +350,7 @@ export function AdminReviewListingTable({
         <AdminReviewListingList
           forms={forms}
           copiedToken={copiedToken}
+          ageGroupOptions={ageGroupOptions}
           showArchiveAction={showArchiveAction}
           showUnarchiveAction={showUnarchiveAction}
           archivingFormId={archivingFormId}

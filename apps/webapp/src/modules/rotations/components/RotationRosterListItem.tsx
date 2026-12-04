@@ -1,6 +1,6 @@
 'use client';
 
-import { UNASSIGNED_AGE_GROUP, type AgeGroup, type RosterApplicant } from '../types';
+import { UNASSIGNED_AGE_GROUP, type RosterApplicant } from '../types';
 
 import { Badge } from '@/components/ui/badge';
 import { DataListField, DataListItem, DataListItemHeader } from '@/components/ui/data-list';
@@ -11,13 +11,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { getAgeGroupLabel } from '@/modules/jcep/utils/ageGroupLabels';
+import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
+import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface RotationRosterListItemProps {
   applicant: RosterApplicant;
   selectValue: string;
   isUpdating: boolean;
   onAgeGroupChange: (applicant: RosterApplicant, value: string) => void;
+  ageGroupOptions: readonly AgeGroupOption[];
 }
 
 export function RotationRosterListItem({
@@ -25,6 +27,7 @@ export function RotationRosterListItem({
   selectValue,
   isUpdating,
   onAgeGroupChange,
+  ageGroupOptions,
 }: RotationRosterListItemProps) {
   const isAssigned = applicant.ageGroupOnRotation !== null;
 
@@ -33,7 +36,9 @@ export function RotationRosterListItem({
       <DataListItemHeader title={applicant.fullName} />
       <DataListField label="Contact">{applicant.contactNumber}</DataListField>
       <DataListField label="App Preference">
-        <Badge variant="outline">{getAgeGroupLabel(applicant.ageGroupChoice1)}</Badge>
+        <Badge variant="outline">
+          {getAgeGroupLabel(ageGroupOptions, applicant.ageGroupChoice1)}
+        </Badge>
       </DataListField>
       <DataListField
         label="Assignment"
@@ -49,9 +54,9 @@ export function RotationRosterListItem({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={UNASSIGNED_AGE_GROUP}>Unassigned</SelectItem>
-            {(['RK', 'DR', 'AR', 'ER'] as AgeGroup[]).map((ag) => (
-              <SelectItem key={ag} value={ag}>
-                {getAgeGroupLabel(ag)}
+            {ageGroupOptions.map((option) => (
+              <SelectItem key={option.code} value={option.code}>
+                {option.reviewLabel}
               </SelectItem>
             ))}
           </SelectContent>

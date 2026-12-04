@@ -4,6 +4,7 @@ import { CliFailure } from './failure';
 import type { CommandSpec, ModuleSpec } from './registry';
 import { fixtureModule, secondFixtureModule } from '../../tests/support/fixtureModule';
 import { runCli } from '../../tests/support/harness';
+import { programmeCandidatesModule } from '../modules/programmeCandidates';
 
 const modules: ModuleSpec[] = [fixtureModule];
 
@@ -111,6 +112,52 @@ describe('run: target and confirmation policy', () => {
     expect(result.stderr).toEqual([
       'Error: --yes does not apply to widgets.read. Run: pnpm jcep widgets --help',
     ]);
+    expectNoDependencyCalls(result);
+  });
+});
+
+describe('run: reference write policy', () => {
+  const modules: ModuleSpec[] = [programmeCandidatesModule];
+
+  it('refuses a create with no target before reading the input file', async () => {
+    const result = await runCli(
+      [
+        'programme-candidates',
+        'create',
+        'cand-040',
+        '--input',
+        'candidate.json',
+        '--yes',
+        '--json',
+      ],
+      { modules }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout[0])).toMatchObject({
+      error: { code: 'USAGE_TARGET_REQUIRED' },
+    });
+    expect(result.inputReadCalls).toEqual([]);
+    expectNoDependencyCalls(result);
+  });
+
+  it('refuses a create without --yes in a non-interactive run before reading the input file', async () => {
+    const result = await runCli(
+      [
+        'programme-candidates',
+        'create',
+        'cand-040',
+        '--input',
+        'candidate.json',
+        '--dev',
+        '--json',
+      ],
+      { modules }
+    );
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout[0])).toMatchObject({
+      error: { code: 'USAGE_CONFIRMATION_REQUIRED' },
+    });
+    expect(result.inputReadCalls).toEqual([]);
     expectNoDependencyCalls(result);
   });
 });
