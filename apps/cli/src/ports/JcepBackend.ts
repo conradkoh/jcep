@@ -86,6 +86,36 @@ export class BackendError extends Error {
   }
 }
 
+/** Review form status values an operator can read or filter by. */
+export type ReviewFormStatus = 'not_started' | 'in_progress' | 'complete' | 'submitted';
+
+/** One roster row of a rotation. Application and participant ids are plain strings. */
+export interface RotationParticipantRow {
+  id: string;
+  applicationId: string;
+  fullName: string;
+  ageGroup: AgeGroup;
+}
+
+/** Operator projection of a review form. Access tokens and form content are never present. */
+export interface ReviewFormRow {
+  id: string;
+  year: number;
+  rotationNumber: number;
+  rotationId: string | null;
+  participantId: string | null;
+  buddyName: string;
+  juniorCommanderName: string;
+  ageGroup: AgeGroup;
+  evaluationDate: number;
+  status: ReviewFormStatus;
+}
+
+export interface ReviewFormPage {
+  items: ReviewFormRow[];
+  nextCursor: string | null;
+}
+
 /** Every method may reject with `BackendError` only. */
 export interface JcepBackend {
   getState(sessionId: string): Promise<AuthState>;
@@ -120,4 +150,62 @@ export interface JcepBackend {
     resource: K,
     input: WriteInput<K>
   ): Promise<WriteResult<K>>;
+
+  // Rotations and roster. Every method requires `rotations:manage` on the server.
+  createRotation(
+    sessionId: string,
+    input: { year: number; slot: number; evaluationDate: number; label?: string }
+  ): Promise<{ rotationId: string }>;
+  updateRotation(
+    sessionId: string,
+    input: { rotationId: string; evaluationDate?: number; label?: string | null }
+  ): Promise<{ rotationId: string }>;
+  deleteRotation(sessionId: string, rotationId: string): Promise<void>;
+  listRotationParticipants(
+    sessionId: string,
+    rotationId: string
+  ): Promise<RotationParticipantRow[] | null>;
+  addRotationParticipant(
+    sessionId: string,
+    input: { rotationId: string; applicationId: string; ageGroup: AgeGroup }
+  ): Promise<{ participantId: string }>;
+  removeRotationParticipant(sessionId: string, participantId: string): Promise<void>;
+  assignRotationParticipant(
+    sessionId: string,
+    input: { applicationId: string; rotationId: string; ageGroup: AgeGroup }
+  ): Promise<{ participantId: string | null }>;
+  setRotationParticipantAgeGroup(
+    sessionId: string,
+    input: { rotationId: string; applicationId: string; ageGroup: AgeGroup | null }
+  ): Promise<{ participantId: string | null }>;
+
+  // Review forms. Reads and writes require `reviews:manage`, except link, which needs `rotations:manage`.
+  listReviewForms(
+    sessionId: string,
+    input: {
+      year: number;
+      rotationNumber?: number;
+      status?: ReviewFormStatus;
+      cursor: string | null;
+    }
+  ): Promise<ReviewFormPage>;
+  getReviewForm(sessionId: string, formId: string): Promise<ReviewFormRow | null>;
+  createReviewForm(
+    sessionId: string,
+    input: { participantId: string; buddyName: string }
+  ): Promise<{ formId: string }>;
+  updateReviewForm(
+    sessionId: string,
+    input: {
+      formId: string;
+      evaluationDate?: number;
+      buddyName?: string;
+      juniorCommanderName?: string;
+      ageGroup?: AgeGroup;
+    }
+  ): Promise<{ formId: string }>;
+  linkReviewForm(
+    sessionId: string,
+    input: { formId: string; participantId: string }
+  ): Promise<{ formId: string; participantId: string }>;
 }
