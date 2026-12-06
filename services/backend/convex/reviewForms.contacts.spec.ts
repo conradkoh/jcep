@@ -393,4 +393,159 @@ describe('review form contact links', () => {
     expect(Object.keys(result ?? {}).sort()).toEqual(['accessLevel', 'form']);
     expect(result !== null && 'viewerAccess' in result.form).toBe(false);
   });
+
+  test('queue lists unlinked forms with exact-name suggestions and writes nothing', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2087,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Queue Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Queue Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2087, 0, 1),
+    });
+    const commander = await createCommander(sessionId, 'Queue Buddy');
+
+    const before = await t.run(async (ctx) => ({
+      forms: (await ctx.db.query('reviewForms').collect()).length,
+      audits: (await ctx.db.query('contactAuditEntries').collect()).length,
+    }));
+
+    const queue = await t.query(api.directory.reviewLinks.listReviewFormContactQueue, {
+      sessionId,
+      year: 2087,
+    });
+    expect(queue.truncated).toBe(false);
+    const item = queue.items.find((row) => row.formId === formId);
+    expect(item).toBeDefined();
+    expect(item?.buddyContactId).toBeNull();
+    expect(item?.buddySuggestions).toEqual([
+      {
+        contactId: commander.contactId,
+        memberId: commander.memberId,
+        displayName: 'Queue Buddy',
+        stage: 'commander',
+        source: 'name',
+        onRotation: false,
+      },
+    ]);
+
+    const after = await t.run(async (ctx) => ({
+      forms: (await ctx.db.query('reviewForms').collect()).length,
+      audits: (await ctx.db.query('contactAuditEntries').collect()).length,
+      form: await ctx.db.get('reviewForms', formId),
+    }));
+    expect(after.forms).toBe(before.forms);
+    expect(after.audits).toBe(before.audits);
+    expect(after.form?.buddyContactId).toBeUndefined();
+    expect(after.form?.juniorCommanderContactId).toBeUndefined();
+  });
+
+  test('linkReviewFormContact links, audits, and refuses a stale expectedContactId with CONFLICT', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2088,
+      rotationNumber: 2,
+      buddyUserId: null,
+      buddyName: 'Link Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Link Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2088, 0, 1),
+    });
+    const commander = await createCommander(sessionId, 'Link Commander');
+
+    await t.mutation(api.directory.reviewLinks.linkReviewFormContact, {
+      sessionId,
+      formId,
+      role: 'buddy',
+      contact: commander.memberId,
+      expectedContactId: null,
+    });
+
+    const form = await storedForm(formId);
+    expect(form?.buddyContactId).toBe(commander.contactId);
+
+    const audits = await t.run(async (ctx) => {
+      return await ctx.db
+        .query('contactAuditEntries')
+        .withIndex('by_contact_at', (q) => q.eq('contactId', commander.contactId))
+        .collect();
+    });
+    expect(
+      audits.filter((row) => row.action === 'link_review_form' && row.relatedId === String(formId))
+    ).toHaveLength(1);
+
+    await expect(
+      t.mutation(api.directory.reviewLinks.linkReviewFormContact, {
+        sessionId,
+        formId,
+        role: 'buddy',
+        contact: commander.memberId,
+        expectedContactId: null,
+      })
+    ).rejects.toMatchObject({ data: { code: 'CONFLICT' } });
+  });
+
+  test('buddy link refuses a non-commander', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2089,
+      rotationNumber: 3,
+      buddyUserId: null,
+      buddyName: 'Role Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Role Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2089, 0, 1),
+    });
+    const plain = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Not Commander Link',
+    });
+
+    await expect(
+      t.mutation(api.directory.reviewLinks.linkReviewFormContact, {
+        sessionId,
+        formId,
+        role: 'buddy',
+        contact: plain.memberId,
+        expectedContactId: null,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('non-directory manager is FORBIDDEN on the queue and link', async () => {
+    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId: adminSession,
+      rotationYear: 2090,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Denied Queue Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Denied Queue Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2090, 0, 1),
+    });
+    const { sessionId } = await loginAs({});
+
+    await expect(
+      t.query(api.directory.reviewLinks.listReviewFormContactQueue, { sessionId, year: 2090 })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    await expect(
+      t.mutation(api.directory.reviewLinks.linkReviewFormContact, {
+        sessionId,
+        formId,
+        role: 'jc',
+        contact: 'M00001',
+        expectedContactId: null,
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+  });
 });
