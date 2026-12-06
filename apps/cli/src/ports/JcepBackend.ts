@@ -106,6 +106,8 @@ export interface ReviewFormRow {
   participantId: string | null;
   buddyName: string;
   juniorCommanderName: string;
+  juniorCommanderMemberId: string | null;
+  buddyMemberId: string | null;
   ageGroup: AgeGroup;
   evaluationDate: number;
   status: ReviewFormStatus;
@@ -192,7 +194,7 @@ export interface JcepBackend {
   getReviewForm(sessionId: string, formId: string): Promise<ReviewFormRow | null>;
   createReviewForm(
     sessionId: string,
-    input: { participantId: string; buddyName: string }
+    input: { participantId: string; buddyContact: string }
   ): Promise<{ formId: string }>;
   updateReviewForm(
     sessionId: string,

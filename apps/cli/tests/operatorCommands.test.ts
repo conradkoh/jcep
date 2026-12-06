@@ -453,6 +453,8 @@ describe('review form commands', () => {
       participantId: PARTICIPANT_ID,
       buddyName: 'Buddy',
       juniorCommanderName: 'Ada Lim',
+      juniorCommanderMemberId: null,
+      buddyMemberId: null,
       ageGroup: 'RK' as const,
       evaluationDate: DEV_EVALUATION_DATE,
       status: 'not_started' as const,
@@ -487,6 +489,8 @@ describe('review form commands', () => {
       participantId: 'part-1',
       buddyName: 'Buddy',
       juniorCommanderName: 'Ada Lim',
+      juniorCommanderMemberId: null,
+      buddyMemberId: null,
       ageGroup: 'RK' as const,
       evaluationDate: DEV_EVALUATION_DATE,
       status: 'not_started' as const,
@@ -550,8 +554,8 @@ describe('review form commands', () => {
       'create',
       '--participant',
       'part-1',
-      '--buddy-name',
-      'Buddy',
+      '--buddy-contact',
+      'M00002',
       '--dev',
       '--yes',
       '--json',
@@ -559,7 +563,7 @@ describe('review form commands', () => {
     expect(result.exitCode).toBe(0);
     expect(result.backendCalls.find((c) => c.method === 'createReviewForm')?.args).toEqual([
       SESSION_ID,
-      { participantId: 'part-1', buddyName: 'Buddy' },
+      { participantId: 'part-1', buddyContact: 'M00002' },
     ]);
     expect(Object.keys(envelope(result.stdout).data ?? {})).toEqual(['formId']);
   });
@@ -603,8 +607,8 @@ describe('review form commands', () => {
       'create',
       '--participant',
       'part-1',
-      '--buddy-name',
-      'Buddy',
+      '--buddy-contact',
+      'M00002',
       '--dev',
       '--yes',
       '--json',
@@ -666,8 +670,8 @@ describe('target, confirmation and cancellation', () => {
       'create',
       '--participant',
       'p',
-      '--buddy-name',
-      'B',
+      '--buddy-contact',
+      'M1',
       '--dev',
     ]);
     expect(result.exitCode).toBe(2);

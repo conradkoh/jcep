@@ -641,7 +641,7 @@ export function createConvexBackend(options: {
         const result = await client.mutation(api.reviewForms.createForOperator, {
           sessionId: sessionId as SessionId,
           participantId: input.participantId,
-          buddyName: input.buddyName,
+          buddyContact: input.buddyContact,
         });
         return { formId: String(result.formId) };
       }),
@@ -757,6 +757,8 @@ function toReviewFormRow(row: {
   participantId: string | null;
   buddyName: string;
   juniorCommanderName: string;
+  juniorCommanderMemberId?: string | null;
+  buddyMemberId?: string | null;
   ageGroup: AgeGroup;
   evaluationDate: number;
   status: ReviewFormStatus;
@@ -769,6 +771,8 @@ function toReviewFormRow(row: {
     participantId: row.participantId ?? null,
     buddyName: row.buddyName,
     juniorCommanderName: row.juniorCommanderName,
+    juniorCommanderMemberId: row.juniorCommanderMemberId ?? null,
+    buddyMemberId: row.buddyMemberId ?? null,
     ageGroup: row.ageGroup,
     evaluationDate: row.evaluationDate,
     status: row.status,

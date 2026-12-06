@@ -628,6 +628,8 @@ describe('createConvexBackend: operator roster and review forms', () => {
             participantId: 'part-1',
             buddyName: 'Buddy',
             juniorCommanderName: 'Ada Lim',
+            juniorCommanderMemberId: 'M00010',
+            buddyMemberId: 'M00002',
             ageGroup: 'RK',
             evaluationDate: 1,
             status: 'not_started',
@@ -653,6 +655,8 @@ describe('createConvexBackend: operator roster and review forms', () => {
         participantId: 'part-1',
         buddyName: 'Buddy',
         juniorCommanderName: 'Ada Lim',
+        juniorCommanderMemberId: 'M00010',
+        buddyMemberId: 'M00002',
         ageGroup: 'RK',
         evaluationDate: 1,
         status: 'not_started',
@@ -686,13 +690,13 @@ describe('createConvexBackend: operator roster and review forms', () => {
     );
     const result = await backend.createReviewForm('sess', {
       participantId: 'part-1',
-      buddyName: 'Buddy',
+      buddyContact: 'M00002',
     });
     expect(result).toEqual({ formId: 'form-1' });
     expect(JSON.stringify(result)).not.toContain('SECRET');
     expect(sent[0]).toEqual({
       path: 'reviewForms:createForOperator',
-      args: { sessionId: 'sess', participantId: 'part-1', buddyName: 'Buddy' },
+      args: { sessionId: 'sess', participantId: 'part-1', buddyContact: 'M00002' },
     });
   });
 

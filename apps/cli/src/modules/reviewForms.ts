@@ -204,18 +204,22 @@ const createCommand: CommandSpec = {
   summary: 'Create a review form for one rotation participant.',
   flags: [
     PARTICIPANT_FLAG,
-    { name: '--buddy-name', value: { placeholder: 'name' }, summary: 'Buddy name.' },
+    {
+      name: '--buddy-contact',
+      value: { placeholder: 'member-id' },
+      summary: 'Buddy commander contact (member ID).',
+    },
   ],
   helpLines: ['The year, slot, evaluation date and junior', 'commander come from the participant.'],
   changesData: true,
   run: async (ctx, input): Promise<CommandResult> => {
     const participantId = requiredText(ctx, input, '--participant', 'participant ID');
-    const buddyName = requiredText(ctx, input, '--buddy-name', 'buddy name');
+    const buddyContact = requiredText(ctx, input, '--buddy-contact', 'buddy contact');
     const result = await operatorWrite(
       ctx,
       REVIEWS_MANAGE_PERMISSION,
       `Create review form for participant ${sanitizeInline(participantId)}`,
-      (sessionId) => ctx.backend.createReviewForm(sessionId, { participantId, buddyName }),
+      (sessionId) => ctx.backend.createReviewForm(sessionId, { participantId, buddyContact }),
       {
         recordId: participantId,
         notFound: MISSING_FORM_OR_PARTICIPANT_COPY,
