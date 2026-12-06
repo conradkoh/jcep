@@ -980,7 +980,7 @@ export const linkReviewFormToParticipant = mutation({
     participantId: v.id('rotationParticipants'),
   },
   handler: async (ctx, args) => {
-    await requireRotationsManage(ctx, args);
+    const user = await requireRotationsManage(ctx, args);
 
     const form = await ctx.db.get('reviewForms', args.formId);
     if (!form) throw referenceRowNotFound('Review form not found');
@@ -1011,10 +1011,34 @@ export const linkReviewFormToParticipant = mutation({
     // Canonical duplicate check: participant must not have another active linked form
     await resolveRotationLinkForCreate(ctx, participant.rotationId, args.participantId);
 
-    await ctx.db.patch('reviewForms', args.formId, {
+    const participantContactId = participant.contactId;
+    const previousJcContactId = form.juniorCommanderContactId;
+    const patch: Partial<Doc<'reviewForms'>> = {
       rotationParticipantId: args.participantId,
       rotationId: participant.rotationId,
-    });
+    };
+    // The participant contact is the strongest evidence for the Junior Commander (PRD R13).
+    // A legacy participant with no contact keeps today's behaviour; this mutation creates no contact.
+    if (participantContactId !== undefined) {
+      patch.juniorCommanderContactId = participantContactId;
+    }
+    await ctx.db.patch('reviewForms', args.formId, patch);
+
+    if (participantContactId !== undefined && participantContactId !== previousJcContactId) {
+      await appendAudit(ctx, {
+        contactId: participantContactId,
+        action: 'link_review_form',
+        actor: { kind: 'user', userId: user._id },
+        changes: [
+          {
+            field: 'juniorCommanderFormLink',
+            before: previousJcContactId === undefined ? null : String(previousJcContactId),
+            after: String(participantContactId),
+          },
+        ],
+        relatedId: String(args.formId),
+      });
+    }
 
     return { formId: args.formId, participantId: args.participantId };
   },

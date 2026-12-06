@@ -1318,3 +1318,80 @@ describe('rotation contact placement', () => {
     expect(column?.participants.some((row) => row.participantId === liveParticipantId)).toBe(true);
   });
 });
+
+describe('review form to participant link', () => {
+  const evaluationDate = Date.UTC(2098, 0, 1);
+
+  test('links the participant contact as the junior commander and leaves the queue', async () => {
+    const year = 2098;
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const applicationId = await submitApplicant('Link Junior');
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: year,
+      rotationQuarter: 3,
+      evaluationDate,
+    });
+    const { participantId } = await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId,
+      applicationId,
+      ageGroup: 'RK',
+    });
+    const participant = await t.run((ctx) => ctx.db.get('rotationParticipants', participantId));
+    if (!participant?.contactId) throw new Error('Participant has no contact');
+    const participantContactId = participant.contactId;
+    const buddyContactId = await createCommander(sessionId, 'Link Buddy');
+
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: year,
+      rotationNumber: 3,
+      buddyUserId: null,
+      buddyName: 'Link Buddy',
+      buddyContactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Link Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    expect((await storedForm(formId))?.juniorCommanderContactId).toBeUndefined();
+
+    const queueBefore = await t.query(api.directory.reviewLinks.listReviewFormContactQueue, {
+      sessionId,
+      year,
+    });
+    expect(queueBefore.items.map((item) => item.formId)).toContain(formId);
+
+    await t.mutation(api.rotations.linkReviewFormToParticipant, {
+      sessionId,
+      formId,
+      participantId,
+    });
+
+    const linked = await storedForm(formId);
+    expect(linked?.rotationParticipantId).toBe(participantId);
+    expect(linked?.rotationId).toBe(rotationId);
+    expect(linked?.juniorCommanderContactId).toBe(participantContactId);
+
+    const audits = await t.run((ctx) =>
+      ctx.db
+        .query('contactAuditEntries')
+        .withIndex('by_contact_at', (q) => q.eq('contactId', participantContactId))
+        .collect()
+    );
+    const linkEntries = audits.filter(
+      (row) => row.action === 'link_review_form' && row.relatedId === formId
+    );
+    expect(linkEntries).toHaveLength(1);
+    expect(linkEntries[0].changes).toEqual([
+      { field: 'juniorCommanderFormLink', before: null, after: String(participantContactId) },
+    ]);
+
+    const queueAfter = await t.query(api.directory.reviewLinks.listReviewFormContactQueue, {
+      sessionId,
+      year,
+    });
+    expect(queueAfter.items.map((item) => item.formId)).not.toContain(formId);
+  });
+});
