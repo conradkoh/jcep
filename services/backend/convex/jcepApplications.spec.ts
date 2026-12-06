@@ -1,0 +1,200 @@
+import type { SessionId } from 'convex-helpers/server/sessions';
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { loginAs } from '../test-utils/auth';
+import { t } from '../test.setup';
+import { api } from './_generated/api';
+
+const application = {
+  fullName: 'Tan Wei Ming',
+  contactNumber: '+65 9123 4567',
+  ageGroupChoice1: 'RK' as const,
+  reasonForChoice1: 'I want to serve the Juniors.',
+  acknowledgedMottoAndPledge: true,
+};
+
+const page = { numItems: 20, cursor: null };
+
+afterEach(async () => {
+  await t.run(async (ctx) => {
+    for (const row of await ctx.db.query('contactAuditEntries').collect()) {
+      await ctx.db.delete('contactAuditEntries', row._id);
+    }
+    for (const row of await ctx.db.query('contactDuplicateSuggestions').collect()) {
+      await ctx.db.delete('contactDuplicateSuggestions', row._id);
+    }
+    for (const row of await ctx.db.query('contactRoles').collect()) {
+      await ctx.db.delete('contactRoles', row._id);
+    }
+    for (const row of await ctx.db.query('contacts').collect()) {
+      await ctx.db.delete('contacts', row._id);
+    }
+    for (const row of await ctx.db.query('contactMemberIdCounter').collect()) {
+      await ctx.db.delete('contactMemberIdCounter', row._id);
+    }
+    for (const row of await ctx.db.query('jcepApplications').collect()) {
+      await ctx.db.delete('jcepApplications', row._id);
+    }
+  });
+});
+
+async function seedFullUser(sessionId: SessionId) {
+  return t.run(async (ctx) => {
+    const userId = await ctx.db.insert('users', {
+      type: 'full',
+      name: 'Full User',
+      email: 'full@example.com',
+      accessLevel: 'user',
+    });
+    await ctx.db.insert('sessions', {
+      sessionId,
+      userId,
+      createdAt: Date.now(),
+      authMethod: 'username_password',
+    });
+    return userId;
+  });
+}
+
+describe('submitApplication creates or reuses a contact', () => {
+  test('a signed-out submission creates an applicant contact', async () => {
+    const result = await t.mutation(api.jcepApplications.submitApplication, application);
+    expect(result.memberId).toBe('M00001');
+
+    const stored = await t.run(async (ctx) => {
+      const contact = await ctx.db.query('contacts').first();
+      const roles = await ctx.db.query('contactRoles').collect();
+      const app = await ctx.db.get('jcepApplications', result.applicationId);
+      return { contact, roles, app };
+    });
+    expect(stored.contact?.displayName).toBe('Tan Wei Ming');
+    expect(stored.contact?.phoneDisplay).toBe('+65 9123 4567');
+    expect(stored.contact?.status).toBe('active');
+    expect(stored.contact?.stage).toBe('applicant');
+    expect(stored.contact?.userId).toBeUndefined();
+    expect(stored.app?.contactId).toBe(stored.contact?._id);
+    expect(stored.roles).toHaveLength(1);
+    expect(stored.roles[0].role).toBe('applicant');
+  });
+
+  test('two identical signed-out submissions create one open duplicate pair', async () => {
+    const first = await t.mutation(api.jcepApplications.submitApplication, application);
+    const second = await t.mutation(api.jcepApplications.submitApplication, application);
+    expect(first.memberId).toBe('M00001');
+    expect(second.memberId).toBe('M00002');
+
+    const suggestions = await t.run(async (ctx) => {
+      return ctx.db
+        .query('contactDuplicateSuggestions')
+        .withIndex('by_status', (q) => q.eq('status', 'open'))
+        .take(20);
+    });
+    expect(suggestions).toHaveLength(2);
+    for (const suggestion of suggestions) {
+      expect(suggestion.reasons).toContain('name');
+      expect(suggestion.reasons).toContain('phone');
+    }
+
+    const contacts = await t.run(async (ctx) => ctx.db.query('contacts').collect());
+    expect(contacts).toHaveLength(2);
+    expect(contacts.every((contact) => contact.status !== 'merged')).toBe(true);
+  });
+
+  test('a signed-in full user without a contact gets one linked contact', async () => {
+    const sessionId = 'full-user-session' as SessionId;
+    const userId = await seedFullUser(sessionId);
+
+    const first = await t.mutation(api.jcepApplications.submitApplication, {
+      ...application,
+      sessionId,
+    });
+    const second = await t.mutation(api.jcepApplications.submitApplication, {
+      ...application,
+      sessionId,
+    });
+    expect(first.memberId).toBe('M00001');
+    expect(second.memberId).toBe('M00001');
+
+    const stored = await t.run(async (ctx) => {
+      const contacts = await ctx.db.query('contacts').collect();
+      const roles = await ctx.db.query('contactRoles').collect();
+      return { contacts, roles };
+    });
+    expect(stored.contacts).toHaveLength(1);
+    expect(stored.contacts[0].userId).toBe(userId);
+    expect(stored.roles).toHaveLength(1);
+  });
+
+  test('an anonymous session is treated as signed out', async () => {
+    const { sessionId } = await loginAs();
+    const result = await t.mutation(api.jcepApplications.submitApplication, {
+      ...application,
+      sessionId,
+    });
+    const contact = await t.run(async (ctx) => ctx.db.query('contacts').first());
+    expect(contact?.userId).toBeUndefined();
+    expect(result.memberId).toBe('M00001');
+  });
+
+  test('a contact rename does not change the submitted application', async () => {
+    const result = await t.mutation(api.jcepApplications.submitApplication, application);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    await t.mutation(api.directory.contacts.updateContact, {
+      sessionId,
+      contact: result.memberId,
+      displayName: 'Renamed Person',
+    });
+
+    const app = await t.run(async (ctx) => ctx.db.get('jcepApplications', result.applicationId));
+    expect(app?.fullName).toBe('Tan Wei Ming');
+    expect(app?.contactNumber).toBe('+65 9123 4567');
+  });
+
+  test('returns exactly success, applicationId, and memberId', async () => {
+    const result = await t.mutation(api.jcepApplications.submitApplication, application);
+    expect(Object.keys(result).sort()).toEqual(['applicationId', 'memberId', 'success']);
+  });
+
+  test('a contact number without digits still submits', async () => {
+    const result = await t.mutation(api.jcepApplications.submitApplication, {
+      ...application,
+      contactNumber: 'n/a',
+    });
+    const contact = await t.run(async (ctx) => ctx.db.query('contacts').first());
+    expect(contact?.phoneDisplay).toBeUndefined();
+    expect(result.memberId).toBe('M00001');
+  });
+
+  test('a signed-out apply appears in the directory', async () => {
+    const result = await t.mutation(api.jcepApplications.submitApplication, application);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+
+    const list = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      search: result.memberId,
+      paginationOpts: page,
+    });
+    expect(list.items.map((item) => item.memberId)).toContain('M00001');
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: result.memberId,
+    });
+    expect(record?.memberId).toBe('M00001');
+    expect(record?.roles.map((role) => role.role)).toContain('applicant');
+    expect(record?.applications.map((app) => app.applicationId)).toContain(result.applicationId);
+
+    const audit = await t.query(api.directory.contacts.listContactAudit, {
+      sessionId,
+      contact: result.memberId,
+      paginationOpts: page,
+    });
+    const actions = audit.page.map((entry) => entry.action);
+    expect(actions).toContain('create');
+    expect(actions).toContain('link_application');
+    const link = audit.page.find((entry) => entry.action === 'link_application');
+    expect(link?.actorKind).toBe('public_application');
+    const create = audit.page.find((entry) => entry.action === 'create');
+    expect(create?.actorKind).toBe('public_application');
+  });
+});

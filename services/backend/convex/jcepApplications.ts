@@ -3,6 +3,7 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { mutation, query } from './_generated/server';
+import { ensureApplicationContact } from './directory/store';
 import {
   BASELINE_PROGRAMME_CONTENT_GENERATION,
   getPublishedProgrammeContent,
@@ -19,6 +20,8 @@ import { getAuthUser, getAuthUserOptional } from '../modules/auth/getAuthUser';
  * Public mutation to submit a JCEP application form.
  * Does NOT require authentication - anyone can submit.
  * If a sessionId is provided and the user is logged in, associates the user with the submission.
+ * The submission creates a contact, or reuses the contact linked to a signed-in user,
+ * and returns that contact's member ID.
  */
 export const submitApplication = mutation({
   args: {
@@ -89,7 +92,16 @@ export const submitApplication = mutation({
       acknowledgedMottoAndPledge: args.acknowledgedMottoAndPledge,
     });
 
-    return { success: true, applicationId };
+    const application = await ctx.db.get('jcepApplications', applicationId);
+    if (!application) {
+      throw new Error('Application not found');
+    }
+    const contact = await ensureApplicationContact(ctx, application, {
+      kind: 'public_application',
+      userId,
+    });
+
+    return { success: true, applicationId, memberId: contact.memberId };
   },
 });
 
