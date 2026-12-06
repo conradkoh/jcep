@@ -226,9 +226,13 @@ const updateCommand: CommandSpec = {
 
 const deleteCommand: CommandSpec = {
   name: 'delete',
-  summary: 'Delete one rotation with no participants.',
+  summary: 'Delete one rotation with no participants or review forms.',
   positional: { name: 'rotationId', label: 'rotation ID', usageName: 'rotationId' },
-  helpLines: ['Remove every participant first.', 'Review forms keep their year and slot.'],
+  helpLines: [
+    'Remove every participant first.',
+    'Delete or move its review forms first.',
+    'A form keeps its year and slot.',
+  ],
   changesData: true,
   run: async (ctx, input) => {
     const rotationId = requireDocumentId(input.positional ?? '', 'rotation ID', MODULE);
@@ -240,7 +244,7 @@ const deleteCommand: CommandSpec = {
       {
         recordId: rotationId,
         notFound: MISSING_TARGET_COPY,
-        inUse: 'Error: The rotation still has participants. Remove them first.',
+        inUse: 'Error: The rotation still has participants or review forms. Remove them first.',
       }
     );
     if (result === null) return cancelledOperatorWrite(ctx);

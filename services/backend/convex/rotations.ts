@@ -40,6 +40,10 @@ const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 const MULTIPLE_MEMBERSHIPS_MESSAGE =
   'Application is on more than one rotation. Remove the intended assignment by participant ID, then try again.';
 
+/** The rotation page prints the same sentence, so an operator reads one rule everywhere. */
+const ROTATION_IN_USE_MESSAGE =
+  'Cannot delete a rotation that has participants or review forms. Remove them first.';
+
 async function requireRotationsManage(
   ctx: Parameters<typeof getAuthUser>[0],
   args: { sessionId: SessionId }
@@ -415,22 +419,13 @@ export const deleteRotation = mutation({
     const participants = await ctx.db
       .query('rotationParticipants')
       .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
-      .collect();
-    if (participants.length > 0) {
-      throw referenceInUse(
-        'Cannot delete rotation with participants. Remove all participants first.'
-      );
-    }
-    // Forms keep their year and slot. Only the rotation link is cleared.
-    const linkedForms = await ctx.db
+      .first();
+    const formsOnRotation = await ctx.db
       .query('reviewForms')
       .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
-      .collect();
-    for (const form of linkedForms) {
-      await ctx.db.patch('reviewForms', form._id, {
-        rotationId: undefined,
-        rotationParticipantId: undefined,
-      });
+      .first();
+    if (participants !== null || formsOnRotation !== null) {
+      throw referenceInUse(ROTATION_IN_USE_MESSAGE);
     }
     await ctx.db.delete('rotations', args.rotationId);
   },
@@ -613,7 +608,7 @@ export const listParticipantsForOperator = query({
  * Rotation roster for the detail page. One row per person: a participant row shows on at most
  * one applicant row, and an applicant row claims a directory placement of the same contact.
  * Claimed rows are not repeated in `contactOnlyParticipants`. `reviewFormCount` feeds the
- * delete guard, because deleting a rotation unlinks its forms. A contact with more than one
+ * delete guard, because a rotation with a form cannot be deleted. A contact with more than one
  * application in the window shows once, on its newest application.
  */
 export const getRotationRoster = query({

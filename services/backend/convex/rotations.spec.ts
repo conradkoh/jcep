@@ -436,7 +436,7 @@ describe('roster integrity and form links', () => {
     expect(form?.rotationParticipantId).toBeUndefined();
   });
 
-  test('deleting an empty rotation clears the form rotation id and keeps year and slot', async () => {
+  test('deleting a rotation with a review form is refused and the form keeps its link', async () => {
     const year = 2044;
     const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
     const { rotationId } = await t.mutation(api.rotations.createRotation, {
@@ -458,13 +458,77 @@ describe('roster integrity and form links', () => {
       rotationId,
     });
 
-    await t.mutation(api.rotations.deleteRotation, { sessionId, rotationId });
+    await expect(
+      t.mutation(api.rotations.deleteRotation, { sessionId, rotationId })
+    ).rejects.toMatchObject({
+      data: {
+        code: 'REFERENCE_IN_USE',
+        message:
+          'Cannot delete a rotation that has participants or review forms. Remove them first.',
+      },
+    });
 
+    expect(await t.run((ctx) => ctx.db.get('rotations', rotationId))).not.toBeNull();
     const form = await storedForm(formId);
-    expect(form).not.toBeNull();
-    expect(form?.rotationId).toBeUndefined();
+    expect(form?.rotationId).toBe(rotationId);
     expect(form?.rotationYear).toBe(year);
     expect(form?.rotationNumber).toBe(3);
+  });
+
+  test('deleting a rotation with a participant is refused with the same message', async () => {
+    const year = 2034;
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const applicationId = await submitApplicant('Delete Guard Applicant');
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: year,
+      rotationQuarter: 1,
+      evaluationDate,
+    });
+    await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId,
+      applicationId,
+      ageGroup: 'RK',
+    });
+
+    await expect(
+      t.mutation(api.rotations.deleteRotation, { sessionId, rotationId })
+    ).rejects.toMatchObject({
+      data: {
+        code: 'REFERENCE_IN_USE',
+        message:
+          'Cannot delete a rotation that has participants or review forms. Remove them first.',
+      },
+    });
+    expect(await t.run((ctx) => ctx.db.get('rotations', rotationId))).not.toBeNull();
+  });
+
+  test('deleting a rotation succeeds after its only form is deleted', async () => {
+    const year = 2049;
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: year,
+      rotationQuarter: 2,
+      evaluationDate,
+    });
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: year,
+      rotationNumber: 2,
+      buddyUserId: null,
+      buddyName: 'Delete Guard Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Delete Guard Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationId,
+    });
+    await t.mutation(api.reviewForms.deleteReviewForm, { sessionId, formId });
+
+    await t.mutation(api.rotations.deleteRotation, { sessionId, rotationId });
+    expect(await t.run((ctx) => ctx.db.get('rotations', rotationId))).toBeNull();
   });
 
   test('a live link to another participant blocks the re-link with CONFLICT', async () => {

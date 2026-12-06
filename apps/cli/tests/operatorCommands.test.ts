@@ -412,7 +412,7 @@ describe('rotation write commands', () => {
     expect(envelope(result.stdout).data).toEqual({ rotationId: ROTATION_ID, deleted: true });
   });
 
-  it('shows the roster copy when the rotation still has participants', async () => {
+  it('shows the roster copy when the rotation still has participants or review forms', async () => {
     const harness = createHarness({
       backend: {
         deleteRotation: async () => {
@@ -431,7 +431,7 @@ describe('rotation write commands', () => {
     expect(result.exitCode).toBe(4);
     expect(envelope(result.stdout).error).toMatchObject({
       code: 'REFERENCE_IN_USE',
-      message: 'The rotation still has participants. Remove them first.',
+      message: 'The rotation still has participants or review forms. Remove them first.',
     });
   });
 });
