@@ -224,6 +224,13 @@ test.describe('Review form Back returns to Review Management', () => {
         });
         participantId = added.participantId;
 
+        const buddyName = `E2E Generate Buddy ${stamp}`;
+        const commander = await client.mutation(api.directory.contacts.createContact, {
+          sessionId,
+          displayName: buddyName,
+          asCommander: true,
+        });
+
         const created = await client.mutation(api.reviewForms.createReviewForm, {
           sessionId,
           rotationYear: year,
@@ -231,7 +238,8 @@ test.describe('Review form Back returns to Review Management', () => {
           rotationId,
           rotationParticipantId: participantId,
           buddyUserId: null,
-          buddyName: `E2E Generate Buddy ${stamp}`,
+          buddyName,
+          buddyContactId: commander.contactId,
           juniorCommanderUserId: null,
           juniorCommanderName: participantName,
           ageGroup: 'RK',
