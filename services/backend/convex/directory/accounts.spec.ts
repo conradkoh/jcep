@@ -1,3 +1,4 @@
+import type { SessionId } from 'convex-helpers/server/sessions';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { loginAs } from '../../test-utils/auth';
@@ -55,6 +56,13 @@ async function createFullUser(name: string, email: string): Promise<Id<'users'>>
 
 async function createAnonymousUser(name: string): Promise<Id<'users'>> {
   return await t.run((ctx) => ctx.db.insert('users', { type: 'anonymous', name }));
+}
+
+/** A signed-in session for an existing user, without creating a new account. */
+async function createSessionFor(userId: Id<'users'>): Promise<SessionId> {
+  const sessionId = `sess-${Math.random().toString(36).slice(2)}` as SessionId;
+  await t.run((ctx) => ctx.db.insert('sessions', { sessionId, userId, createdAt: Date.now() }));
+  return sessionId;
 }
 
 async function auditRows(contactId: Id<'contacts'>) {
@@ -447,5 +455,179 @@ describe('account lookup, link, and unlink', () => {
     ]) {
       await expect(call()).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     }
+  });
+});
+
+describe('self record', () => {
+  test('returns only the signed-in person data and drops archived forms', async () => {
+    const { sessionId: adminSession, userId: adminId } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession,
+      displayName: 'Self Record Owner',
+      phone: '+65 9123 4567',
+      email: 'self@example.com',
+    });
+    await t.mutation(api.directory.contacts.promoteContact, {
+      sessionId: adminSession,
+      contact: contact.memberId,
+    });
+    const user = await createFullUser('Self Record Owner', 'self-login@example.com');
+    await t.mutation(api.directory.accounts.linkAccount, {
+      sessionId: adminSession,
+      contact: contact.memberId,
+      userId: user,
+    });
+
+    const otherContact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession,
+      displayName: 'Other Person',
+    });
+
+    const now = Date.now();
+    await t.run(async (ctx) => {
+      const rotationId = await ctx.db.insert('rotations', {
+        rotationYear: 2025,
+        rotationQuarter: 2,
+        evaluationDate: now,
+        createdAt: now,
+        createdBy: adminId,
+      });
+      const participantId = await ctx.db.insert('rotationParticipants', {
+        rotationId,
+        fullName: 'Self Record Owner',
+        ageGroup: 'DR',
+        addedAt: now,
+        addedBy: adminId,
+      });
+      await ctx.db.insert('contactRotationHistory', {
+        contactId: contact.contactId,
+        rotationId,
+        participantId,
+        rotationYear: 2025,
+        rotationSlot: 2,
+        ageGroup: 'DR',
+        startedAt: now,
+        startedBy: adminId,
+      });
+    });
+
+    const jcForm = await insertForm({
+      createdBy: adminId,
+      rotationYear: 2025,
+      rotationNumber: 2,
+      status: 'submitted',
+      jcContactId: contact.contactId,
+    });
+    const buddyForm = await insertForm({
+      createdBy: adminId,
+      rotationYear: 2026,
+      rotationNumber: 1,
+      status: 'in_progress',
+      buddyContactId: contact.contactId,
+    });
+    await insertForm({
+      createdBy: adminId,
+      rotationYear: 2024,
+      rotationNumber: 1,
+      jcContactId: contact.contactId,
+      archivedAt: now,
+    });
+    await insertForm({
+      createdBy: adminId,
+      rotationYear: 2026,
+      rotationNumber: 2,
+      jcContactId: otherContact.contactId,
+    });
+
+    const userSession = await createSessionFor(user);
+    const record = await t.query(api.directory.accounts.getMyContactRecord, {
+      sessionId: userSession,
+    });
+
+    expect(record).not.toBeNull();
+    expect(record?.memberId).toBe(contact.memberId);
+    expect(record?.displayName).toBe('Self Record Owner');
+    expect(record?.stage).toBe('commander');
+    expect(record?.roles).toEqual([expect.objectContaining({ role: 'commander', endedAt: null })]);
+    expect(record?.rotations).toEqual([
+      expect.objectContaining({
+        rotationYear: 2025,
+        rotationSlot: 2,
+        ageGroup: 'DR',
+        endedAt: null,
+      }),
+    ]);
+    expect(record?.reviewForms).toHaveLength(2);
+    expect(record?.reviewForms).toEqual(
+      expect.arrayContaining([
+        { formId: jcForm, rotationYear: 2025, rotationNumber: 2, status: 'submitted', role: 'jc' },
+        {
+          formId: buddyForm,
+          rotationYear: 2026,
+          rotationNumber: 1,
+          status: 'in_progress',
+          role: 'buddy',
+        },
+      ])
+    );
+
+    expect(Object.keys(record ?? {}).sort()).toEqual(
+      ['displayName', 'memberId', 'reviewForms', 'roles', 'rotations', 'stage'].sort()
+    );
+    const serialized = JSON.stringify(record);
+    expect(serialized).not.toContain('+65 9123 4567');
+    expect(serialized).not.toContain('self@example.com');
+  });
+
+  test('returns null for a signed-in user with no linked contact', async () => {
+    const { sessionId } = await loginAs({ roleNames: [] });
+    const record = await t.query(api.directory.accounts.getMyContactRecord, { sessionId });
+    expect(record).toBeNull();
+  });
+
+  test('e2e: create, link, self record, admin record agree', async () => {
+    const { sessionId: adminSession } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession,
+      displayName: 'End To End Person',
+      phone: '+65 9000 1111',
+      email: 'e2e-contact@example.com',
+    });
+    const user = await createFullUser('End To End Person', 'e2e-account@example.com');
+    await t.mutation(api.directory.accounts.linkAccount, {
+      sessionId: adminSession,
+      contact: contact.memberId,
+      userId: user,
+    });
+    const formId = await insertForm({
+      createdBy: user,
+      rotationYear: 2026,
+      rotationNumber: 3,
+      status: 'complete',
+      jcContactId: contact.contactId,
+    });
+
+    const userSession = await createSessionFor(user);
+    const self = await t.query(api.directory.accounts.getMyContactRecord, {
+      sessionId: userSession,
+    });
+    const adminRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId: adminSession,
+      contact: contact.memberId,
+    });
+
+    expect(adminRecord?.account).toEqual({
+      userId: user,
+      name: 'End To End Person',
+      email: 'e2e-account@example.com',
+    });
+    expect(self?.reviewForms).toHaveLength(1);
+    expect(adminRecord?.reviewForms).toHaveLength(1);
+    const selfForm = self?.reviewForms[0];
+    const adminForm = adminRecord?.reviewForms[0];
+    expect(selfForm?.formId).toBe(formId);
+    expect(adminForm?.formId).toBe(formId);
+    expect(selfForm?.role).toBe(adminForm?.role);
+    expect(selfForm?.status).toBe(adminForm?.status);
   });
 });

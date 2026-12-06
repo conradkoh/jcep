@@ -12,12 +12,14 @@
 import { ConvexError, v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
+import { listContactReviewForms } from './contactForms';
 import { appendAudit, getContactForUser, requireContact } from './store';
 import {
   DIRECTORY_MANAGE_PERMISSION,
   requireAuthenticatedPermission,
 } from '../../application/auth';
-import { getAuthUser } from '../../modules/auth/session';
+import type { ContactRole, ContactStage } from '../../application/directory/contract';
+import { getAuthUser, requireAuthUser } from '../../modules/auth/session';
 import type { Doc, Id } from '../_generated/dataModel';
 import { mutation, query } from '../_generated/server';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
@@ -32,6 +34,33 @@ export interface AccountLookupRow {
 }
 
 type FullUserDoc = Extract<Doc<'users'>, { type: 'full' }>;
+
+/**
+ * The signed-in person's own read-only record.
+ *
+ * It carries no phone number, no email address, no account id, no audit rows,
+ * no duplicate hints, and no names of other people. Archived forms are hidden.
+ */
+export interface SelfRecord {
+  memberId: string;
+  displayName: string;
+  stage: ContactStage;
+  roles: { role: ContactRole; startedAt: number; endedAt: number | null }[];
+  rotations: {
+    rotationYear: number;
+    rotationSlot: number;
+    ageGroup: Doc<'contactRotationHistory'>['ageGroup'];
+    startedAt: number;
+    endedAt: number | null;
+  }[];
+  reviewForms: {
+    formId: Id<'reviewForms'>;
+    rotationYear: number;
+    rotationNumber: number;
+    status: Doc<'reviewForms'>['status'];
+    role: 'jc' | 'buddy';
+  }[];
+}
 
 /** Link rows are capped per query so the lookup stays bounded. */
 const LOOKUP_LIMIT = 20;
@@ -199,5 +228,55 @@ export const unlinkAccount = mutation({
     });
 
     return { contactId: contact._id };
+  },
+});
+
+export const getMyContactRecord = query({
+  args: { ...SessionIdArg },
+  handler: async (ctx, args): Promise<SelfRecord | null> => {
+    // Any signed-in user may read their own record; no directory permission is needed.
+    const user = await requireAuthUser(ctx, args);
+    const contact = await getContactForUser(ctx, user._id);
+    if (!contact) return null;
+
+    const roleRows = await ctx.db
+      .query('contactRoles')
+      .withIndex('by_contact_role', (q) => q.eq('contactId', contact._id))
+      .take(50);
+
+    const rotationRows = await ctx.db
+      .query('contactRotationHistory')
+      .withIndex('by_contact_started', (q) => q.eq('contactId', contact._id))
+      .order('desc')
+      .take(100);
+
+    const formRows = await listContactReviewForms(ctx, contact._id);
+
+    return {
+      memberId: contact.memberId,
+      displayName: contact.displayName,
+      stage: contact.stage,
+      roles: roleRows.map((row) => ({
+        role: row.role,
+        startedAt: row.startedAt,
+        endedAt: row.endedAt ?? null,
+      })),
+      rotations: rotationRows.map((row) => ({
+        rotationYear: row.rotationYear,
+        rotationSlot: row.rotationSlot,
+        ageGroup: row.ageGroup,
+        startedAt: row.startedAt,
+        endedAt: row.endedAt ?? null,
+      })),
+      reviewForms: formRows
+        .filter((row) => !row.archived)
+        .map((row) => ({
+          formId: row.formId,
+          rotationYear: row.rotationYear,
+          rotationNumber: row.rotationNumber,
+          status: row.status,
+          role: row.role,
+        })),
+    };
   },
 });
