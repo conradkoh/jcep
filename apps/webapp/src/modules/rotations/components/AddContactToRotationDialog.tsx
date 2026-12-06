@@ -99,7 +99,7 @@ export function AddContactToRotationDialog({
               value={selectedAgeGroup}
               onValueChange={(value) => setSelectedAgeGroup(value ?? '')}
             >
-              <SelectTrigger className="w-full">
+              <SelectTrigger aria-label="Age group" className="w-full">
                 <SelectValue placeholder="Choose an age group" />
               </SelectTrigger>
               <SelectContent>

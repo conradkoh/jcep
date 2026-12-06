@@ -88,7 +88,8 @@ test.describe('Age-group labels come from the reference table', () => {
 
       await page.goto(`/app/rotations/${rotationId}`);
       const row = page.getByRole('row', { name: new RegExp(fullName) });
-      await expect(row.getByRole('cell').nth(2)).toHaveText(er.reviewLabel);
+      // The roster now leads with the MEMBER column, so the preference cell is index 3.
+      await expect(row.getByRole('cell').nth(3)).toHaveText(er.reviewLabel);
     }
   );
 
