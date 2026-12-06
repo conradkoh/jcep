@@ -436,45 +436,6 @@ export const deleteRotation = mutation({
   },
 });
 
-export const searchApplicants = query({
-  args: {
-    ...SessionIdArg,
-    searchTerm: v.string(),
-    rotationId: v.optional(v.id('rotations')),
-    limit: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    await requireRotationsManage(ctx, args);
-    const trimmed = args.searchTerm.trim();
-    if (trimmed.length < 2) return [];
-    const maxResults = args.limit ?? 20;
-    const allApplications = await ctx.db
-      .query('jcepApplications')
-      .withIndex('by_submitted_at')
-      .order('desc')
-      .collect();
-    const nonArchived = allApplications.filter((app) => app.archivedAt == null);
-    const lowerTerm = trimmed.toLowerCase();
-    let matched = nonArchived.filter((app) => app.fullName.toLowerCase().includes(lowerTerm));
-    const rotationId = args.rotationId;
-    if (rotationId) {
-      const existingParticipants = await ctx.db
-        .query('rotationParticipants')
-        .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
-        .collect();
-      const existingAppIds = new Set(existingParticipants.map((p) => p.applicationId));
-      matched = matched.filter((app) => !existingAppIds.has(app._id));
-    }
-    return matched.slice(0, maxResults).map((app) => ({
-      _id: app._id,
-      fullName: app.fullName,
-      contactNumber: app.contactNumber,
-      ageGroupChoice1: app.ageGroupChoice1,
-      submissionYear: app.submissionYear,
-    }));
-  },
-});
-
 export const addParticipant = mutation({
   args: {
     ...SessionIdArg,
