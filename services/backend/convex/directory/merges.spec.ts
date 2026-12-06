@@ -531,6 +531,177 @@ describe('contact merge and unmerge', () => {
       expect(unmerges[0].actorUserId).toBe(userId);
     }
   });
+
+  test('lists one row per open duplicate pair', async () => {
+    const { sessionId } = await admin();
+    const first = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Same Person',
+      phone: '+65 9123 4567',
+    });
+    const second = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Same Person Two',
+      phone: '+65 9123 4567',
+    });
+
+    const queue = await t.query(api.directory.merges.listDuplicateSuggestions, {
+      sessionId,
+      paginationOpts: page,
+    });
+    expect(queue.page).toHaveLength(1);
+    expect(queue.page[0].reasons).toEqual(['phone']);
+    expect([queue.page[0].contact.memberId, queue.page[0].matchedContact.memberId].sort()).toEqual(
+      [first.memberId, second.memberId].sort()
+    );
+  });
+
+  test('dismisses both directions with one audit entry', async () => {
+    const { sessionId } = await admin();
+    const first = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Dismiss Pair',
+      phone: '+65 9123 4567',
+    });
+    const second = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Dismiss Pair',
+      phone: '+65 9123 4567',
+    });
+
+    await t.mutation(api.directory.merges.dismissDuplicateSuggestion, {
+      sessionId,
+      contact: first.memberId,
+      matchedContact: second.memberId,
+    });
+
+    const directions = await t.run(async (ctx) => [
+      await ctx.db
+        .query('contactDuplicateSuggestions')
+        .withIndex('by_pair', (q) =>
+          q.eq('contactId', first.contactId).eq('matchedContactId', second.contactId)
+        )
+        .first(),
+      await ctx.db
+        .query('contactDuplicateSuggestions')
+        .withIndex('by_pair', (q) =>
+          q.eq('contactId', second.contactId).eq('matchedContactId', first.contactId)
+        )
+        .first(),
+    ]);
+    expect(directions[0]?.status).toBe('dismissed');
+    expect(directions[1]?.status).toBe('dismissed');
+
+    const queue = await t.query(api.directory.merges.listDuplicateSuggestions, {
+      sessionId,
+      paginationOpts: page,
+    });
+    expect(queue.page).toHaveLength(0);
+
+    const audits = await t.run((ctx) => ctx.db.query('contactAuditEntries').collect());
+    expect(audits.filter((entry) => entry.action === 'duplicate_dismiss')).toHaveLength(1);
+
+    await expect(
+      t.mutation(api.directory.merges.dismissDuplicateSuggestion, {
+        sessionId,
+        contact: first.memberId,
+        matchedContact: second.memberId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
+  });
+
+  test('a non-directory role is FORBIDDEN', async () => {
+    const adminSession = await admin();
+    const source = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession.sessionId,
+      displayName: 'Forbidden Source',
+    });
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession.sessionId,
+      displayName: 'Forbidden Survivor',
+    });
+    const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId: adminSession.sessionId,
+      source: source.memberId,
+      survivor: survivor.memberId,
+    });
+
+    const { sessionId } = await loginAs();
+    await expect(
+      t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: source.memberId,
+        survivor: survivor.memberId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    await expect(
+      t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    await expect(
+      t.query(api.directory.merges.listDuplicateSuggestions, {
+        sessionId,
+        paginationOpts: page,
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    await expect(
+      t.mutation(api.directory.merges.dismissDuplicateSuggestion, {
+        sessionId,
+        contact: source.memberId,
+        matchedContact: survivor.memberId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+  });
+
+  test('end to end: merge two duplicate contacts, read the history, unmerge', async () => {
+    const { sessionId } = await admin();
+    const first = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Duplicate Person',
+      phone: '+65 9123 4567',
+    });
+    const { applicationId } = await t.mutation(api.jcepApplications.submitApplication, {
+      fullName: 'Duplicate Person',
+      contactNumber: '+65 9123 4567',
+      ageGroupChoice1: 'RK',
+      reasonForChoice1: 'End to end',
+      acknowledgedMottoAndPledge: true,
+    });
+    const application = await t.run((ctx) => ctx.db.get('jcepApplications', applicationId));
+    if (!application?.contactId) throw new Error('application has no contact');
+    const secondContactId = application.contactId;
+    const second = await t.run((ctx) => ctx.db.get('contacts', secondContactId));
+    if (!second) throw new Error('second contact missing');
+
+    const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: second.memberId,
+      survivor: first.memberId,
+    });
+
+    const mergedRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: first.memberId,
+    });
+    expect(mergedRecord?.merges).toHaveLength(1);
+    expect(mergedRecord?.merges[0].status).toBe('merged');
+    expect(mergedRecord?.applications.map((row) => row.applicationId)).toEqual([applicationId]);
+
+    await t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId });
+
+    const firstRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: first.memberId,
+    });
+    expect(firstRecord?.applications).toHaveLength(0);
+    expect(firstRecord?.merges[0].status).toBe('undone');
+
+    const secondRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: second.memberId,
+    });
+    expect(secondRecord?.applications.map((row) => row.applicationId)).toEqual([applicationId]);
+    expect(secondRecord?.status).toBe('active');
+  });
 });
 
 /** Numeric part of a member ID, for ordering checks. */

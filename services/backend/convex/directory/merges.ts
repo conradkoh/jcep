@@ -1,5 +1,5 @@
 /**
- * Contact merge and unmerge.
+ * Contact merge, unmerge, and the duplicate queue.
  *
  * A merge moves every identity record from a retired contact to a survivor inside one
  * transaction and stores the moved row ids, so unmerge can reverse exactly those rows.
@@ -7,14 +7,17 @@
  *
  * Every function requires `directory:manage`. Merge stays web-only (PRD D23).
  */
+import type { PaginationResult } from 'convex/server';
+import { paginationOptsValidator } from 'convex/server';
 import { v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import { requireDirectoryUser } from './contacts';
+import { requireDirectoryUser, toListRow, type ContactListRow } from './contacts';
 import { appendAudit, recomputeStage, requireContact } from './store';
 import type { Doc, Id } from '../_generated/dataModel';
-import { mutation } from '../_generated/server';
-import type { MutationCtx } from '../_generated/server';
+import { mutation, query } from '../_generated/server';
+import type { MutationCtx, QueryCtx } from '../_generated/server';
+import { paginateReferencePage } from '../utils/referencePagination';
 import {
   invalidReferenceInput,
   referenceConflict,
@@ -26,6 +29,14 @@ export const MAX_MERGE_RECORDS = 500;
 
 /** Every merge read asks for one row more than the limit, so an overflow is visible. */
 const RECORD_READ_LIMIT = MAX_MERGE_RECORDS + 1;
+
+export interface DuplicateSuggestionView {
+  suggestionId: Id<'contactDuplicateSuggestions'>;
+  reasons: Doc<'contactDuplicateSuggestions'>['reasons'];
+  createdAt: number;
+  contact: ContactListRow;
+  matchedContact: ContactListRow;
+}
 
 /** The identity records one contact holds, each list bounded by the merge limit. */
 interface ContactRecords {
@@ -535,5 +546,116 @@ export const unmergeContacts = mutation({
     await writeUnmergeAudit(ctx, source, survivor, user._id, merge);
 
     return { sourceMemberId: source.memberId };
+  },
+});
+
+/** Dismiss both directions of a pair. Returns the number of open rows it changed. */
+async function dismissPair(
+  ctx: MutationCtx,
+  left: Id<'contacts'>,
+  right: Id<'contacts'>,
+  userId: Id<'users'>,
+  at: number
+): Promise<number> {
+  let changed = 0;
+  for (const [contactId, matchedContactId] of pairDirections(left, right)) {
+    const row = await findPairSuggestion(ctx, contactId, matchedContactId);
+    if (!row || row.status !== 'open') continue;
+    await ctx.db.patch('contactDuplicateSuggestions', row._id, {
+      status: 'dismissed',
+      resolvedAt: at,
+      resolvedBy: userId,
+    });
+    changed += 1;
+  }
+  return changed;
+}
+
+/**
+ * One page of open duplicate hints.
+ *
+ * Both directions of a pair are stored. Keep the row whose contact id sorts below its match,
+ * so a pair appears once and the choice is stable across pages.
+ */
+export const listDuplicateSuggestions = query({
+  args: { ...SessionIdArg, paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args): Promise<PaginationResult<DuplicateSuggestionView>> => {
+    await requireDirectoryUser(ctx, args);
+    const page = await paginateReferencePage(
+      ctx.db
+        .query('contactDuplicateSuggestions')
+        .withIndex('by_status', (q) => q.eq('status', 'open')),
+      args.paginationOpts
+    );
+
+    const items: DuplicateSuggestionView[] = [];
+    for (const row of page.page) {
+      const view = await toSuggestionView(ctx, row);
+      if (view !== null) items.push(view);
+    }
+    return { ...page, page: items };
+  },
+});
+
+/** Keep one direction per pair and drop hints whose contacts are gone or merged. */
+async function toSuggestionView(
+  ctx: QueryCtx,
+  row: Doc<'contactDuplicateSuggestions'>
+): Promise<DuplicateSuggestionView | null> {
+  if (!keepsDirection(row)) return null;
+  const pair = await loadContactPair(ctx, row);
+  if (pair === null) return null;
+  if (isEitherMerged(pair.contact, pair.matched)) return null;
+  return {
+    suggestionId: row._id,
+    reasons: row.reasons,
+    createdAt: row.createdAt,
+    contact: await toListRow(ctx, pair.contact),
+    matchedContact: await toListRow(ctx, pair.matched),
+  };
+}
+
+/** The lower id is the row that survives de-duplication; the order is stable across pages. */
+function keepsDirection(row: Doc<'contactDuplicateSuggestions'>): boolean {
+  return String(row.contactId) < String(row.matchedContactId);
+}
+
+async function loadContactPair(
+  ctx: QueryCtx,
+  row: Doc<'contactDuplicateSuggestions'>
+): Promise<{ contact: Doc<'contacts'>; matched: Doc<'contacts'> } | null> {
+  const contact = await ctx.db.get('contacts', row.contactId);
+  if (!contact) return null;
+  const matched = await ctx.db.get('contacts', row.matchedContactId);
+  if (!matched) return null;
+  return { contact, matched };
+}
+
+function isEitherMerged(contact: Doc<'contacts'>, matched: Doc<'contacts'>): boolean {
+  return contact.status === 'merged' || matched.status === 'merged';
+}
+
+/** Dismiss a hint pair in both directions. The contacts and their records are unchanged. */
+export const dismissDuplicateSuggestion = mutation({
+  args: { ...SessionIdArg, contact: v.string(), matchedContact: v.string() },
+  handler: async (ctx, args): Promise<null> => {
+    const user = await requireDirectoryUser(ctx, args);
+    const contact = await requireContact(ctx, args.contact);
+    const matched = await requireContact(ctx, args.matchedContact);
+    if (contact._id === matched._id) {
+      throw invalidReferenceInput('A contact cannot duplicate itself');
+    }
+
+    const changed = await dismissPair(ctx, contact._id, matched._id, user._id, Date.now());
+    if (changed === 0) throw referenceRowNotFound('Duplicate hint not found');
+
+    await appendAudit(ctx, {
+      contactId: contact._id,
+      action: 'duplicate_dismiss',
+      actor: { kind: 'user', userId: user._id },
+      changes: [{ field: 'duplicate', before: 'open', after: 'dismissed' }],
+      relatedId: String(matched._id),
+    });
+    return null;
   },
 });
