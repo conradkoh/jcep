@@ -539,6 +539,40 @@ async function memberIdsByContact(
   return memberIds;
 }
 
+/** One person's applications in the roster window, newest first. */
+interface PersonApplications {
+  newest: Doc<'jcepApplications'>;
+  applications: Doc<'jcepApplications'>[];
+}
+
+/** Newest first, by `submittedAt` then id, so one person always has one order. */
+function compareNewestFirst(a: Doc<'jcepApplications'>, b: Doc<'jcepApplications'>): number {
+  if (a.submittedAt !== b.submittedAt) return b.submittedAt - a.submittedAt;
+  if (a._id === b._id) return 0;
+  return a._id > b._id ? -1 : 1;
+}
+
+/**
+ * Group applications by person, so the roster shows one row per person. The person is the
+ * `contactId`. An application with no contact keeps its own row, so nobody is hidden.
+ */
+// fallow-ignore-next-line complexity
+function applicationsByPerson(applications: Doc<'jcepApplications'>[]): PersonApplications[] {
+  const groups = new Map<string, Doc<'jcepApplications'>[]>();
+  for (const application of applications) {
+    const key = application.contactId ?? `application:${application._id}`;
+    const group = groups.get(key);
+    if (group) group.push(application);
+    else groups.set(key, [application]);
+  }
+  const people: PersonApplications[] = [];
+  for (const group of groups.values()) {
+    const ordered = [...group].sort(compareNewestFirst);
+    people.push({ newest: ordered[0], applications: ordered });
+  }
+  return people;
+}
+
 /**
  * Operator roster read. Returns only the requested rotation's rows, ordered by name and then id.
  * Returns null for a malformed or missing rotation id.
@@ -579,7 +613,8 @@ export const listParticipantsForOperator = query({
  * Rotation roster for the detail page. One row per person: a participant row shows on at most
  * one applicant row, and an applicant row claims a directory placement of the same contact.
  * Claimed rows are not repeated in `contactOnlyParticipants`. `reviewFormCount` feeds the
- * delete guard, because deleting a rotation unlinks its forms.
+ * delete guard, because deleting a rotation unlinks its forms. A contact with more than one
+ * application in the window shows once, on its newest application.
  */
 export const getRotationRoster = query({
   args: {
@@ -623,16 +658,21 @@ export const getRotationRoster = query({
       ...participantsOnRotation.map((participant) => participant.contactId),
     ]);
 
-    // A participant row shows on exactly one applicant row, so the person is not listed twice.
+    // One applicant row per person, so a contact with two applications is listed once.
+    const people = applicationsByPerson(eligible);
     const claimedParticipantIds = new Set<Id<'rotationParticipants'>>();
-    const claimPlacement = (application: Doc<'jcepApplications'>) => {
-      const byApplication = participantByApplication.get(application._id);
-      if (byApplication && !claimedParticipantIds.has(byApplication._id)) {
-        claimedParticipantIds.add(byApplication._id);
-        return { participant: byApplication, source: 'application' as const };
+    // fallow-ignore-next-line complexity
+    const claimPlacement = (person: PersonApplications) => {
+      // Any application of the person can hold the placement. The newest one is tried first.
+      for (const application of person.applications) {
+        const byApplication = participantByApplication.get(application._id);
+        if (byApplication && !claimedParticipantIds.has(byApplication._id)) {
+          claimedParticipantIds.add(byApplication._id);
+          return { participant: byApplication, source: 'application' as const };
+        }
       }
-      const byContact = application.contactId
-        ? participantByContact.get(application.contactId)
+      const byContact = person.newest.contactId
+        ? participantByContact.get(person.newest.contactId)
         : undefined;
       if (byContact && !claimedParticipantIds.has(byContact._id)) {
         claimedParticipantIds.add(byContact._id);
@@ -641,19 +681,21 @@ export const getRotationRoster = query({
       return null;
     };
 
-    const applicants = eligible
-      .sort((a, b) => a.fullName.localeCompare(b.fullName))
-      .map((app) => {
-        const claimed = claimPlacement(app);
+    const applicants = people
+      // fallow-ignore-next-line complexity
+      .map((person) => {
+        // The newest application carries the row identity; an older one can hold the placement.
+        const application = person.newest;
+        const claimed = claimPlacement(person);
         return {
-          applicationId: app._id,
-          contactId: app.contactId ?? null,
-          memberId: app.contactId ? (memberIds.get(app.contactId) ?? null) : null,
-          fullName: app.fullName,
-          contactNumber: app.contactNumber,
-          ageGroupChoice1: app.ageGroupChoice1,
-          submissionYear: app.submissionYear,
-          submittedAt: app.submittedAt,
+          applicationId: application._id,
+          contactId: application.contactId ?? null,
+          memberId: application.contactId ? (memberIds.get(application.contactId) ?? null) : null,
+          fullName: application.fullName,
+          contactNumber: application.contactNumber,
+          ageGroupChoice1: application.ageGroupChoice1,
+          submissionYear: application.submissionYear,
+          submittedAt: application.submittedAt,
           placement:
             claimed === null
               ? null
@@ -663,7 +705,8 @@ export const getRotationRoster = query({
                   source: claimed.source,
                 },
         };
-      });
+      })
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
 
     const contactOnlyParticipants = participantsOnRotation
       .filter(

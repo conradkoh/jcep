@@ -179,6 +179,29 @@ async function submitApplicant(fullName: string): Promise<Id<'jcepApplications'>
   return applicationId;
 }
 
+/** Seed one application for an existing contact. Fixture write: no path writes a second application. */
+async function seedApplicationForContact(input: {
+  contactId: Id<'contacts'>;
+  fullName: string;
+  contactNumber: string;
+  submittedAt: number;
+}): Promise<Id<'jcepApplications'>> {
+  return t.run((ctx) =>
+    ctx.db.insert('jcepApplications', {
+      submittedAt: input.submittedAt,
+      submissionYear: new Date(input.submittedAt).getFullYear(),
+      fullName: input.fullName,
+      contactNumber: input.contactNumber,
+      ageGroupChoice1: 'RK',
+      reasonForChoice1: 'Test',
+      ageGroupChoice2: null,
+      reasonForChoice2: null,
+      acknowledgedMottoAndPledge: true,
+      contactId: input.contactId,
+    })
+  );
+}
+
 /** A guarded buddy contact. Participant forms require one at creation. */
 async function createCommander(sessionId: SessionId, displayName: string): Promise<Id<'contacts'>> {
   const { contactId } = await t.mutation(api.directory.contacts.createContact, {
@@ -838,6 +861,52 @@ describe('rotation contact placement', () => {
       placement: { participantId, ageGroup: 'DR', source: 'contact' },
     });
     expect(roster?.applicants.filter((applicant) => applicant.placement !== null)).toHaveLength(1);
+  });
+
+  test('shows one applicant row for a contact with two applications, using the newest', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2073, 1);
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Two Applications',
+    });
+    const now = Date.now();
+    const older = await seedApplicationForContact({
+      contactId: contact.contactId,
+      fullName: 'Two Applications',
+      contactNumber: '81009991',
+      submittedAt: now - 60_000,
+    });
+    const newer = await seedApplicationForContact({
+      contactId: contact.contactId,
+      fullName: 'Two Applications',
+      contactNumber: '81009992',
+      submittedAt: now - 30_000,
+    });
+
+    // The placement hangs off the older application, so the surviving row must keep it.
+    const { participantId } = await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId,
+      applicationId: older,
+      ageGroup: 'DR',
+    });
+
+    const roster = await t.query(api.rotations.getRotationRoster, { sessionId, rotationId });
+    const rows = (roster?.applicants ?? []).filter((row) => row.contactId === contact.contactId);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      applicationId: newer,
+      contactId: contact.contactId,
+      memberId: contact.memberId,
+      fullName: 'Two Applications',
+      ageGroupChoice1: 'RK',
+    });
+    expect(rows[0].placement).toMatchObject({ participantId, ageGroup: 'DR' });
+    expect((roster?.applicants ?? []).some((row) => row.applicationId === older)).toBe(false);
+    expect((roster?.applicants ?? []).filter((row) => row.placement !== null)).toHaveLength(1);
+    expect(roster?.contactOnlyParticipants).toEqual([]);
   });
 
   test('projects the application placement source and counts linked forms', async () => {
