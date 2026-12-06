@@ -3,6 +3,7 @@ import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
+import { createRotationInFreeSlot, slotKey } from '../../../support/rotation-slot';
 import { expect, test } from '../../fixtures/admin.fixture';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_ADMIN, TAG_DOWNSTREAM } from '../../support/tags';
@@ -15,72 +16,35 @@ async function sessionIdFrom(page: Page): Promise<SessionId> {
   return sessionId as SessionId;
 }
 
-/** The conflict `createRotation` raises when another worker already took the slot. */
-const ROTATION_SLOT_CONFLICT = 'Rotation already exists for this year and rotation number';
-
-/** Cap on slot retries: four parallel spec workers plus one spare. */
-const SLOT_ATTEMPTS = 5;
-
-/** True when `createRotation` lost the slot to another spec worker. */
-function isRotationSlotConflict(error: unknown): boolean {
-  const data = (error as { data?: { code?: string; message?: string } }).data;
-  return data?.code === 'CONFLICT' && data.message === ROTATION_SLOT_CONFLICT;
-}
-
 /**
- * Finds a rotation slot that no rotation uses yet, in the five prior years of the picker window.
- * `skip` holds slots this worker already lost, so a stale read cannot return one of them again.
- */
-async function unusedPriorRotationSlot(
-  client: ReferenceClient,
-  sessionId: SessionId,
-  skip: ReadonlySet<string> = new Set()
-): Promise<{ year: number; quarter: number }> {
-  const rotations = await client.query(api.rotations.listRotations, { sessionId });
-  const taken = new Set([
-    ...skip,
-    ...rotations.map((rotation) => `${rotation.rotationYear}-${rotation.rotationQuarter}`),
-  ]);
-  const currentYear = new Date().getFullYear();
-  for (let offset = 1; offset <= 5; offset += 1) {
-    for (let quarter = 1; quarter <= 4; quarter += 1) {
-      const year = currentYear - offset;
-      if (!taken.has(`${year}-${quarter}`)) return { year, quarter };
-    }
-  }
-  throw new Error('No unused rotation slot in the five prior picker years');
-}
-
-/**
- * Creates a rotation in a prior-year slot that no rotation uses.
- * A parallel worker can take the slot between the read and the create, so a slot
- * `CONFLICT` retries a different slot, up to five attempts. The last error wins.
+ * Creates a rotation in a prior-year slot that no rotation uses. The retry policy lives in
+ * `tests/support/rotation-slot.ts`, so a unit spec proves the conflict branch without a deployment.
  */
 async function createRotationOnFreeSlot(
   client: ReferenceClient,
   sessionId: SessionId,
   label: string
-): Promise<{ rotationId: Id<'rotations'>; year: number; quarter: number }> {
-  const lost = new Set<string>();
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= SLOT_ATTEMPTS; attempt += 1) {
-    const { year, quarter } = await unusedPriorRotationSlot(client, sessionId, lost);
-    try {
-      const rotation = await client.mutation(api.rotations.createRotation, {
+): Promise<{ rotationId: Id<'rotations'>; year: number }> {
+  const { slot, value } = await createRotationInFreeSlot({
+    currentYear: new Date().getFullYear(),
+    readTakenSlotKeys: async () => {
+      const rotations = await client.query(api.rotations.listRotations, { sessionId });
+      return new Set(
+        rotations.map((rotation) =>
+          slotKey({ year: rotation.rotationYear, quarter: rotation.rotationQuarter })
+        )
+      );
+    },
+    create: (target) =>
+      client.mutation(api.rotations.createRotation, {
         sessionId,
-        rotationYear: year,
-        rotationQuarter: quarter,
+        rotationYear: target.year,
+        rotationQuarter: target.quarter,
         evaluationDate: Date.now(),
         label,
-      });
-      return { rotationId: rotation.rotationId, year, quarter };
-    } catch (error) {
-      if (!isRotationSlotConflict(error)) throw error;
-      lost.add(`${year}-${quarter}`);
-      lastError = error;
-    }
-  }
-  throw lastError;
+      }),
+  });
+  return { rotationId: value.rotationId, year: slot.year };
 }
 
 /** The create dialog closes on success and stays open on a duplicate, so read either view. */
