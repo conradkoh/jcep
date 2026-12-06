@@ -16,6 +16,7 @@ import type * as auth_google from "../auth/google.js";
 import type * as checklists from "../checklists.js";
 import type * as cleanupTasks from "../cleanupTasks.js";
 import type * as crypto from "../crypto.js";
+import type * as directory_backfill from "../directory/backfill.js";
 import type * as directory_contacts from "../directory/contacts.js";
 import type * as directory_store from "../directory/store.js";
 import type * as discussions from "../discussions.js";
@@ -57,6 +58,7 @@ declare const fullApi: ApiFromModules<{
   checklists: typeof checklists;
   cleanupTasks: typeof cleanupTasks;
   crypto: typeof crypto;
+  "directory/backfill": typeof directory_backfill;
   "directory/contacts": typeof directory_contacts;
   "directory/store": typeof directory_store;
   discussions: typeof discussions;

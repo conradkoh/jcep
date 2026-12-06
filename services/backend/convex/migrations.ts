@@ -524,6 +524,7 @@ async function requireSingleRow(
   }
 }
 
+// The contact backfill runner lives in directory/backfill.ts and is deliberately not part of runAll until production approval.
 export const runAll = migrations.runner([
   internal.migrations.unsetSessionExpiration,
   internal.migrations.setUserAccessLevelDefault,
