@@ -15,15 +15,32 @@ async function sessionIdFrom(page: Page): Promise<SessionId> {
   return sessionId as SessionId;
 }
 
-/** Finds a rotation slot that no rotation uses yet, in the five prior years of the picker window. */
+/** The conflict `createRotation` raises when another worker already took the slot. */
+const ROTATION_SLOT_CONFLICT = 'Rotation already exists for this year and rotation number';
+
+/** Cap on slot retries: four parallel spec workers plus one spare. */
+const SLOT_ATTEMPTS = 5;
+
+/** True when `createRotation` lost the slot to another spec worker. */
+function isRotationSlotConflict(error: unknown): boolean {
+  const data = (error as { data?: { code?: string; message?: string } }).data;
+  return data?.code === 'CONFLICT' && data.message === ROTATION_SLOT_CONFLICT;
+}
+
+/**
+ * Finds a rotation slot that no rotation uses yet, in the five prior years of the picker window.
+ * `skip` holds slots this worker already lost, so a stale read cannot return one of them again.
+ */
 async function unusedPriorRotationSlot(
   client: ReferenceClient,
-  sessionId: SessionId
+  sessionId: SessionId,
+  skip: ReadonlySet<string> = new Set()
 ): Promise<{ year: number; quarter: number }> {
   const rotations = await client.query(api.rotations.listRotations, { sessionId });
-  const taken = new Set(
-    rotations.map((rotation) => `${rotation.rotationYear}-${rotation.rotationQuarter}`)
-  );
+  const taken = new Set([
+    ...skip,
+    ...rotations.map((rotation) => `${rotation.rotationYear}-${rotation.rotationQuarter}`),
+  ]);
   const currentYear = new Date().getFullYear();
   for (let offset = 1; offset <= 5; offset += 1) {
     for (let quarter = 1; quarter <= 4; quarter += 1) {
@@ -32,6 +49,38 @@ async function unusedPriorRotationSlot(
     }
   }
   throw new Error('No unused rotation slot in the five prior picker years');
+}
+
+/**
+ * Creates a rotation in a prior-year slot that no rotation uses.
+ * A parallel worker can take the slot between the read and the create, so a slot
+ * `CONFLICT` retries a different slot, up to five attempts. The last error wins.
+ */
+async function createRotationOnFreeSlot(
+  client: ReferenceClient,
+  sessionId: SessionId,
+  label: string
+): Promise<{ rotationId: Id<'rotations'>; year: number; quarter: number }> {
+  const lost = new Set<string>();
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= SLOT_ATTEMPTS; attempt += 1) {
+    const { year, quarter } = await unusedPriorRotationSlot(client, sessionId, lost);
+    try {
+      const rotation = await client.mutation(api.rotations.createRotation, {
+        sessionId,
+        rotationYear: year,
+        rotationQuarter: quarter,
+        evaluationDate: Date.now(),
+        label,
+      });
+      return { rotationId: rotation.rotationId, year, quarter };
+    } catch (error) {
+      if (!isRotationSlotConflict(error)) throw error;
+      lost.add(`${year}-${quarter}`);
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 /** The create dialog closes on success and stays open on a duplicate, so read either view. */
@@ -63,21 +112,11 @@ test.describe('Contact directory downstream flow', () => {
       const displayName = `E2E Directory JC ${stamp}`;
       const buddyName = `E2E Directory Buddy ${stamp}`;
       const rotationLabel = `E2E Directory Rotation ${stamp}`;
-      const { year, quarter } = await unusedPriorRotationSlot(client, sessionId);
-      let rotationId: Id<'rotations'> | undefined;
+      const { rotationId, year } = await createRotationOnFreeSlot(client, sessionId, rotationLabel);
       let participantId: Id<'rotationParticipants'> | undefined;
       let formId: Id<'reviewForms'> | undefined;
 
       try {
-        const rotation = await client.mutation(api.rotations.createRotation, {
-          sessionId,
-          rotationYear: year,
-          rotationQuarter: quarter,
-          evaluationDate: Date.now(),
-          label: rotationLabel,
-        });
-        rotationId = rotation.rotationId;
-
         await page.goto('/app/contacts');
         await page.getByRole('button', { name: 'Create Contact' }).click();
         const createDialog = page.getByRole('dialog');
@@ -164,9 +203,7 @@ test.describe('Contact directory downstream flow', () => {
         if (participantId) {
           await client.mutation(api.rotations.removeParticipant, { sessionId, participantId });
         }
-        if (rotationId) {
-          await client.mutation(api.rotations.deleteRotation, { sessionId, rotationId });
-        }
+        await client.mutation(api.rotations.deleteRotation, { sessionId, rotationId });
       }
     }
   );
@@ -180,20 +217,14 @@ test.describe('Contact directory downstream flow', () => {
       const sessionId = await sessionIdFrom(page);
       const stamp = Date.now();
       const displayName = `E2E Roster Applicant ${stamp}`;
-      const { year, quarter } = await unusedPriorRotationSlot(client, sessionId);
-      let rotationId: Id<'rotations'> | undefined;
+      const { rotationId } = await createRotationOnFreeSlot(
+        client,
+        sessionId,
+        `E2E Roster Rotation ${stamp}`
+      );
       let participantId: Id<'rotationParticipants'> | undefined;
 
       try {
-        const rotation = await client.mutation(api.rotations.createRotation, {
-          sessionId,
-          rotationYear: year,
-          rotationQuarter: quarter,
-          evaluationDate: Date.now(),
-          label: `E2E Roster Rotation ${stamp}`,
-        });
-        rotationId = rotation.rotationId;
-
         const submitted = await client.mutation(api.jcepApplications.submitApplication, {
           fullName: displayName,
           contactNumber: '91234573',
@@ -237,9 +268,7 @@ test.describe('Contact directory downstream flow', () => {
         if (participantId) {
           await client.mutation(api.rotations.removeParticipant, { sessionId, participantId });
         }
-        if (rotationId) {
-          await client.mutation(api.rotations.deleteRotation, { sessionId, rotationId });
-        }
+        await client.mutation(api.rotations.deleteRotation, { sessionId, rotationId });
       }
     }
   );
