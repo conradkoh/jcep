@@ -7,9 +7,11 @@ import { api } from '../_generated/api';
 const admin = () => loginAs({ roleNames: ['jcep_admin'] });
 
 const page = { numItems: 20, cursor: null };
+const WRITES_ENV = 'JCEP_REFERENCE_WRITES_ENABLED';
 
 /** The shared `t` instance keeps rows between tests; clear the tables this file uses. */
 afterEach(async () => {
+  delete process.env[WRITES_ENV];
   await t.run(async (ctx) => {
     for (const row of await ctx.db.query('contactAuditEntries').collect()) {
       await ctx.db.delete('contactAuditEntries', row._id);
@@ -28,6 +30,12 @@ afterEach(async () => {
     }
     for (const row of await ctx.db.query('jcepApplications').collect()) {
       await ctx.db.delete('jcepApplications', row._id);
+    }
+    for (const row of await ctx.db.query('programmeCandidates').collect()) {
+      await ctx.db.delete('programmeCandidates', row._id);
+    }
+    for (const row of await ctx.db.query('programmeCandidateBatches').collect()) {
+      await ctx.db.delete('programmeCandidateBatches', row._id);
     }
   });
 });
@@ -446,5 +454,69 @@ describe('contact directory functions', () => {
     });
     expect(result.items).toHaveLength(50);
     expect(result.truncated).toBe(true);
+  });
+
+  test('the person record fills the candidate and application sections', async () => {
+    const { sessionId } = await admin();
+    process.env[WRITES_ENV] = 'true';
+
+    await t.mutation(api.programmeAdministration.createCandidate, {
+      sessionId,
+      candidateId: 'cand-060',
+      fullName: 'Zoe Lim',
+      birthYear: 2010,
+    });
+    const submission = await t.mutation(api.jcepApplications.submitApplication, {
+      fullName: 'Tan Wei Ming',
+      contactNumber: '+65 9123 4567',
+      ageGroupChoice1: 'RK',
+      reasonForChoice1: 'I want to serve.',
+      acknowledgedMottoAndPledge: true,
+    });
+
+    const candidateContact = await t.run(async (ctx) =>
+      ctx.db
+        .query('contacts')
+        .withIndex('by_name_key', (q) => q.eq('nameKey', 'zoe lim'))
+        .first()
+    );
+    if (!candidateContact) throw new Error('candidate contact missing');
+
+    const candidateRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: candidateContact.memberId,
+    });
+    expect(candidateRecord?.candidate).toEqual({
+      candidateId: 'cand-060',
+      fullName: 'Zoe Lim',
+      birthYear: 2010,
+      deleted: false,
+    });
+    expect(candidateRecord?.applications).toEqual([]);
+
+    const applicationRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: submission.memberId,
+    });
+    expect(applicationRecord?.candidate).toBeNull();
+    expect(applicationRecord?.applications.map((row) => row.applicationId)).toEqual([
+      submission.applicationId,
+    ]);
+
+    await t.mutation(api.programmeAdministration.deleteCandidate, {
+      sessionId,
+      candidateId: 'cand-060',
+      expectedRevision: 1,
+    });
+    const deletedRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: candidateContact.memberId,
+    });
+    expect(deletedRecord?.candidate).toEqual({
+      candidateId: 'cand-060',
+      fullName: 'Zoe Lim',
+      birthYear: 2010,
+      deleted: true,
+    });
   });
 });

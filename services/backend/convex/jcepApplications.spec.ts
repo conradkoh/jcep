@@ -198,3 +198,102 @@ describe('submitApplication creates or reuses a contact', () => {
     expect(create?.actorKind).toBe('public_application');
   });
 });
+
+describe('application contact projection', () => {
+  test('listApplications and getApplication add the contact projection only', async () => {
+    const result = await t.mutation(api.jcepApplications.submitApplication, application);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+
+    const stored = await t.run(async (ctx) => ctx.db.get('jcepApplications', result.applicationId));
+    const contact = await t.run(async (ctx) => ctx.db.query('contacts').first());
+    if (!stored || !contact) throw new Error('submission rows missing');
+
+    const list = await t.query(api.jcepApplications.listApplications, { sessionId });
+    const item = list.groupedByYear[stored.submissionYear]?.find(
+      (row) => row._id === result.applicationId
+    );
+    expect(item?.contact).toEqual({
+      contactId: contact._id,
+      memberId: 'M00001',
+      hasAccount: false,
+      possibleDuplicate: false,
+    });
+
+    // Every pre-existing field keeps its stored value.
+    expect(item?.submittedAt).toBe(stored.submittedAt);
+    expect(item?.submissionYear).toBe(stored.submissionYear);
+    expect(item?.fullName).toBe(stored.fullName);
+    expect(item?.contactNumber).toBe(stored.contactNumber);
+    expect(item?.ageGroupChoice1).toBe(stored.ageGroupChoice1);
+    expect(item?.ageGroupChoice2).toBe(stored.ageGroupChoice2);
+    expect(item?.reasonForChoice1).toBe(stored.reasonForChoice1);
+    expect(item?.reasonForChoice2).toBe(stored.reasonForChoice2);
+    expect(item?.acknowledgedMottoAndPledge).toBe(stored.acknowledgedMottoAndPledge);
+    expect(item?.archivedAt).toBe(stored.archivedAt);
+
+    const one = await t.query(api.jcepApplications.getApplication, {
+      sessionId,
+      applicationId: result.applicationId,
+    });
+    expect(one?.contact).toEqual(item?.contact);
+    expect(one?.fullName).toBe(stored.fullName);
+  });
+
+  test('an application without a contact projects null', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const applicationId = await t.run(async (ctx) =>
+      ctx.db.insert('jcepApplications', {
+        submittedAt: Date.now(),
+        submissionYear: 2026,
+        fullName: 'No Contact',
+        contactNumber: '+65 9000 0000',
+        ageGroupChoice1: 'RK',
+        reasonForChoice1: 'Service.',
+        ageGroupChoice2: null,
+        reasonForChoice2: null,
+        acknowledgedMottoAndPledge: true,
+      })
+    );
+
+    const list = await t.query(api.jcepApplications.listApplications, { sessionId });
+    const item = list.groupedByYear[2026]?.find((row) => row._id === applicationId);
+    expect(item?.contact).toBeNull();
+
+    const one = await t.query(api.jcepApplications.getApplication, {
+      sessionId,
+      applicationId,
+    });
+    expect(one?.contact).toBeNull();
+  });
+
+  test('possibleDuplicate is true for two identical signed-out submissions', async () => {
+    const first = await t.mutation(api.jcepApplications.submitApplication, application);
+    const second = await t.mutation(api.jcepApplications.submitApplication, application);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+
+    const list = await t.query(api.jcepApplications.listApplications, { sessionId });
+    const items = list.groupedByYear[new Date().getFullYear()] ?? [];
+    const firstItem = items.find((row) => row._id === first.applicationId);
+    const secondItem = items.find((row) => row._id === second.applicationId);
+    expect(firstItem?.contact?.possibleDuplicate).toBe(true);
+    expect(secondItem?.contact?.possibleDuplicate).toBe(true);
+  });
+
+  test('hasAccount is true for a signed-in submission', async () => {
+    const sessionId = 'projection-full-user' as SessionId;
+    await seedFullUser(sessionId);
+
+    const result = await t.mutation(api.jcepApplications.submitApplication, {
+      ...application,
+      sessionId,
+    });
+    const admin = await loginAs({ roleNames: ['jcep_admin'] });
+    const list = await t.query(api.jcepApplications.listApplications, {
+      sessionId: admin.sessionId,
+    });
+    const item = list.groupedByYear[new Date().getFullYear()]?.find(
+      (row) => row._id === result.applicationId
+    );
+    expect(item?.contact).toMatchObject({ memberId: 'M00001', hasAccount: true });
+  });
+});
