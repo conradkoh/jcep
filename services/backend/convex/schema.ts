@@ -165,7 +165,8 @@ export default defineSchema({
     .index('by_username', ['username'])
     .index('by_email', ['email'])
     .index('by_name', ['name'])
-    .index('by_googleId', ['google.id']),
+    .index('by_googleId', ['google.id'])
+    .searchIndex('search_name', { searchField: 'name', filterFields: ['type'] }),
 
   /**
    * User sessions for authentication and state management.
