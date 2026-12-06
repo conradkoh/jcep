@@ -10,6 +10,8 @@ import {
   appendAudit,
   endRotationHistory,
   ensureApplicationContact,
+  loadMemberIds,
+  memberIdOf,
   requireAssignableContact,
   startRotationHistory,
   updateOpenHistoryAgeGroup,
@@ -520,20 +522,6 @@ export const addContactToRotation = mutation({
   },
 });
 
-/** Look up each distinct contact once. Missing legacy rows are absent from the map. */
-async function memberIdsByContact(
-  ctx: QueryCtx,
-  ids: (Id<'contacts'> | undefined)[]
-): Promise<Map<Id<'contacts'>, string>> {
-  const unique = [...new Set(ids.filter((id): id is Id<'contacts'> => id !== undefined))];
-  const memberIds = new Map<Id<'contacts'>, string>();
-  for (const id of unique) {
-    const contact = await ctx.db.get('contacts', id);
-    if (contact) memberIds.set(id, contact.memberId);
-  }
-  return memberIds;
-}
-
 /** One person's applications in the roster window, newest first. */
 interface PersonApplications {
   newest: Doc<'jcepApplications'>;
@@ -587,7 +575,7 @@ export const listParticipantsForOperator = query({
       .query('rotationParticipants')
       .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
       .collect();
-    const memberIds = await memberIdsByContact(
+    const identities = await loadMemberIds(
       ctx,
       rows.map((row) => row.contactId)
     );
@@ -597,7 +585,7 @@ export const listParticipantsForOperator = query({
         id: row._id,
         applicationId: row.applicationId ?? null,
         contactId: row.contactId ?? null,
-        memberId: row.contactId ? (memberIds.get(row.contactId) ?? null) : null,
+        memberId: memberIdOf(identities, row.contactId),
         fullName: row.fullName,
         ageGroup: row.ageGroup,
       }));
@@ -648,7 +636,7 @@ export const getRotationRoster = query({
       .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
       .collect();
 
-    const memberIds = await memberIdsByContact(ctx, [
+    const identities = await loadMemberIds(ctx, [
       ...eligible.map((app) => app.contactId),
       ...participantsOnRotation.map((participant) => participant.contactId),
     ]);
@@ -685,7 +673,7 @@ export const getRotationRoster = query({
         return {
           applicationId: application._id,
           contactId: application.contactId ?? null,
-          memberId: application.contactId ? (memberIds.get(application.contactId) ?? null) : null,
+          memberId: memberIdOf(identities, application.contactId),
           fullName: application.fullName,
           contactNumber: application.contactNumber,
           ageGroupChoice1: application.ageGroupChoice1,
@@ -711,7 +699,7 @@ export const getRotationRoster = query({
       .map((participant) => ({
         participantId: participant._id,
         contactId: participant.contactId ?? null,
-        memberId: participant.contactId ? (memberIds.get(participant.contactId) ?? null) : null,
+        memberId: memberIdOf(identities, participant.contactId),
         fullName: participant.fullName,
         ageGroup: participant.ageGroup,
       }))
@@ -902,7 +890,7 @@ export const getRotationYearOverview = query({
         const sortedParticipants = participants.sort((a, b) =>
           a.fullName.localeCompare(b.fullName)
         );
-        const memberIds = await memberIdsByContact(
+        const identities = await loadMemberIds(
           ctx,
           sortedParticipants.map((participant) => participant.contactId)
         );
@@ -914,7 +902,7 @@ export const getRotationYearOverview = query({
           return {
             participantId: participant._id,
             contactId: participant.contactId ?? null,
-            memberId: participant.contactId ? (memberIds.get(participant.contactId) ?? null) : null,
+            memberId: memberIdOf(identities, participant.contactId),
             fullName: participant.fullName,
             ageGroup: participant.ageGroup,
             nextRotationPreference: linkedForm?.nextRotationPreference ?? null,
@@ -931,7 +919,7 @@ export const getRotationYearOverview = query({
     );
 
     const unmatchedFormsForYear = activeForms.filter((form) => form.rotationParticipantId == null);
-    const unmatchedContactMemberIds = await memberIdsByContact(
+    const unmatchedIdentities = await loadMemberIds(
       ctx,
       unmatchedFormsForYear.flatMap((form) => [form.juniorCommanderContactId, form.buddyContactId])
     );
@@ -941,14 +929,10 @@ export const getRotationYearOverview = query({
         formId: form._id,
         juniorCommanderName: form.juniorCommanderName,
         juniorCommanderContactId: form.juniorCommanderContactId ?? null,
-        juniorCommanderMemberId: form.juniorCommanderContactId
-          ? (unmatchedContactMemberIds.get(form.juniorCommanderContactId) ?? null)
-          : null,
+        juniorCommanderMemberId: memberIdOf(unmatchedIdentities, form.juniorCommanderContactId),
         buddyName: form.buddyName,
         buddyContactId: form.buddyContactId ?? null,
-        buddyMemberId: form.buddyContactId
-          ? (unmatchedContactMemberIds.get(form.buddyContactId) ?? null)
-          : null,
+        buddyMemberId: memberIdOf(unmatchedIdentities, form.buddyContactId),
         rotationYear: form.rotationYear,
         rotationNumber: form.rotationNumber,
         rotationId: form.rotationId,

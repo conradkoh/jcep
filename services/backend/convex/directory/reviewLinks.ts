@@ -9,7 +9,7 @@ import { v } from 'convex/values';
 import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import { appendAudit, requireAssignableContact } from './store';
+import { appendAudit, loadMemberIds, memberIdOf, requireAssignableContact } from './store';
 import {
   DIRECTORY_MANAGE_PERMISSION,
   requireAuthenticatedPermission,
@@ -58,21 +58,6 @@ export interface ReviewFormQueueItem {
 }
 
 type DirectoryCtx = Parameters<typeof getAuthUser>[0];
-
-/** Load each linked contact once per queue read. A missing row stays null. */
-async function linkedMemberId(
-  ctx: QueryCtx,
-  cache: Map<Id<'contacts'>, string>,
-  contactId: Id<'contacts'> | undefined
-): Promise<string | null> {
-  if (contactId === undefined) return null;
-  const cached = cache.get(contactId);
-  if (cached !== undefined) return cached;
-  const contact = await ctx.db.get('contacts', contactId);
-  if (contact === null) return null;
-  cache.set(contactId, contact.memberId);
-  return contact.memberId;
-}
 
 /** Every function here starts with the directory permission, like `directory/contacts.ts`. */
 async function requireDirectoryUser(ctx: DirectoryCtx, args: { sessionId: SessionId }) {
@@ -175,14 +160,22 @@ export const listReviewFormContactQueue = query({
       .take(QUEUE_LIMIT + 1);
     const truncated = rows.length > QUEUE_LIMIT;
     const historyCache = new Map<Id<'rotations'>, Set<string>>();
-    const memberIdCache = new Map<Id<'contacts'>, string>();
+    // Only a form that misses a contact link enters the queue, so only those ids need a load.
+    const queued = rows
+      .slice(0, QUEUE_LIMIT)
+      .filter((form) => form.archivedAt == null)
+      .filter(
+        (form) => form.juniorCommanderContactId === undefined || form.buddyContactId === undefined
+      );
+    const identities = await loadMemberIds(
+      ctx,
+      queued.flatMap((form) => [form.juniorCommanderContactId, form.buddyContactId])
+    );
     const items: ReviewFormQueueItem[] = [];
 
-    for (const form of rows.slice(0, QUEUE_LIMIT)) {
-      if (form.archivedAt != null) continue;
+    for (const form of queued) {
       const hasJc = form.juniorCommanderContactId !== undefined;
       const hasBuddy = form.buddyContactId !== undefined;
-      if (hasJc && hasBuddy) continue;
 
       const rotationContacts =
         form.rotationId === undefined
@@ -197,12 +190,8 @@ export const listReviewFormContactQueue = query({
         buddyName: form.buddyName,
         juniorCommanderContactId: form.juniorCommanderContactId ?? null,
         buddyContactId: form.buddyContactId ?? null,
-        juniorCommanderMemberId: await linkedMemberId(
-          ctx,
-          memberIdCache,
-          form.juniorCommanderContactId
-        ),
-        buddyMemberId: await linkedMemberId(ctx, memberIdCache, form.buddyContactId),
+        juniorCommanderMemberId: memberIdOf(identities, form.juniorCommanderContactId),
+        buddyMemberId: memberIdOf(identities, form.buddyContactId),
         juniorCommanderSuggestions: hasJc
           ? []
           : markOnRotation(await juniorCommanderSuggestions(ctx, form), rotationContacts),

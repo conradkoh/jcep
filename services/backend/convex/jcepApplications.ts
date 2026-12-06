@@ -5,7 +5,7 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 import type { Id } from './_generated/dataModel';
 import { mutation, query } from './_generated/server';
 import type { QueryCtx } from './_generated/server';
-import { ensureApplicationContact } from './directory/store';
+import { ensureApplicationContact, loadMemberIds } from './directory/store';
 import {
   BASELINE_PROGRAMME_CONTENT_GENERATION,
   getPublishedProgrammeContent,
@@ -31,16 +31,16 @@ async function projectApplicationContact(
   contactId: Id<'contacts'> | undefined
 ): Promise<ApplicationContactProjection> {
   if (!contactId) return null;
-  const contact = await ctx.db.get('contacts', contactId);
-  if (!contact) return null;
+  const identity = (await loadMemberIds(ctx, [contactId])).get(contactId);
+  if (identity === undefined) return null;
   const open = await ctx.db
     .query('contactDuplicateSuggestions')
     .withIndex('by_contact_status', (q) => q.eq('contactId', contactId).eq('status', 'open'))
     .first();
   return {
     contactId,
-    memberId: contact.memberId,
-    hasAccount: contact.userId !== undefined,
+    memberId: identity.memberId,
+    hasAccount: identity.userId !== undefined,
     possibleDuplicate: open !== null,
   };
 }

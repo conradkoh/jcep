@@ -585,6 +585,38 @@ async function upsertSuggestion(
   await ctx.db.patch('contactDuplicateSuggestions', existing._id, { reasons: union });
 }
 
+/** The identity facts a member-ID projection needs. No phone, email or name is carried. */
+export interface ContactIdentity {
+  memberId: string;
+  userId: Id<'users'> | undefined;
+}
+
+/**
+ * Load the identity of each distinct contact once. An undefined id, or a row that no longer
+ * exists, stays absent from the map, so a row without a contact link projects to null.
+ */
+export async function loadMemberIds(
+  ctx: QueryCtx | MutationCtx,
+  ids: Iterable<Id<'contacts'> | undefined>
+): Promise<Map<Id<'contacts'>, ContactIdentity>> {
+  const identities = new Map<Id<'contacts'>, ContactIdentity>();
+  for (const id of new Set(ids)) {
+    if (id === undefined) continue;
+    const contact = await ctx.db.get('contacts', id);
+    if (contact) identities.set(id, { memberId: contact.memberId, userId: contact.userId });
+  }
+  return identities;
+}
+
+/** The member ID of a linked contact. Null when the row is unlinked or gone. */
+export function memberIdOf(
+  identities: Map<Id<'contacts'>, ContactIdentity>,
+  contactId: Id<'contacts'> | undefined
+): string | null {
+  if (contactId === undefined) return null;
+  return identities.get(contactId)?.memberId ?? null;
+}
+
 /** Resolve a member ID or a raw contact document ID. */
 export async function resolveContactRef(
   ctx: QueryCtx | MutationCtx,

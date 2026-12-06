@@ -7,6 +7,7 @@
  *
  * It exports no Convex functions and performs no permission checks: callers guard first.
  */
+import { loadMemberIds, memberIdOf, type ContactIdentity } from './store';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 
@@ -43,9 +44,13 @@ export async function listContactMergeRows(
     .take(MERGES_PER_CONTACT);
 
   const unique = uniqueMergeRows(asSource, asSurvivor);
-  const memberIds = await loadMemberIds(ctx, unique.values());
-  const rows = [...unique.values()]
-    .map((row) => toContactMergeRow(row, memberIds))
+  const mergeRows = [...unique.values()];
+  const identities = await loadMemberIds(
+    ctx,
+    mergeRows.flatMap((row) => [row.sourceContactId, row.survivorContactId])
+  );
+  const rows = mergeRows
+    .map((row) => toContactMergeRow(row, identities))
     .filter((row): row is ContactMergeRow => row !== null);
   return rows.sort((a, b) => b.mergedAt - a.mergedAt);
 }
@@ -60,36 +65,13 @@ function uniqueMergeRows(
   return unique;
 }
 
-/** One lookup per distinct contact; a missing contact stays absent from the map. */
-async function loadMemberIds(
-  ctx: QueryCtx,
-  rows: Iterable<Doc<'contactMerges'>>
-): Promise<Map<Id<'contacts'>, string>> {
-  const memberIds = new Map<Id<'contacts'>, string>();
-  for (const row of rows) {
-    await addMemberId(ctx, memberIds, row.sourceContactId);
-    await addMemberId(ctx, memberIds, row.survivorContactId);
-  }
-  return memberIds;
-}
-
-async function addMemberId(
-  ctx: QueryCtx,
-  memberIds: Map<Id<'contacts'>, string>,
-  contactId: Id<'contacts'>
-): Promise<void> {
-  if (memberIds.has(contactId)) return;
-  const contact = await ctx.db.get('contacts', contactId);
-  if (contact) memberIds.set(contactId, contact.memberId);
-}
-
 function toContactMergeRow(
   row: Doc<'contactMerges'>,
-  memberIds: Map<Id<'contacts'>, string>
+  identities: Map<Id<'contacts'>, ContactIdentity>
 ): ContactMergeRow | null {
-  const sourceMemberId = memberIds.get(row.sourceContactId);
-  const survivorMemberId = memberIds.get(row.survivorContactId);
-  if (sourceMemberId === undefined || survivorMemberId === undefined) return null;
+  const sourceMemberId = memberIdOf(identities, row.sourceContactId);
+  const survivorMemberId = memberIdOf(identities, row.survivorContactId);
+  if (sourceMemberId === null || survivorMemberId === null) return null;
   return {
     mergeId: row._id,
     sourceMemberId,

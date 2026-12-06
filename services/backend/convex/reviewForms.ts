@@ -16,6 +16,8 @@ import { resolveReviewViewer } from './directory/reviewAccess';
 import {
   ensureApplicationContact,
   getContactForUser,
+  loadMemberIds,
+  memberIdOf,
   requireAssignableContact,
 } from './directory/store';
 import { getLatestPublishedBank } from './reviewQuestionBanks';
@@ -402,37 +404,15 @@ async function withMemberIds(
   ctx: QueryCtx,
   forms: Doc<'reviewForms'>[]
 ): Promise<ReviewFormWithMemberIds[]> {
-  const memberIds = await loadContactMemberIds(ctx, forms);
+  const identities = await loadMemberIds(
+    ctx,
+    forms.flatMap((form) => [form.juniorCommanderContactId, form.buddyContactId])
+  );
   return forms.map((form) => ({
     ...form,
-    juniorCommanderMemberId: form.juniorCommanderContactId
-      ? (memberIds.get(form.juniorCommanderContactId) ?? null)
-      : null,
-    buddyMemberId: form.buddyContactId ? (memberIds.get(form.buddyContactId) ?? null) : null,
+    juniorCommanderMemberId: memberIdOf(identities, form.juniorCommanderContactId),
+    buddyMemberId: memberIdOf(identities, form.buddyContactId),
   }));
-}
-
-/** One lookup per distinct contact across both roles. */
-async function loadContactMemberIds(
-  ctx: QueryCtx,
-  forms: Doc<'reviewForms'>[]
-): Promise<Map<Id<'contacts'>, string>> {
-  const memberIds = new Map<Id<'contacts'>, string>();
-  for (const form of forms) {
-    await addLinkedMemberId(ctx, memberIds, form.juniorCommanderContactId);
-    await addLinkedMemberId(ctx, memberIds, form.buddyContactId);
-  }
-  return memberIds;
-}
-
-async function addLinkedMemberId(
-  ctx: QueryCtx,
-  memberIds: Map<Id<'contacts'>, string>,
-  contactId: Id<'contacts'> | undefined
-): Promise<void> {
-  if (contactId === undefined || memberIds.has(contactId)) return;
-  const contact = await ctx.db.get('contacts', contactId);
-  if (contact) memberIds.set(contactId, contact.memberId);
 }
 
 /**
