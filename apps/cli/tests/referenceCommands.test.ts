@@ -145,9 +145,9 @@ describe('programme-candidates: list', () => {
     });
     expect(parsed.data).toEqual({
       items: [
-        { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1 },
-        { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1 },
-        { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1 },
+        { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1, memberId: null },
+        { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1, memberId: null },
+        { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1, memberId: null },
       ],
       nextCursor: null,
     });
@@ -276,6 +276,7 @@ describe('programme-candidates: show', () => {
       fullName: 'Grace Chan',
       birthYear: 2005,
       revision: 1,
+      memberId: null,
     });
   });
 
@@ -704,6 +705,7 @@ describe('programme-candidates: help', () => {
     expect(MODULES.map((module) => module.name)).toEqual([
       'auth',
       'applications',
+      'contacts',
       'programme-candidates',
       'age-groups',
       'review-questions',
@@ -719,7 +721,7 @@ describe('programme-candidates: help', () => {
       '  applications    List, show, count, archive, and unarchive applications.'
     );
     expect(lines[applicationsIndex + 1]).toBe(
-      '  programme-candidates List, show, create, update, and delete candidates.'
+      '  contacts        List, show, create, update, archive, link directory contacts.'
     );
     expect(lines.every((line) => line.length <= 80)).toBe(true);
   });

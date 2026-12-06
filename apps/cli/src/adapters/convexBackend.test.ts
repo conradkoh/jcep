@@ -198,6 +198,7 @@ describe('createConvexBackend: application projections', () => {
               reasonForChoice2: null,
               acknowledgedMottoAndPledge: true,
               archivedAt: null,
+              contact: { memberId: 'M00001' },
             },
           ],
         },
@@ -215,6 +216,7 @@ describe('createConvexBackend: application projections', () => {
         ageGroupChoice1: 'RK',
         ageGroupChoice2: null,
         archivedAt: null,
+        memberId: 'M00001',
       },
     ]);
     const serialised = JSON.stringify(result);
@@ -238,6 +240,7 @@ describe('createConvexBackend: application projections', () => {
       archivedAt: null,
       archivedBy: null,
       userId: null,
+      contact: { memberId: 'M00002' },
     };
     const backend = createBackend(async () => success(record));
     expect(await backend.getApplication('sess', 'id1')).toEqual({
@@ -254,6 +257,7 @@ describe('createConvexBackend: application projections', () => {
       acknowledgedMottoAndPledge: true,
       archivedBy: null,
       userId: null,
+      memberId: 'M00002',
     });
 
     const empty = createBackend(async () => success(null));

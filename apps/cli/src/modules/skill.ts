@@ -14,6 +14,7 @@ const GUIDE_HEADER: readonly string[] = [
 const PERMISSIONS: readonly string[] = [
   'Permissions',
   '  applications          applications:manage',
+  '  contacts              directory:manage',
   '  rotations             rotations:manage',
   '  review-forms          reviews:manage for list, show, create and update',
   '                        rotations:manage for link',

@@ -29,6 +29,7 @@ describe('applications module registration', () => {
     expect(MODULES.map((module) => module.name)).toEqual([
       'auth',
       'applications',
+      'contacts',
       'programme-candidates',
       'age-groups',
       'review-questions',

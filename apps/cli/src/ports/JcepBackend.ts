@@ -1,4 +1,9 @@
 import type {
+  ContactRole,
+  ContactStage,
+  ContactStatus,
+} from '@workspace/backend/application/directory/contract';
+import type {
   ListInput,
   ListResult,
   Resource,
@@ -43,6 +48,58 @@ export interface ApplicationRow {
   ageGroupChoice1: AgeGroup;
   ageGroupChoice2: AgeGroup | null;
   archivedAt: number | null;
+  /** Linked directory contact, or null for a row the backfill has not reached. */
+  memberId: string | null;
+}
+
+/** One directory list row. Never carries a full phone number or an email address. */
+export interface ContactRow {
+  contactId: string;
+  memberId: string;
+  displayName: string;
+  stage: ContactStage;
+  status: ContactStatus;
+  phoneLast4: string | null;
+  hasAccount: boolean;
+}
+
+/** The person record `contacts show` prints. The full phone and the email appear here only. */
+export interface ContactDetail {
+  contactId: string;
+  memberId: string;
+  displayName: string;
+  phone: string | null;
+  email: string | null;
+  birthYear: number | null;
+  stage: ContactStage;
+  status: ContactStatus;
+  mergedIntoMemberId: string | null;
+  /** Role history, oldest first as the server returns it. `source` is the server's role source label. */
+  roles: { role: ContactRole; startedAt: number; endedAt: number | null; source: string }[];
+  account: { name: string; email: string | null } | null;
+  candidate: { candidateId: string; deleted: boolean } | null;
+}
+
+/** A duplicate hint an operator sees as a warning. It never blocks a write. */
+export interface ContactDuplicate {
+  memberId: string;
+  reasons: string[];
+}
+
+/** One account the directory can link. Roles and access levels are absent by design. */
+export interface AccountLinkRow {
+  userId: string;
+  name: string;
+  email: string;
+  /** The member ID of the contact that already holds this account, or null. */
+  linkedMemberId: string | null;
+}
+
+export interface ContactPage {
+  items: ContactRow[];
+  nextCursor: string | null;
+  /** true when a related-filter scope reached its scan limit. */
+  truncated: boolean;
 }
 
 export interface ApplicationRecord extends ApplicationRow {
@@ -93,6 +150,9 @@ export type ReviewFormStatus = 'not_started' | 'in_progress' | 'complete' | 'sub
 export interface RotationParticipantRow {
   id: string;
   applicationId: string | null;
+  contactId: string | null;
+  /** Populated when the row has a contact link. */
+  memberId: string | null;
   fullName: string;
   ageGroup: AgeGroup;
 }
@@ -180,6 +240,58 @@ export interface JcepBackend {
     sessionId: string,
     input: { rotationId: string; applicationId: string; ageGroup: AgeGroup | null }
   ): Promise<{ participantId: string | null }>;
+
+  // Contact directory. Every method requires `directory:manage` on the server.
+  listContacts(
+    sessionId: string,
+    input: {
+      search?: string;
+      stage?: ContactStage;
+      status?: ContactStatus;
+      cursor: string | null;
+    }
+  ): Promise<ContactPage>;
+  getContact(sessionId: string, ref: string): Promise<ContactDetail | null>;
+  createContact(
+    sessionId: string,
+    input: {
+      displayName: string;
+      phone?: string;
+      email?: string;
+      birthYear?: number;
+      asCommander?: boolean;
+    }
+  ): Promise<{ contactId: string; memberId: string; possibleDuplicates: ContactDuplicate[] }>;
+  updateContact(
+    sessionId: string,
+    ref: string,
+    patch: {
+      displayName?: string;
+      phone?: string | null;
+      email?: string | null;
+      birthYear?: number | null;
+    }
+  ): Promise<{ contactId: string; memberId: string; possibleDuplicates: ContactDuplicate[] }>;
+  archiveContact(
+    sessionId: string,
+    ref: string
+  ): Promise<{ contactId: string; status: ContactStatus }>;
+  unarchiveContact(
+    sessionId: string,
+    ref: string
+  ): Promise<{ contactId: string; status: ContactStatus }>;
+  findAccountsByEmail(sessionId: string, email: string): Promise<AccountLinkRow[]>;
+  linkContactAccount(
+    sessionId: string,
+    ref: string,
+    userId: string
+  ): Promise<{ contactId: string; userId: string }>;
+  unlinkContactAccount(sessionId: string, ref: string): Promise<{ contactId: string }>;
+  /** Place a contact with no application on a rotation. Needs `rotations:manage`. */
+  addContactToRotation(
+    sessionId: string,
+    input: { rotationId: string; contact: string; ageGroup: AgeGroup }
+  ): Promise<{ participantId: string }>;
 
   // Review forms. Reads and writes require `reviews:manage`, except link, which needs `rotations:manage`.
   listReviewForms(

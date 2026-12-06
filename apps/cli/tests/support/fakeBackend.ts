@@ -38,16 +38,26 @@ export type FakeBackendMethod =
   | 'writeReference'
   | OperatorMethodName;
 
-/** Roster and review form methods. Each has a typed default; a focused test can override one. */
+/** Roster, directory and review form methods. Each has a typed default a test can override. */
 export type OperatorMethodName =
   | 'createRotation'
   | 'updateRotation'
   | 'deleteRotation'
   | 'listRotationParticipants'
   | 'addRotationParticipant'
+  | 'addContactToRotation'
   | 'removeRotationParticipant'
   | 'assignRotationParticipant'
   | 'setRotationParticipantAgeGroup'
+  | 'listContacts'
+  | 'getContact'
+  | 'createContact'
+  | 'updateContact'
+  | 'archiveContact'
+  | 'unarchiveContact'
+  | 'findAccountsByEmail'
+  | 'linkContactAccount'
+  | 'unlinkContactAccount'
   | 'listReviewForms'
   | 'getReviewForm'
   | 'createReviewForm'
@@ -57,6 +67,9 @@ export type OperatorMethodName =
 export const FAKE_ROTATION_ID = 'rotation-fake-default';
 export const FAKE_PARTICIPANT_ID = 'participant-fake-default';
 export const FAKE_FORM_ID = 'form-fake-default';
+export const FAKE_CONTACT_ID = 'contact-fake-default';
+export const FAKE_CONTACT_MEMBER_ID = 'M00042';
+export const FAKE_ACCOUNT_ID = 'users_fake_account';
 
 export interface FakeIdentity {
   userId: string;
@@ -89,6 +102,8 @@ export interface FakeApplication {
   reasonForChoice2: string | null;
   acknowledgedMottoAndPledge: boolean;
   userId: string | null;
+  /** Optional so existing fixtures stay valid; the fake normalises it to null. */
+  memberId?: string | null;
 }
 
 export interface FakeCandidate {
@@ -97,6 +112,8 @@ export interface FakeCandidate {
   birthYear: number;
   revision: number;
   deleted: boolean;
+  /** Optional so existing fixtures stay valid; the fake normalises it to null. */
+  memberId?: string | null;
 }
 
 export interface FakeAgeGroupOption {
@@ -265,6 +282,7 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     ageGroupChoice1: application.ageGroupChoice1,
     ageGroupChoice2: application.ageGroupChoice2,
     archivedAt: application.archivedAt,
+    memberId: application.memberId ?? null,
   });
 
   const toRecord = (application: FakeApplication): ApplicationRecord => ({
@@ -277,14 +295,21 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     userId: application.userId,
   });
 
-  // The CLI keeps its P1 JSON shape until P7 adds the member ID, so the projection omits it.
-  const toCandidateRow = (candidate: FakeCandidate): RowMap['programme-candidates'] =>
-    ({
-      id: candidate.id,
-      fullName: candidate.fullName,
-      birthYear: candidate.birthYear,
-      revision: candidate.revision,
-    }) as RowMap['programme-candidates'];
+  const toCandidateRow = (candidate: FakeCandidate): RowMap['programme-candidates'] => ({
+    id: candidate.id,
+    fullName: candidate.fullName,
+    birthYear: candidate.birthYear,
+    revision: candidate.revision,
+    memberId: candidate.memberId ?? null,
+  });
+
+  // Write results keep the P1 candidate shape: the member ID is a read-only projection.
+  const toCandidateWriteRow = (candidate: FakeCandidate): WriteResult<'programme-candidates'> => ({
+    id: candidate.id,
+    fullName: candidate.fullName,
+    birthYear: candidate.birthYear,
+    revision: candidate.revision,
+  });
 
   const toAgeGroupRow = (option: FakeAgeGroupOption): RowMap['age-groups'] => ({
     id: option.id as RowMap['age-groups']['id'],
@@ -698,7 +723,7 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
 
   const writeCandidate = (
     input: WriteInput<'programme-candidates'>
-  ): RowMap['programme-candidates'] | WriteResult<'programme-candidates'> => {
+  ): WriteResult<'programme-candidates'> => {
     const existing = state.candidates.find((candidate) => candidate.id === input.id);
     switch (input.operation) {
       case 'create': {
@@ -708,7 +733,7 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
             existing.fullName === input.value.fullName &&
             existing.birthYear === input.value.birthYear
           ) {
-            return toCandidateRow(existing);
+            return toCandidateWriteRow(existing);
           }
           throw new BackendError('conflict', {
             details: { currentRevision: existing.revision },
@@ -722,7 +747,7 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
           deleted: false,
         };
         state.candidates.push(created);
-        return toCandidateRow(created);
+        return toCandidateWriteRow(created);
       }
       case 'update': {
         if (existing === undefined || existing.deleted) throw new BackendError('not_found');
@@ -730,12 +755,12 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
         const fullName = input.value.fullName ?? existing.fullName;
         const birthYear = input.value.birthYear ?? existing.birthYear;
         if (fullName === existing.fullName && birthYear === existing.birthYear) {
-          return toCandidateRow(existing);
+          return toCandidateWriteRow(existing);
         }
         existing.fullName = fullName;
         existing.birthYear = birthYear;
         existing.revision += 1;
-        return toCandidateRow(existing);
+        return toCandidateWriteRow(existing);
       }
       case 'delete': {
         if (existing === undefined) throw new BackendError('not_found');
@@ -870,6 +895,10 @@ function operatorDefaults(
       record('addRotationParticipant', [sessionId, input]);
       return { participantId: FAKE_PARTICIPANT_ID };
     },
+    addContactToRotation: async (sessionId, input) => {
+      record('addContactToRotation', [sessionId, input]);
+      return { participantId: FAKE_PARTICIPANT_ID };
+    },
     removeRotationParticipant: async (sessionId, participantId) => {
       record('removeRotationParticipant', [sessionId, participantId]);
     },
@@ -880,6 +909,50 @@ function operatorDefaults(
     setRotationParticipantAgeGroup: async (sessionId, input) => {
       record('setRotationParticipantAgeGroup', [sessionId, input]);
       return { participantId: FAKE_PARTICIPANT_ID };
+    },
+    listContacts: async (sessionId, input) => {
+      record('listContacts', [sessionId, input]);
+      return { items: [], nextCursor: null, truncated: false };
+    },
+    getContact: async (sessionId, ref) => {
+      record('getContact', [sessionId, ref]);
+      return null;
+    },
+    createContact: async (sessionId, input) => {
+      record('createContact', [sessionId, input]);
+      return {
+        contactId: FAKE_CONTACT_ID,
+        memberId: FAKE_CONTACT_MEMBER_ID,
+        possibleDuplicates: [],
+      };
+    },
+    updateContact: async (sessionId, ref, patch) => {
+      record('updateContact', [sessionId, ref, patch]);
+      return {
+        contactId: FAKE_CONTACT_ID,
+        memberId: FAKE_CONTACT_MEMBER_ID,
+        possibleDuplicates: [],
+      };
+    },
+    archiveContact: async (sessionId, ref) => {
+      record('archiveContact', [sessionId, ref]);
+      return { contactId: FAKE_CONTACT_ID, status: 'archived' as const };
+    },
+    unarchiveContact: async (sessionId, ref) => {
+      record('unarchiveContact', [sessionId, ref]);
+      return { contactId: FAKE_CONTACT_ID, status: 'active' as const };
+    },
+    findAccountsByEmail: async (sessionId, email) => {
+      record('findAccountsByEmail', [sessionId, email]);
+      return [];
+    },
+    linkContactAccount: async (sessionId, ref, userId) => {
+      record('linkContactAccount', [sessionId, ref, userId]);
+      return { contactId: FAKE_CONTACT_ID, userId };
+    },
+    unlinkContactAccount: async (sessionId, ref) => {
+      record('unlinkContactAccount', [sessionId, ref]);
+      return { contactId: FAKE_CONTACT_ID };
     },
     listReviewForms: async (sessionId, input) => {
       record('listReviewForms', [sessionId, input]);

@@ -108,7 +108,14 @@ describe('nested rotation roster commands', () => {
     const harness = createHarness({
       backend: {
         listRotationParticipants: async () => [
-          { id: 'part-1', applicationId: 'app-1', fullName: 'Ada Lim', ageGroup: 'RK' },
+          {
+            id: 'part-1',
+            applicationId: 'app-1',
+            contactId: 'contact-1',
+            memberId: 'M00001',
+            fullName: 'Ada Lim',
+            ageGroup: 'RK',
+          },
         ],
       },
     });
@@ -143,10 +150,19 @@ describe('nested rotation roster commands', () => {
           {
             id: PARTICIPANT_ID,
             applicationId: APPLICATION_ID,
+            contactId: 'contact-1',
+            memberId: 'M00001',
             fullName: 'Ada Lim',
             ageGroup: 'RK',
           },
-          { id: LONG_ID, applicationId: ROTATION_ID, fullName: 'Ben Ong', ageGroup: 'DR' },
+          {
+            id: LONG_ID,
+            applicationId: ROTATION_ID,
+            contactId: 'contact-2',
+            memberId: 'M00002',
+            fullName: 'Ben Ong',
+            ageGroup: 'DR',
+          },
         ],
       },
     });

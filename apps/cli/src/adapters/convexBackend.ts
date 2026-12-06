@@ -1,4 +1,9 @@
 import type {
+  ContactRole,
+  ContactStage,
+  ContactStatus,
+} from '@workspace/backend/application/directory/contract';
+import type {
   ListInput,
   ListResult,
   Resource,
@@ -20,6 +25,9 @@ import type {
   AuthState,
   BackendFailureDetails,
   BackendFailureKind,
+  ContactDetail,
+  ContactDuplicate,
+  ContactRow,
   JcepBackend,
   ReviewFormRow,
   ReviewFormStatus,
@@ -42,6 +50,8 @@ const UNAUTHENTICATED_REASONS = [
   'user_not_found',
 ] as const;
 const REFERENCE_PAGE_SIZE = 50;
+/** Directory pages are bounded the same way as reference pages. */
+const CONTACT_PAGE_SIZE = 50;
 const REFERENCE_ERROR_KINDS: Record<string, BackendFailureKind> = {
   WRITE_DISABLED: 'write_disabled',
   CONFLICT: 'conflict',
@@ -59,6 +69,8 @@ interface ApplicationSource {
   ageGroupChoice1: AgeGroup;
   ageGroupChoice2: AgeGroup | null;
   archivedAt?: number | null;
+  /** The read-only contact projection an application row carries. */
+  contact?: { memberId: string } | null;
   contactNumber: string;
   reasonForChoice1: string;
   reasonForChoice2: string | null;
@@ -211,28 +223,20 @@ export function createConvexBackend(options: {
     }
   }
 
-  /** Drop the P2 read projection until the CLI displays member IDs in P7. */
-  function withoutMemberId<T extends { memberId: string | null }>(row: T): Omit<T, 'memberId'> {
-    const { memberId: _memberId, ...rest } = row;
-    return rest;
-  }
-
   async function listCandidates(sessionId: string, input: ListInput<'programme-candidates'>) {
     const page = await client.query(api.programmeAdministration.listCandidates, {
       sessionId: sessionId as SessionId,
       batchYear: input.batchYear,
       paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
     });
-    // The operator CLI keeps its P1 JSON shape until P7 adds the member ID.
-    return { items: page.items.map(withoutMemberId), nextCursor: page.nextCursor };
+    return { items: page.items, nextCursor: page.nextCursor };
   }
 
   async function getCandidate(sessionId: string, id: string) {
-    const row = await client.query(api.programmeAdministration.getCandidate, {
+    return await client.query(api.programmeAdministration.getCandidate, {
       sessionId: sessionId as SessionId,
       id,
     });
-    return row === null ? null : withoutMemberId(row);
   }
 
   async function writeCandidate(sessionId: string, input: WriteInput<'programme-candidates'>) {
@@ -615,6 +619,126 @@ export function createConvexBackend(options: {
         return { participantId: optionalId(result.participantId) };
       }),
 
+    listContacts: (sessionId, input) =>
+      call(async () => {
+        const page = await client.query(api.directory.contacts.listContacts, {
+          sessionId: sessionId as SessionId,
+          search: input.search,
+          filters: { stage: input.stage, status: input.status },
+          paginationOpts: { numItems: CONTACT_PAGE_SIZE, cursor: input.cursor },
+        });
+        return {
+          items: page.items.map(toContactRow),
+          nextCursor: page.nextCursor,
+          truncated: page.truncated,
+        };
+      }),
+
+    getContact: (sessionId, ref) =>
+      call(async () => {
+        const record = await client.query(api.directory.contacts.getContactRecord, {
+          sessionId: sessionId as SessionId,
+          contact: ref,
+        });
+        return record === null ? null : toContactDetail(record);
+      }),
+
+    createContact: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.contacts.createContact, {
+          sessionId: sessionId as SessionId,
+          displayName: input.displayName,
+          phone: input.phone,
+          email: input.email,
+          birthYear: input.birthYear,
+          asCommander: input.asCommander,
+        });
+        return {
+          contactId: String(result.contactId),
+          memberId: result.memberId,
+          possibleDuplicates: toDuplicates(result.possibleDuplicates),
+        };
+      }),
+
+    updateContact: (sessionId, ref, patch) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.contacts.updateContact, {
+          sessionId: sessionId as SessionId,
+          contact: ref,
+          displayName: patch.displayName,
+          phone: patch.phone,
+          email: patch.email,
+          birthYear: patch.birthYear,
+        });
+        return {
+          contactId: String(result.contactId),
+          memberId: result.memberId,
+          possibleDuplicates: toDuplicates(result.possibleDuplicates),
+        };
+      }),
+
+    archiveContact: (sessionId, ref) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.contacts.archiveContact, {
+          sessionId: sessionId as SessionId,
+          contact: ref,
+        });
+        return { contactId: String(result.contactId), status: result.status };
+      }),
+
+    unarchiveContact: (sessionId, ref) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.contacts.unarchiveContact, {
+          sessionId: sessionId as SessionId,
+          contact: ref,
+        });
+        return { contactId: String(result.contactId), status: result.status };
+      }),
+
+    findAccountsByEmail: (sessionId, email) =>
+      call(async () => {
+        const rows = await client.query(api.directory.accounts.searchAccountsForLinking, {
+          sessionId: sessionId as SessionId,
+          term: email,
+        });
+        return rows.map((row) => ({
+          userId: String(row.userId),
+          name: row.name,
+          email: row.email,
+          linkedMemberId: row.linkedMemberId,
+        }));
+      }),
+
+    linkContactAccount: (sessionId, ref, userId) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.accounts.linkAccount, {
+          sessionId: sessionId as SessionId,
+          contact: ref,
+          userId: userId as Id<'users'>,
+        });
+        return { contactId: String(result.contactId), userId: String(result.userId) };
+      }),
+
+    unlinkContactAccount: (sessionId, ref) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.accounts.unlinkAccount, {
+          sessionId: sessionId as SessionId,
+          contact: ref,
+        });
+        return { contactId: String(result.contactId) };
+      }),
+
+    addContactToRotation: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.rotations.addContactToRotation, {
+          sessionId: sessionId as SessionId,
+          rotationId: input.rotationId as Id<'rotations'>,
+          contact: input.contact,
+          ageGroup: input.ageGroup,
+        });
+        return { participantId: String(result.participantId) };
+      }),
+
     listReviewForms: (sessionId, input) =>
       call(async () => {
         const page = await client.query(api.reviewForms.listForOperator, {
@@ -709,6 +833,7 @@ function unauthenticatedReason(
   return known;
 }
 
+// fallow-ignore-next-line complexity
 function toApplicationRow(record: ApplicationSource): ApplicationRow {
   return {
     _id: record._id,
@@ -718,6 +843,7 @@ function toApplicationRow(record: ApplicationSource): ApplicationRow {
     ageGroupChoice1: record.ageGroupChoice1,
     ageGroupChoice2: record.ageGroupChoice2 ?? null,
     archivedAt: record.archivedAt ?? null,
+    memberId: record.contact?.memberId ?? null,
   };
 }
 
@@ -737,15 +863,90 @@ function toApplicationRecord(record: ApplicationSource): ApplicationRecord {
 function toRotationParticipantRow(row: {
   id: string;
   applicationId: string | null;
+  contactId: string | null;
+  memberId: string | null;
   fullName: string;
   ageGroup: AgeGroup;
 }): RotationParticipantRow {
   return {
     id: row.id,
     applicationId: row.applicationId,
+    contactId: row.contactId,
+    memberId: row.memberId,
     fullName: row.fullName,
     ageGroup: row.ageGroup,
   };
+}
+
+/** Directory list rows carry the masked phone only; the full phone and email never cross this seam. */
+function toContactRow(row: {
+  contactId: string;
+  memberId: string;
+  displayName: string;
+  stage: ContactStage;
+  status: ContactStatus;
+  phoneLast4: string | null;
+  hasAccount: boolean;
+}): ContactRow {
+  return {
+    contactId: String(row.contactId),
+    memberId: row.memberId,
+    displayName: row.displayName,
+    stage: row.stage,
+    status: row.status,
+    phoneLast4: row.phoneLast4 ?? null,
+    hasAccount: row.hasAccount,
+  };
+}
+
+/** The person record keeps the identity, role, account and candidate facts a `show` prints. */
+// fallow-ignore-next-line complexity
+function toContactDetail(record: {
+  contactId: string;
+  memberId: string;
+  displayName: string;
+  // fallow-ignore-next-line code-duplication
+  phoneDisplay: string | null;
+  email: string | null;
+  birthYear: number | null;
+  stage: ContactStage;
+  status: ContactStatus;
+  mergedIntoMemberId: string | null;
+  roles: { role: ContactRole; startedAt: number; endedAt: number | null; source: string }[];
+  account: { name: string; email: string | null } | null;
+  candidate: { candidateId: string; deleted: boolean } | null;
+}): ContactDetail {
+  return {
+    contactId: String(record.contactId),
+    memberId: record.memberId,
+    displayName: record.displayName,
+    phone: record.phoneDisplay ?? null,
+    email: record.email ?? null,
+    birthYear: record.birthYear ?? null,
+    stage: record.stage,
+    status: record.status,
+    mergedIntoMemberId: record.mergedIntoMemberId ?? null,
+    roles: record.roles.map((role) => ({
+      role: role.role,
+      startedAt: role.startedAt,
+      endedAt: role.endedAt ?? null,
+      source: role.source,
+    })),
+    account:
+      record.account === null
+        ? null
+        : { name: record.account.name, email: record.account.email ?? null },
+    candidate:
+      record.candidate === null
+        ? null
+        : { candidateId: record.candidate.candidateId, deleted: record.candidate.deleted },
+  };
+}
+
+function toDuplicates(
+  rows: readonly { memberId: string; reasons: string[] }[]
+): ContactDuplicate[] {
+  return rows.map((row) => ({ memberId: row.memberId, reasons: [...row.reasons] }));
 }
 
 /** Explicit projection of an operator review form. Access tokens and form content are dropped. */
