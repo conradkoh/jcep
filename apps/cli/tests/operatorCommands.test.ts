@@ -137,7 +137,16 @@ describe('nested rotation roster commands', () => {
       target: 'dev',
       command: 'rotations.participants.list',
       data: {
-        items: [{ id: 'part-1', applicationId: 'app-1', fullName: 'Ada Lim', ageGroup: 'RK' }],
+        items: [
+          {
+            id: 'part-1',
+            applicationId: 'app-1',
+            contactId: 'contact-1',
+            memberId: 'M00001',
+            fullName: 'Ada Lim',
+            ageGroup: 'RK',
+          },
+        ],
       },
     });
     expect(result.stderr).toEqual([]);
@@ -168,7 +177,7 @@ describe('nested rotation roster commands', () => {
     });
     const result = await harness.run(['rotations', 'participants', 'list', ROTATION_ID, '--dev']);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout[0]).toMatch(/NAME\s+AGE GROUP\s+PARTICIPANT ID\s+APPLICATION ID/);
+    expect(result.stdout[0]).toMatch(/MEMBER\s+NAME\s+AGE GROUP\s+PARTICIPANT ID\s+APPLICATION ID/);
     expect(result.stdout[1]).toContain('Ada Lim');
     expect(result.stdout[1]).toContain(PARTICIPANT_ID);
     expect(result.stdout[1]).toContain(APPLICATION_ID);
@@ -487,6 +496,39 @@ describe('review form commands', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout.find((line) => line.startsWith(FORM_ID))).toContain('Ada Lim');
     expect(result.stdout.find((line) => line.startsWith(LONG_ID))).toBeDefined();
+  });
+
+  it('prints both member IDs on the list row and on the detail', async () => {
+    const row = {
+      id: FORM_ID,
+      year: 2025,
+      rotationNumber: 1,
+      rotationId: ROTATION_ID,
+      participantId: PARTICIPANT_ID,
+      buddyName: 'Buddy',
+      juniorCommanderName: 'Ada Lim',
+      juniorCommanderMemberId: 'M00001',
+      buddyMemberId: 'M00002',
+      ageGroup: 'RK' as const,
+      evaluationDate: DEV_EVALUATION_DATE,
+      status: 'not_started' as const,
+    };
+    const harness = createHarness({
+      backend: {
+        listReviewForms: async () => ({ items: [row], nextCursor: null }),
+        getReviewForm: async () => row,
+      },
+    });
+    const list = await harness.run(['review-forms', 'list', '--year', '2025', '--dev']);
+    expect(list.exitCode).toBe(0);
+    expect(list.stdout[0]).toMatch(/JC MEMBER\s+BUDDY\s+BUDDY MEMBER/);
+    expect(list.stdout[1]).toContain('M00001');
+    expect(list.stdout[1]).toContain('M00002');
+
+    const show = await harness.run(['review-forms', 'show', FORM_ID, '--dev']);
+    expect(show.exitCode).toBe(0);
+    expect(show.stdout).toContain('JC member ID      M00001');
+    expect(show.stdout).toContain('Buddy member ID   M00002');
   });
 
   it('maps a missing form to NOT_FOUND with fixed copy', async () => {

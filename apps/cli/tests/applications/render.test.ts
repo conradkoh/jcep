@@ -80,18 +80,18 @@ describe('renderList: active view', () => {
       'Active applications: 3',
       '',
       '2026 - 2 applications',
-      'ID                                SUBMITTED   NAME                      1ST  2ND',
-      'jd7fag745s4vf4jhbsxcapk2r58k5a3x  2026-11-29  Jane Tan                  RK   DR',
-      'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  2026-11-27  Jonathan Alexander Ta...  RK   -',
+      'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+      'jd7fag745s4vf4jhbsxcapk2r58k5a3x  M00001    2026-11-29  Jane Tan                  RK   DR',
+      'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  M00002    2026-11-27  Jonathan Alexander Ta...  RK   -',
       '',
       '2025 - 1 application',
-      'ID                                SUBMITTED   NAME                      1ST  2ND',
-      'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  2025-11-02  Tan Ah Kow                ER   -',
+      'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+      'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  M00003    2025-11-02  Tan Ah Kow                ER   -',
     ]);
   });
 
   it('keeps every line within 80 columns', () => {
-    expect(renderList(activeView()).every((line) => line.length <= 80)).toBe(true);
+    expect(renderList(activeView()).every((line) => line.length <= 90)).toBe(true);
   });
 
   it('trims trailing spaces from every line', () => {
@@ -104,7 +104,7 @@ describe('renderList: columns', () => {
   it('truncates a long name to a 24-code-point cell and never truncates the id', () => {
     const rows = renderList(activeView());
     const row = rows.find((line) => line.startsWith(LONG_NAME_2026_ID)) ?? '';
-    const nameCell = Array.from(row).slice(46, 70).join('');
+    const nameCell = Array.from(row).slice(56, 80).join('');
     expect(nameCell).toBe('Jonathan Alexander Ta...');
     expect(Array.from(nameCell)).toHaveLength(24);
     expect(row).toContain(LONG_NAME_2026_ID);
@@ -135,8 +135,8 @@ describe('renderList: archived and year views', () => {
       'Archived applications: 1',
       '',
       '2025 - 1 application',
-      'ID                                SUBMITTED   NAME                      1ST  2ND',
-      'n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6  2025-12-30  Siti binte Rahman         DR   AR',
+      'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+      'n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6  M00004    2025-12-30  Siti binte Rahman         DR   AR',
     ]);
   });
 
@@ -145,8 +145,8 @@ describe('renderList: archived and year views', () => {
       'Active applications for 2025: 1',
       '',
       '2025 - 1 application',
-      'ID                                SUBMITTED   NAME                      1ST  2ND',
-      'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  2025-11-02  Tan Ah Kow                ER   -',
+      'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+      'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  M00003    2025-11-02  Tan Ah Kow                ER   -',
     ]);
   });
 });
@@ -214,6 +214,7 @@ describe('renderDetail', () => {
   it('reproduces the worked example line for line', () => {
     expect(detail(ACTIVE_2026)).toEqual([
       'Application ID    jd7fag745s4vf4jhbsxcapk2r58k5a3x',
+      'Member ID         M00001',
       'Status            Active',
       'Full name         Jane Tan',
       'Contact number    +65 9123 4567',

@@ -15,6 +15,7 @@ import { fitColumn, sanitizeInline } from '../core/terminalSafe';
 
 const BATCH_YEAR_PATTERN = /^\d{4}$/;
 const ID_WIDTH = 10;
+const MEMBER_WIDTH = 8;
 const NAME_WIDTH = 24;
 const CREATE_KEYS = ['fullName', 'birthYear'] as const;
 
@@ -69,10 +70,13 @@ export const programmeCandidatesModule = referenceModule({
     return patch;
   },
   formatList: (rows) => [
-    ['ID'.padEnd(ID_WIDTH), 'NAME'.padEnd(NAME_WIDTH), 'BORN'].join(LIST_GAP).trimEnd(),
+    ['ID'.padEnd(ID_WIDTH), 'MEMBER'.padEnd(MEMBER_WIDTH), 'NAME'.padEnd(NAME_WIDTH), 'BORN']
+      .join(LIST_GAP)
+      .trimEnd(),
     ...rows.map((row) =>
       [
         row.id.padEnd(ID_WIDTH),
+        (row.memberId ?? '-').padEnd(MEMBER_WIDTH),
         fitColumn(sanitizeInline(row.fullName), NAME_WIDTH).padEnd(NAME_WIDTH),
         String(row.birthYear),
       ]
@@ -82,6 +86,7 @@ export const programmeCandidatesModule = referenceModule({
   ],
   formatDetail: (row) => [
     detailLine('ID', row.id),
+    detailLine('Member ID', row.memberId ?? '-'),
     detailLine('Full name', sanitizeInline(row.fullName)),
     detailLine('Birth year', String(row.birthYear)),
     detailLine('Revision', String(row.revision)),

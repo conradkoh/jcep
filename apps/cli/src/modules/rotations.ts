@@ -247,8 +247,8 @@ const deleteCommand: CommandSpec = {
 
 // ─── Roster commands ─────────────────────────────────────────────────────────
 
-const ROSTER_HEADINGS = ['NAME', 'AGE GROUP', 'PARTICIPANT ID', 'APPLICATION ID'];
-const ROSTER_WIDTHS = [28, 9, CONVEX_ID_MAX_LENGTH, CONVEX_ID_MAX_LENGTH];
+const ROSTER_HEADINGS = ['MEMBER', 'NAME', 'AGE GROUP', 'PARTICIPANT ID', 'APPLICATION ID'];
+const ROSTER_WIDTHS = [8, 28, 9, CONVEX_ID_MAX_LENGTH, CONVEX_ID_MAX_LENGTH];
 
 function rosterLines(rows: readonly RotationParticipantRow[]): string[] {
   if (rows.length === 0) return ['No participants on this rotation.'];
@@ -256,6 +256,7 @@ function rosterLines(rows: readonly RotationParticipantRow[]): string[] {
     ROSTER_HEADINGS,
     ROSTER_WIDTHS,
     rows.map((row) => [
+      row.memberId ?? '-',
       sanitizeInline(row.fullName),
       row.ageGroup,
       row.id,

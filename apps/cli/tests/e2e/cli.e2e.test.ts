@@ -208,17 +208,18 @@ const APPLICATIONS_LIST = [
   'Active applications: 3',
   '',
   '2026 - 2 applications',
-  'ID                                SUBMITTED   NAME                      1ST  2ND',
-  'jd7fag745s4vf4jhbsxcapk2r58k5a3x  2026-11-29  Jane Tan                  RK   DR',
-  'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  2026-11-27  Jonathan Alexander Ta...  RK   -',
+  'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+  'jd7fag745s4vf4jhbsxcapk2r58k5a3x  M00001    2026-11-29  Jane Tan                  RK   DR',
+  'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  M00002    2026-11-27  Jonathan Alexander Ta...  RK   -',
   '',
   '2025 - 1 application',
-  'ID                                SUBMITTED   NAME                      1ST  2ND',
-  'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  2025-11-02  Tan Ah Kow                ER   -',
+  'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+  'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  M00003    2025-11-02  Tan Ah Kow                ER   -',
 ];
 
 const APPLICATION_DETAIL = [
   'Application ID    jd7fag745s4vf4jhbsxcapk2r58k5a3x',
+  'Member ID         M00001',
   'Status            Active',
   'Full name         Jane Tan',
   'Contact number    +65 9123 4567',
@@ -284,6 +285,7 @@ describe('jcep cli e2e: applications', () => {
       'applicationId',
       'archivedAt',
       'fullName',
+      'memberId',
       'submissionYear',
       'submittedAt',
     ]);

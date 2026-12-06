@@ -91,8 +91,18 @@ function readFormId(input: CommandInput): string {
   return requireDocumentId(input.positional ?? '', 'form ID', MODULE);
 }
 
-const FORM_TABLE_HEADINGS = ['ID', 'YEAR', 'SLOT', 'STATUS', 'AGE', 'JUNIOR COMMANDER', 'BUDDY'];
-const FORM_TABLE_WIDTHS = [CONVEX_ID_MAX_LENGTH, 6, 5, 12, 4, 24, 20];
+const FORM_TABLE_HEADINGS = [
+  'ID',
+  'YEAR',
+  'SLOT',
+  'STATUS',
+  'AGE',
+  'JUNIOR COMMANDER',
+  'JC MEMBER',
+  'BUDDY',
+  'BUDDY MEMBER',
+];
+const FORM_TABLE_WIDTHS = [CONVEX_ID_MAX_LENGTH, 6, 5, 12, 4, 24, 9, 20, 12];
 
 function formRows(rows: readonly ReviewFormRow[]): string[] {
   if (rows.length === 0) return ['No review forms match these filters.'];
@@ -106,11 +116,14 @@ function formRows(rows: readonly ReviewFormRow[]): string[] {
       row.status,
       row.ageGroup,
       sanitizeInline(row.juniorCommanderName),
+      row.juniorCommanderMemberId ?? '-',
       sanitizeInline(row.buddyName),
+      row.buddyMemberId ?? '-',
     ])
   );
 }
 
+// fallow-ignore-next-line complexity
 function formDetail(row: ReviewFormRow): string[] {
   return [
     detailLine('ID', row.id),
@@ -120,7 +133,9 @@ function formDetail(row: ReviewFormRow): string[] {
     detailLine('Age group', row.ageGroup),
     detailLine('Evaluation date', formatUtcDateTime(row.evaluationDate)),
     detailLine('Junior commander', sanitizeInline(row.juniorCommanderName)),
+    detailLine('JC member ID', row.juniorCommanderMemberId ?? '-'),
     detailLine('Buddy', sanitizeInline(row.buddyName)),
+    detailLine('Buddy member ID', row.buddyMemberId ?? '-'),
     detailLine('Participant ID', row.participantId ?? ''),
     detailLine('Rotation ID', row.rotationId ?? ''),
   ];
@@ -210,7 +225,12 @@ const createCommand: CommandSpec = {
       summary: 'Buddy commander contact (member ID).',
     },
   ],
-  helpLines: ['The year, slot, evaluation date and junior', 'commander come from the participant.'],
+  helpLines: [
+    'The year, slot, evaluation date and junior',
+    'commander come from the participant.',
+    'The buddy is a commander contact. Its name is',
+    'copied onto the form.',
+  ],
   changesData: true,
   run: async (ctx, input): Promise<CommandResult> => {
     const participantId = requiredText(ctx, input, '--participant', 'participant ID');

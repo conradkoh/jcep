@@ -280,6 +280,26 @@ describe('programme-candidates: show', () => {
     });
   });
 
+  it('prints a candidate member ID in the list column and the detail line', async () => {
+    const state: FakeServerState = {
+      sessions: { [SESSION_ID]: OPERATOR },
+      codes: {},
+      applications: [],
+      candidates: [{ ...candidate('cand-008', 'Grace Chan', 2005), memberId: 'M00007' }],
+      referenceWritesEnabled: true,
+      unknownSessionReason: 'session_not_found',
+    };
+    const harness = createHarness({ state });
+    const list = await harness.run(['programme-candidates', 'list', '--dev']);
+    expect(list.exitCode).toBe(0);
+    expect(list.stdout.join('\n')).toMatch(/ID\s+MEMBER\s+NAME\s+BORN/);
+    expect(list.stdout.join('\n')).toContain('M00007');
+
+    const show = await harness.run(['programme-candidates', 'show', 'cand-008', '--dev']);
+    expect(show.exitCode).toBe(0);
+    expect(show.stdout).toContain('Member ID         M00007');
+  });
+
   it('returns NOT_FOUND with no row content for an unknown id', async () => {
     const harness = createHarness();
     const result = await harness.run(['programme-candidates', 'show', 'nope', '--dev', '--json']);
