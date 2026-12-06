@@ -28,6 +28,18 @@ afterEach(async () => {
     for (const row of await ctx.db.query('contactMemberIdCounter').collect()) {
       await ctx.db.delete('contactMemberIdCounter', row._id);
     }
+    for (const row of await ctx.db.query('contactRotationHistory').collect()) {
+      await ctx.db.delete('contactRotationHistory', row._id);
+    }
+    for (const row of await ctx.db.query('rotationParticipants').collect()) {
+      await ctx.db.delete('rotationParticipants', row._id);
+    }
+    for (const row of await ctx.db.query('rotations').collect()) {
+      await ctx.db.delete('rotations', row._id);
+    }
+    for (const row of await ctx.db.query('reviewForms').collect()) {
+      await ctx.db.delete('reviewForms', row._id);
+    }
     for (const row of await ctx.db.query('jcepApplications').collect()) {
       await ctx.db.delete('jcepApplications', row._id);
     }
@@ -331,6 +343,7 @@ describe('contact directory functions', () => {
       'promoteContact',
       'getContactRecord',
       'listContacts',
+      'searchContactsForRotation',
       'listContactAudit',
     ]);
     for (const [key, value] of Object.entries(contactsModule)) {
@@ -518,5 +531,123 @@ describe('contact directory functions', () => {
       birthYear: 2010,
       deleted: true,
     });
+  });
+
+  test('listContacts filters by rotation history including an ended placement', async () => {
+    const { sessionId } = await admin();
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2070,
+      rotationQuarter: 1,
+      evaluationDate: Date.now(),
+    });
+    const included = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Rotation Included',
+    });
+    const excluded = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Rotation Excluded',
+    });
+    const { participantId } = await t.mutation(api.rotations.addContactToRotation, {
+      sessionId,
+      rotationId,
+      contact: included.memberId,
+      ageGroup: 'RK',
+    });
+    await t.mutation(api.rotations.removeParticipant, { sessionId, participantId });
+
+    const filtered = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { rotationId },
+      paginationOpts: page,
+    });
+    expect(filtered.items.map((item) => item.contactId)).toEqual([included.contactId]);
+    expect(filtered.items.map((item) => item.contactId)).not.toContain(excluded.contactId);
+  });
+
+  test('rotationId and role filters intersect', async () => {
+    const { sessionId } = await admin();
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2071,
+      rotationQuarter: 1,
+      evaluationDate: Date.now(),
+    });
+    const placed = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Rotation Role Placed',
+    });
+    await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Rotation Role Commander',
+      asCommander: true,
+    });
+    await t.mutation(api.rotations.addContactToRotation, {
+      sessionId,
+      rotationId,
+      contact: placed.memberId,
+      ageGroup: 'RK',
+    });
+
+    const junior = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { rotationId, role: 'junior_commander' },
+      paginationOpts: page,
+    });
+    expect(junior.items.map((item) => item.contactId)).toEqual([placed.contactId]);
+
+    const commanders = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { rotationId, role: 'commander' },
+      paginationOpts: page,
+    });
+    expect(commanders.items).toEqual([]);
+  });
+
+  test('the person record shows rotation history entries', async () => {
+    const { sessionId } = await admin();
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2072,
+      rotationQuarter: 3,
+      evaluationDate: Date.now(),
+    });
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Rotation Record Person',
+    });
+    const { participantId } = await t.mutation(api.rotations.addContactToRotation, {
+      sessionId,
+      rotationId,
+      contact: contact.memberId,
+      ageGroup: 'DR',
+    });
+
+    const placed = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(placed?.rotations).toHaveLength(1);
+    expect(placed?.rotations[0]).toMatchObject({
+      rotationId,
+      rotationYear: 2072,
+      rotationSlot: 3,
+      ageGroup: 'DR',
+      applicationId: null,
+      endedAt: null,
+      endReason: null,
+      rotationExists: true,
+    });
+
+    await t.mutation(api.rotations.removeParticipant, { sessionId, participantId });
+
+    const ended = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(ended?.rotations[0].endedAt).not.toBeNull();
+    expect(ended?.rotations[0].endReason).toBe('removed');
+    expect(ended?.rotations[0].rotationExists).toBe(true);
   });
 });

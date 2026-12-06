@@ -27,6 +27,7 @@ import {
 } from './store';
 import {
   DIRECTORY_MANAGE_PERMISSION,
+  ROTATIONS_MANAGE_PERMISSION,
   requireAuthenticatedPermission,
 } from '../../application/auth';
 import {
@@ -62,6 +63,7 @@ export interface ContactFilters {
   stage?: ContactStage;
   role?: ContactRole;
   applicationYear?: number;
+  rotationId?: Id<'rotations'>;
   hasAccount?: boolean;
 }
 
@@ -75,6 +77,16 @@ export interface ContactListRow {
   birthYear: number | null;
   hasAccount: boolean;
   possibleDuplicate: boolean;
+}
+
+/** Rotation picker row. Never carries a full phone number or an email address. */
+export interface ContactPickerRow {
+  contactId: Id<'contacts'>;
+  memberId: string;
+  displayName: string;
+  stage: ContactStage;
+  phoneLast4: string | null;
+  birthYear: number | null;
 }
 
 export interface DirectoryPage<T> {
@@ -122,7 +134,18 @@ export interface ContactRecord {
     ageGroupChoice1: Doc<'jcepApplications'>['ageGroupChoice1'];
     archived: boolean;
   }[];
-  rotations: never[];
+  rotations: {
+    historyId: Id<'contactRotationHistory'>;
+    rotationId: Id<'rotations'>;
+    rotationYear: number;
+    rotationSlot: number;
+    ageGroup: Doc<'rotationParticipants'>['ageGroup'];
+    applicationId: Id<'jcepApplications'> | null;
+    startedAt: number;
+    endedAt: number | null;
+    endReason: 'removed' | 'moved' | null;
+    rotationExists: boolean;
+  }[];
   reviewForms: never[];
   latestNextRotationPreference: null;
   openDuplicates: { memberId: string; displayName: string; reasons: string[] }[];
@@ -399,6 +422,27 @@ export const getContactRecord = query({
       mergedIntoMemberId = survivor?.memberId ?? null;
     }
 
+    const rotationRows = await ctx.db
+      .query('contactRotationHistory')
+      .withIndex('by_contact_started', (q) => q.eq('contactId', contact._id))
+      .order('desc')
+      .take(100);
+    const rotations: ContactRecord['rotations'] = [];
+    for (const row of rotationRows) {
+      rotations.push({
+        historyId: row._id,
+        rotationId: row.rotationId,
+        rotationYear: row.rotationYear,
+        rotationSlot: row.rotationSlot,
+        ageGroup: row.ageGroup,
+        applicationId: row.applicationId ?? null,
+        startedAt: row.startedAt,
+        endedAt: row.endedAt ?? null,
+        endReason: row.endReason ?? null,
+        rotationExists: (await ctx.db.get('rotations', row.rotationId)) !== null,
+      });
+    }
+
     return {
       contactId: contact._id,
       memberId: contact.memberId,
@@ -432,7 +476,7 @@ export const getContactRecord = query({
         ageGroupChoice1: row.ageGroupChoice1,
         archived: row.archivedAt != null,
       })),
-      rotations: [],
+      rotations,
       reviewForms: [],
       latestNextRotationPreference: null,
       openDuplicates,
@@ -451,6 +495,7 @@ export const listContacts = query({
         stage: v.optional(contactStageValidator),
         role: v.optional(contactRoleValidator),
         applicationYear: v.optional(v.number()),
+        rotationId: v.optional(v.id('rotations')),
         hasAccount: v.optional(v.boolean()),
       })
     ),
@@ -461,9 +506,9 @@ export const listContacts = query({
     const pageSize = requirePageSize(args.paginationOpts.numItems);
     const status: ContactStatus = args.filters?.status ?? 'active';
     const stage = args.filters?.stage;
-    const { role, applicationYear, hasAccount } = args.filters ?? {};
+    const { role, applicationYear, rotationId, hasAccount } = args.filters ?? {};
 
-    const { scopeSet, scopeTruncated } = await loadScope(ctx, role, applicationYear);
+    const { scopeSet, scopeTruncated } = await loadScope(ctx, role, applicationYear, rotationId);
 
     const matches = (contact: Doc<'contacts'>): boolean => {
       if (contact.status !== status) return false;
@@ -476,38 +521,7 @@ export const listContacts = query({
     const search = args.search?.trim() ?? '';
 
     if (search !== '') {
-      const { kind, value } = classifySearchTerm(search);
-      let rows: Doc<'contacts'>[];
-      if (kind === 'member_id') {
-        rows = await ctx.db
-          .query('contacts')
-          .withIndex('by_member_id', (q) => q.eq('memberId', value))
-          .take(SEARCH_LIMIT);
-      } else if (kind === 'phone_last4') {
-        rows = await ctx.db
-          .query('contacts')
-          .withIndex('by_phone_last4', (q) => q.eq('phoneLast4', value))
-          .take(SEARCH_LIMIT);
-      } else if (kind === 'phone') {
-        rows = await ctx.db
-          .query('contacts')
-          .withIndex('by_phone', (q) => q.eq('phoneNormalized', value))
-          .take(SEARCH_LIMIT);
-      } else if (kind === 'email') {
-        rows = await ctx.db
-          .query('contacts')
-          .withIndex('by_email', (q) => q.eq('emailNormalized', value))
-          .take(SEARCH_LIMIT);
-      } else {
-        rows = await ctx.db
-          .query('contacts')
-          .withSearchIndex('search_display_name', (q) => {
-            const searchQuery = q.search('displayName', value).eq('status', status);
-            return stage === undefined ? searchQuery : searchQuery.eq('stage', stage);
-          })
-          .take(SEARCH_LIMIT);
-      }
-
+      const rows = await lookupBySearchTerm(ctx, search, status, stage);
       const filtered = rows.filter(matches).sort(compareContacts);
       return {
         items: await Promise.all(filtered.map((contact) => toListRow(ctx, contact))),
@@ -554,10 +568,98 @@ export const listContacts = query({
   },
 });
 
+/**
+ * Rotation picker. Returns active contacts that are not yet on the rotation.
+ * Blank input returns no rows. Never returns a full phone number or an email address.
+ */
+export const searchContactsForRotation = query({
+  args: { ...SessionIdArg, rotationId: v.id('rotations'), search: v.string() },
+  handler: async (ctx, args): Promise<ContactPickerRow[]> => {
+    const user = await getAuthUser(ctx, args);
+    requireAuthenticatedPermission(user, ROTATIONS_MANAGE_PERMISSION, {
+      unauthorizedMessage: 'Admin only',
+    });
+
+    const search = args.search.trim();
+    if (search === '') return [];
+
+    const rows = await lookupBySearchTerm(ctx, search, 'active', undefined);
+    const available: Doc<'contacts'>[] = [];
+    for (const contact of rows.sort(compareContacts)) {
+      if (contact.status !== 'active') continue;
+      const onRotation = await ctx.db
+        .query('rotationParticipants')
+        .withIndex('by_rotation_and_contact', (q) =>
+          q.eq('rotationId', args.rotationId).eq('contactId', contact._id)
+        )
+        .first();
+      if (onRotation) continue;
+      available.push(contact);
+    }
+    return available.slice(0, 20).map((contact) => ({
+      contactId: contact._id,
+      memberId: contact.memberId,
+      displayName: contact.displayName,
+      stage: contact.stage,
+      phoneLast4: contact.phoneLast4 ?? null,
+      birthYear: contact.birthYear ?? null,
+    }));
+  },
+});
+
+/** One bounded lookup keyed by the classified search term. Shared by the list and the picker. */
+async function lookupBySearchTerm(
+  ctx: DirectoryCtx,
+  search: string,
+  status: ContactStatus,
+  stage: ContactStage | undefined
+): Promise<Doc<'contacts'>[]> {
+  const { kind, value } = classifySearchTerm(search);
+  if (kind === 'member_id') {
+    return await ctx.db
+      .query('contacts')
+      .withIndex('by_member_id', (q) => q.eq('memberId', value))
+      .take(SEARCH_LIMIT);
+  }
+  if (kind === 'phone_last4') {
+    return await ctx.db
+      .query('contacts')
+      .withIndex('by_phone_last4', (q) => q.eq('phoneLast4', value))
+      .take(SEARCH_LIMIT);
+  }
+  if (kind === 'phone') {
+    return await ctx.db
+      .query('contacts')
+      .withIndex('by_phone', (q) => q.eq('phoneNormalized', value))
+      .take(SEARCH_LIMIT);
+  }
+  if (kind === 'email') {
+    return await ctx.db
+      .query('contacts')
+      .withIndex('by_email', (q) => q.eq('emailNormalized', value))
+      .take(SEARCH_LIMIT);
+  }
+  return await ctx.db
+    .query('contacts')
+    .withSearchIndex('search_display_name', (q) => {
+      const searchQuery = q.search('displayName', value).eq('status', status);
+      return stage === undefined ? searchQuery : searchQuery.eq('stage', stage);
+    })
+    .take(SEARCH_LIMIT);
+}
+
+function intersect(
+  current: Set<Id<'contacts'>> | null,
+  next: Set<Id<'contacts'>>
+): Set<Id<'contacts'>> {
+  return current === null ? next : new Set([...current].filter((id) => next.has(id)));
+}
+
 async function loadScope(
   ctx: DirectoryCtx,
   role: ContactRole | undefined,
-  applicationYear: number | undefined
+  applicationYear: number | undefined,
+  rotationId: Id<'rotations'> | undefined
 ): Promise<{ scopeSet: Set<Id<'contacts'>> | null; scopeTruncated: boolean }> {
   let scopeSet: Set<Id<'contacts'>> | null = null;
   let scopeTruncated = false;
@@ -581,8 +683,16 @@ async function loadScope(
       .slice(0, SCOPE_LIMIT)
       .map((row) => row.contactId)
       .filter((id): id is Id<'contacts'> => id !== undefined);
-    const yearSet = new Set(ids);
-    scopeSet = scopeSet === null ? yearSet : new Set([...scopeSet].filter((id) => yearSet.has(id)));
+    scopeSet = intersect(scopeSet, new Set(ids));
+  }
+
+  if (rotationId !== undefined) {
+    const rows = await ctx.db
+      .query('contactRotationHistory')
+      .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
+      .take(SCOPE_LIMIT + 1);
+    if (rows.length > SCOPE_LIMIT) scopeTruncated = true;
+    scopeSet = intersect(scopeSet, new Set(rows.slice(0, SCOPE_LIMIT).map((row) => row.contactId)));
   }
 
   return { scopeSet, scopeTruncated };
