@@ -40,6 +40,8 @@ function item(index: number): ReviewFormQueueItem {
     buddyName: `Buddy ${index}`,
     juniorCommanderContactId: null,
     buddyContactId: null,
+    juniorCommanderMemberId: null,
+    buddyMemberId: null,
     juniorCommanderSuggestions: [],
     buddySuggestions: [],
   };
@@ -112,5 +114,23 @@ describe('ReviewFormQueuePanel', () => {
     fake.queue = { items: [], truncated: false };
     renderPanel();
     expect(screen.getByText('Every review form has a person link for 2026.')).toBeInTheDocument();
+  });
+
+  it('renders the projected member ID and never the contact document id', () => {
+    const linked = {
+      ...item(1),
+      juniorCommanderContactId: 'c1' as ReviewFormQueueItem['juniorCommanderContactId'],
+      juniorCommanderMemberId: 'M00012',
+    };
+    fake.queue = { items: [linked], truncated: false };
+    renderPanel();
+    expect(screen.getByText('M00012')).toBeInTheDocument();
+    expect(screen.queryByText('c1')).not.toBeInTheDocument();
+  });
+
+  it('renders exactly two Not linked markers for an item with no links', () => {
+    fake.queue = { items: [item(1)], truncated: false };
+    renderPanel();
+    expect(screen.getAllByText('Not linked')).toHaveLength(2);
   });
 });

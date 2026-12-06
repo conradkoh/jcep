@@ -126,8 +126,8 @@ export function ReviewFormQueuePanel({
                     {(['jc', 'buddy'] as const).map((role) => {
                       const recordedName =
                         role === 'jc' ? item.juniorCommanderName : item.buddyName;
-                      const linkedId =
-                        role === 'jc' ? item.juniorCommanderContactId : item.buddyContactId;
+                      const linkedMemberId =
+                        role === 'jc' ? item.juniorCommanderMemberId : item.buddyMemberId;
                       return (
                         <div
                           key={role}
@@ -137,8 +137,8 @@ export function ReviewFormQueuePanel({
                             {role === 'jc' ? 'JC' : 'Buddy'}
                           </span>
                           <span className="text-sm text-foreground">{recordedName}</span>
-                          {linkedId !== null ? (
-                            <MemberId memberId={linkedId} link />
+                          {linkedMemberId !== null ? (
+                            <MemberId memberId={linkedMemberId} link />
                           ) : (
                             <>
                               <NotLinkedMark />

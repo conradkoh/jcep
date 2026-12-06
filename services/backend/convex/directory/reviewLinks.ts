@@ -49,11 +49,30 @@ export interface ReviewFormQueueItem {
   buddyName: string;
   juniorCommanderContactId: Id<'contacts'> | null;
   buddyContactId: Id<'contacts'> | null;
+  /** Member ID of the linked Junior Commander contact. Null when unlinked or the row is gone. */
+  juniorCommanderMemberId: string | null;
+  /** Member ID of the linked buddy contact. Null when unlinked or the row is gone. */
+  buddyMemberId: string | null;
   juniorCommanderSuggestions: ContactSuggestion[];
   buddySuggestions: ContactSuggestion[];
 }
 
 type DirectoryCtx = Parameters<typeof getAuthUser>[0];
+
+/** Load each linked contact once per queue read. A missing row stays null. */
+async function linkedMemberId(
+  ctx: QueryCtx,
+  cache: Map<Id<'contacts'>, string>,
+  contactId: Id<'contacts'> | undefined
+): Promise<string | null> {
+  if (contactId === undefined) return null;
+  const cached = cache.get(contactId);
+  if (cached !== undefined) return cached;
+  const contact = await ctx.db.get('contacts', contactId);
+  if (contact === null) return null;
+  cache.set(contactId, contact.memberId);
+  return contact.memberId;
+}
 
 /** Every function here starts with the directory permission, like `directory/contacts.ts`. */
 async function requireDirectoryUser(ctx: DirectoryCtx, args: { sessionId: SessionId }) {
@@ -156,6 +175,7 @@ export const listReviewFormContactQueue = query({
       .take(QUEUE_LIMIT + 1);
     const truncated = rows.length > QUEUE_LIMIT;
     const historyCache = new Map<Id<'rotations'>, Set<string>>();
+    const memberIdCache = new Map<Id<'contacts'>, string>();
     const items: ReviewFormQueueItem[] = [];
 
     for (const form of rows.slice(0, QUEUE_LIMIT)) {
@@ -177,6 +197,12 @@ export const listReviewFormContactQueue = query({
         buddyName: form.buddyName,
         juniorCommanderContactId: form.juniorCommanderContactId ?? null,
         buddyContactId: form.buddyContactId ?? null,
+        juniorCommanderMemberId: await linkedMemberId(
+          ctx,
+          memberIdCache,
+          form.juniorCommanderContactId
+        ),
+        buddyMemberId: await linkedMemberId(ctx, memberIdCache, form.buddyContactId),
         juniorCommanderSuggestions: hasJc
           ? []
           : markOnRotation(await juniorCommanderSuggestions(ctx, form), rotationContacts),

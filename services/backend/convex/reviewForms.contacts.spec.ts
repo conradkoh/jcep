@@ -444,6 +444,64 @@ describe('review form contact links', () => {
     expect(after.form?.juniorCommanderContactId).toBeUndefined();
   });
 
+  test('queue items carry the member IDs of both linked roles', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Member Queue JC',
+    });
+    const buddy = await createCommander(sessionId, 'Member Queue Buddy');
+
+    // The queue holds forms missing at least one link, so each projection gets its own item.
+    const { formId: jcFormId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2091,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Recorded Member Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Recorded Member JC',
+      juniorCommanderContactId: juniorCommander.contactId,
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2091, 0, 1),
+    });
+    const { formId: buddyFormId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2091,
+      rotationNumber: 2,
+      buddyUserId: null,
+      buddyName: 'Member Queue Buddy',
+      buddyContactId: buddy.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Another Member JC',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2091, 0, 2),
+    });
+
+    const queue = await t.query(api.directory.reviewLinks.listReviewFormContactQueue, {
+      sessionId,
+      year: 2091,
+    });
+    const jcItem = queue.items.find((row) => row.formId === jcFormId);
+    const buddyItem = queue.items.find((row) => row.formId === buddyFormId);
+    expect(jcItem).toBeDefined();
+    expect(buddyItem).toBeDefined();
+    expect(jcItem?.juniorCommanderMemberId).toBe(juniorCommander.memberId);
+    expect(jcItem?.buddyMemberId).toBeNull();
+    expect(buddyItem?.buddyMemberId).toBe(buddy.memberId);
+    expect(buddyItem?.juniorCommanderMemberId).toBeNull();
+    expect(jcItem?.juniorCommanderContactId).not.toBe(jcItem?.juniorCommanderMemberId);
+
+    await t.run((ctx) => ctx.db.delete('contacts', juniorCommander.contactId));
+    const afterDelete = await t.query(api.directory.reviewLinks.listReviewFormContactQueue, {
+      sessionId,
+      year: 2091,
+    });
+    expect(
+      afterDelete.items.find((row) => row.formId === jcFormId)?.juniorCommanderMemberId
+    ).toBeNull();
+  });
+
   test('linkReviewFormContact links, audits, and refuses a stale expectedContactId with CONFLICT', async () => {
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
