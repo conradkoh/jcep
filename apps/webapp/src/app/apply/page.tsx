@@ -27,7 +27,6 @@ import {
 import { usePinnedProgrammeContent } from '@/modules/jcep/hooks/usePinnedProgrammeContent';
 import type { AgeGroup } from '@/modules/jcep/types';
 
-
 interface FormData {
   // Step 1 - Acknowledgement
   acknowledgedMottoAndPledge: boolean;
