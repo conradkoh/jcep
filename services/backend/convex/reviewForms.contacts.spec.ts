@@ -394,6 +394,74 @@ describe('review form contact links', () => {
     expect(result !== null && 'viewerAccess' in result.form).toBe(false);
   });
 
+  test('token read drops both contact links and keeps the pre-directory keys', async () => {
+    const evaluationDate = Date.UTC(2093, 0, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { participantId } = await seedParticipant(sessionId, {
+      year: 2093,
+      slot: 1,
+      name: 'Token Shape Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    const buddy = await createCommander(sessionId, 'Token Shape Buddy');
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2093,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Token Shape Buddy',
+      buddyContactId: buddy.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Token Shape Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationParticipantId: participantId,
+    });
+
+    const stored = await storedForm(formId);
+    expect(stored?.juniorCommanderContactId).toBeDefined();
+    expect(stored?.buddyContactId).toBeDefined();
+
+    const result = await t.query(api.reviewForms.getReviewFormByToken, {
+      accessToken: stored?.buddyAccessToken ?? '',
+    });
+    expect(result?.accessLevel).toBe('buddy');
+    expect(Object.keys(result?.form ?? {}).sort()).toEqual([
+      '_creationTime',
+      '_id',
+      'ageGroup',
+      'buddyAccessToken',
+      'buddyEvaluation',
+      'buddyName',
+      'buddyResponsesVisibleToJC',
+      'buddyUserId',
+      'createdBy',
+      'evaluationDate',
+      'jcAccessToken',
+      'jcFeedback',
+      'jcReflection',
+      'jcResponsesVisibleToBuddy',
+      'juniorCommanderName',
+      'juniorCommanderUserId',
+      'nextRotationPreference',
+      'questionBankGeneration',
+      'rotationId',
+      'rotationNumber',
+      'rotationParticipantId',
+      'rotationYear',
+      'schemaVersion',
+      'status',
+      'submittedAt',
+      'submittedBy',
+      'tokenExpiresAt',
+      'visibilityChangedAt',
+      'visibilityChangedBy',
+    ]);
+    expect(result?.form).not.toHaveProperty('juniorCommanderContactId');
+    expect(result?.form).not.toHaveProperty('buddyContactId');
+  });
+
   test('queue lists unlinked forms with exact-name suggestions and writes nothing', async () => {
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {

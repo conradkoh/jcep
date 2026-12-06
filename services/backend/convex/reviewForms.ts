@@ -263,6 +263,57 @@ export const getReviewForm = query({
 });
 
 /**
+ * The bearer-token payload: every stored field except the two contact links.
+ * A token page shows no directory data (PRD R20), and this set matches the pre-directory shape.
+ * `Omit` keeps the projection exhaustive, so a new schema field must be listed here.
+ */
+type TokenForm = Omit<Doc<'reviewForms'>, 'juniorCommanderContactId' | 'buddyContactId'>;
+
+/** Explicit field copy. Optional fields stay absent instead of holding `undefined`. */
+// The exhaustive field list is intentional; it keeps the token payload stable.
+// fallow-ignore-next-line complexity
+function toTokenForm(form: Doc<'reviewForms'>): TokenForm {
+  return {
+    _id: form._id,
+    _creationTime: form._creationTime,
+    schemaVersion: form.schemaVersion,
+    ...(form.questionBankGeneration === undefined
+      ? {}
+      : { questionBankGeneration: form.questionBankGeneration }),
+    buddyAccessToken: form.buddyAccessToken,
+    jcAccessToken: form.jcAccessToken,
+    tokenExpiresAt: form.tokenExpiresAt,
+    buddyResponsesVisibleToJC: form.buddyResponsesVisibleToJC,
+    jcResponsesVisibleToBuddy: form.jcResponsesVisibleToBuddy,
+    visibilityChangedAt: form.visibilityChangedAt,
+    visibilityChangedBy: form.visibilityChangedBy,
+    rotationYear: form.rotationYear,
+    rotationNumber: form.rotationNumber,
+    ...(form.rotationQuarter === undefined ? {} : { rotationQuarter: form.rotationQuarter }),
+    buddyUserId: form.buddyUserId,
+    buddyName: form.buddyName,
+    juniorCommanderUserId: form.juniorCommanderUserId,
+    juniorCommanderName: form.juniorCommanderName,
+    ageGroup: form.ageGroup,
+    evaluationDate: form.evaluationDate,
+    ...(form.rotationId === undefined ? {} : { rotationId: form.rotationId }),
+    ...(form.rotationParticipantId === undefined
+      ? {}
+      : { rotationParticipantId: form.rotationParticipantId }),
+    nextRotationPreference: form.nextRotationPreference,
+    buddyEvaluation: form.buddyEvaluation,
+    jcReflection: form.jcReflection,
+    jcFeedback: form.jcFeedback,
+    status: form.status,
+    submittedAt: form.submittedAt,
+    submittedBy: form.submittedBy,
+    createdBy: form.createdBy,
+    ...(form.archivedAt === undefined ? {} : { archivedAt: form.archivedAt }),
+    ...(form.archivedBy === undefined ? {} : { archivedBy: form.archivedBy }),
+  };
+}
+
+/**
  * Get a review form by access token (for anonymous access)
  * Returns the form with appropriate filtering based on token type
  *
@@ -290,10 +341,11 @@ export const getReviewFormByToken = query({
       requireLegacyReadableBank(formByBuddyToken, args.questionBankProtocol);
 
       // V2: Filter JC responses if buddy shouldn't see them
+      const tokenForm = toTokenForm(formByBuddyToken);
       const filteredForm = formByBuddyToken.jcResponsesVisibleToBuddy
-        ? formByBuddyToken
+        ? tokenForm
         : {
-            ...formByBuddyToken,
+            ...tokenForm,
             jcReflection: null,
             jcFeedback: null,
           };
@@ -319,10 +371,11 @@ export const getReviewFormByToken = query({
       requireLegacyReadableBank(formByJCToken, args.questionBankProtocol);
 
       // V2: Filter buddy responses if JC shouldn't see them
+      const tokenForm = toTokenForm(formByJCToken);
       const filteredForm = formByJCToken.buddyResponsesVisibleToJC
-        ? formByJCToken
+        ? tokenForm
         : {
-            ...formByJCToken,
+            ...tokenForm,
             buddyEvaluation: null,
           };
 
