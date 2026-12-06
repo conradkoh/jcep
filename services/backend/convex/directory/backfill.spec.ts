@@ -42,6 +42,15 @@ afterEach(async () => {
     for (const row of await ctx.db.query('programmeCandidateBatches').collect()) {
       await ctx.db.delete('programmeCandidateBatches', row._id);
     }
+    for (const row of await ctx.db.query('contactRotationHistory').collect()) {
+      await ctx.db.delete('contactRotationHistory', row._id);
+    }
+    for (const row of await ctx.db.query('rotationParticipants').collect()) {
+      await ctx.db.delete('rotationParticipants', row._id);
+    }
+    for (const row of await ctx.db.query('rotations').collect()) {
+      await ctx.db.delete('rotations', row._id);
+    }
     for (const row of await ctx.db.query('users').collect()) {
       await ctx.db.delete('users', row._id);
     }
@@ -54,6 +63,9 @@ afterEach(async () => {
 interface SeededBackfill {
   userId: Id<'users'>;
   applicationIds: Id<'jcepApplications'>[];
+  participantIds: Id<'rotationParticipants'>[];
+  preLinkedContactId: Id<'contacts'>;
+  preLinkedParticipantId: Id<'rotationParticipants'>;
 }
 
 /** Three applications (two from one full account, one signed out) and three candidates. */
@@ -120,7 +132,7 @@ async function seedBackfillRows(): Promise<SeededBackfill> {
 
     // Two existing contacts that share an email, to prove the email reason.
     await ctx.db.insert('contactMemberIdCounter', { key: 'member', lastIssued: 2 });
-    await ctx.db.insert('contacts', {
+    const emailOneId = await ctx.db.insert('contacts', {
       memberId: 'M00001',
       displayName: 'Email One',
       nameKey: 'email one',
@@ -143,9 +155,64 @@ async function seedBackfillRows(): Promise<SeededBackfill> {
       updatedAt: now,
     });
 
+    const rotationA = await ctx.db.insert('rotations', {
+      rotationYear: 2026,
+      rotationQuarter: 1,
+      evaluationDate: now,
+      createdAt: now,
+      createdBy: userId,
+    });
+    const rotationB = await ctx.db.insert('rotations', {
+      rotationYear: 2026,
+      rotationQuarter: 2,
+      evaluationDate: now,
+      createdAt: now,
+      createdBy: userId,
+    });
+
+    // Two participants await a contact link. Each sits on a distinct application.
+    const accountParticipant = await ctx.db.insert('rotationParticipants', {
+      rotationId: rotationA,
+      applicationId: firstAccountApplication,
+      fullName: 'Tan Wei Ming',
+      ageGroup: 'RK',
+      addedAt: now,
+      addedBy: userId,
+    });
+    const signedOutParticipant = await ctx.db.insert('rotationParticipants', {
+      rotationId: rotationA,
+      applicationId: signedOutApplication,
+      fullName: 'Tan Wei Ming',
+      ageGroup: 'RK',
+      addedAt: now,
+      addedBy: userId,
+    });
+    // A third participant is already linked and already has a history row.
+    const preLinkedParticipant = await ctx.db.insert('rotationParticipants', {
+      rotationId: rotationB,
+      contactId: emailOneId,
+      fullName: 'Email One',
+      ageGroup: 'DR',
+      addedAt: now,
+      addedBy: userId,
+    });
+    await ctx.db.insert('contactRotationHistory', {
+      contactId: emailOneId,
+      rotationId: rotationB,
+      participantId: preLinkedParticipant,
+      rotationYear: 2026,
+      rotationSlot: 2,
+      ageGroup: 'DR',
+      startedAt: now,
+      startedBy: userId,
+    });
+
     return {
       userId,
       applicationIds: [firstAccountApplication, secondAccountApplication, signedOutApplication],
+      participantIds: [accountParticipant, signedOutParticipant],
+      preLinkedContactId: emailOneId,
+      preLinkedParticipantId: preLinkedParticipant,
     };
   });
 }
@@ -162,6 +229,12 @@ async function runBackfill(cursor: string | null | undefined): Promise<void> {
       ctx,
       components.migrations,
       internal.directory.backfill.backfillApplicationContacts,
+      { cursor }
+    );
+    await runToCompletion(
+      ctx,
+      components.migrations,
+      internal.directory.backfill.backfillParticipantContacts,
       { cursor }
     );
     await runToCompletion(
@@ -187,6 +260,7 @@ describe('directory backfill', () => {
       memberIdHighWater: 2,
       pendingCandidates: 2,
       pendingApplications: 3,
+      pendingParticipants: 2,
       wouldCreateContacts: 4,
       openDuplicateSuggestions: 0,
     });
@@ -199,6 +273,7 @@ describe('directory backfill', () => {
       memberIdHighWater: 6,
       pendingCandidates: 0,
       pendingApplications: 0,
+      pendingParticipants: 0,
       wouldCreateContacts: 0,
       openDuplicateSuggestions: 4,
     });
@@ -210,11 +285,13 @@ describe('directory backfill', () => {
       const applications = await ctx.db.query('jcepApplications').collect();
       const contacts = await ctx.db.query('contacts').collect();
       const roles = await ctx.db.query('contactRoles').collect();
+      const participants = await ctx.db.query('rotationParticipants').collect();
+      const history = await ctx.db.query('contactRotationHistory').collect();
       const suggestions = await ctx.db
         .query('contactDuplicateSuggestions')
         .withIndex('by_status', (q) => q.eq('status', 'open'))
         .take(20);
-      return { candidates, applications, contacts, roles, suggestions };
+      return { candidates, applications, contacts, roles, participants, history, suggestions };
     });
 
     const byId = new Map(state.applications.map((row) => [row._id, row]));
@@ -253,6 +330,31 @@ describe('directory backfill', () => {
     expect(deletedCandidate?.contactId).toBeUndefined();
     expect(state.contacts.some((row) => row.displayName === 'Deleted Person')).toBe(false);
 
+    // Every participant is linked and has exactly one history row, including the pre-set row.
+    for (const participantId of seeded.participantIds) {
+      const participant = state.participants.find((row) => row._id === participantId);
+      expect(participant?.contactId).toBeDefined();
+    }
+    for (const participant of state.participants) {
+      expect(state.history.filter((row) => row.participantId === participant._id)).toHaveLength(1);
+    }
+    expect(
+      state.history.filter((row) => row.participantId === seeded.preLinkedParticipantId)
+    ).toHaveLength(1);
+
+    // The linked application contact takes the junior-commander role and stage.
+    const accountContactId = firstApp.contactId;
+    expect(accountContactId).toBeDefined();
+    const rotationRole = state.roles.find(
+      (row) =>
+        row.contactId === accountContactId &&
+        row.role === 'junior_commander' &&
+        row.source === 'backfill'
+    );
+    expect(rotationRole).toBeDefined();
+    const juniorCommanderContact = state.contacts.find((row) => row._id === accountContactId);
+    expect(juniorCommanderContact?.stage).toBe('junior_commander');
+
     // Name and phone match between two distinct contacts: both directions, both reasons.
     const namePhonePair = state.suggestions.filter(
       (row) =>
@@ -280,7 +382,9 @@ describe('directory backfill', () => {
     const firstRun = await t.run(async (ctx) => {
       const contacts = await ctx.db.query('contacts').collect();
       const suggestions = await ctx.db.query('contactDuplicateSuggestions').collect();
-      return { contacts, suggestions };
+      const roles = await ctx.db.query('contactRoles').collect();
+      const history = await ctx.db.query('contactRotationHistory').collect();
+      return { contacts, suggestions, roles, history };
     });
 
     await runBackfill(null);
@@ -288,19 +392,25 @@ describe('directory backfill', () => {
     const secondRun = await t.run(async (ctx) => {
       const contacts = await ctx.db.query('contacts').collect();
       const suggestions = await ctx.db.query('contactDuplicateSuggestions').collect();
-      return { contacts, suggestions };
+      const roles = await ctx.db.query('contactRoles').collect();
+      const history = await ctx.db.query('contactRotationHistory').collect();
+      return { contacts, suggestions, roles, history };
     });
     expect(secondRun.contacts.map((row) => row.memberId).sort()).toEqual(
       firstRun.contacts.map((row) => row.memberId).sort()
     );
     expect(secondRun.suggestions).toHaveLength(firstRun.suggestions.length);
     expect(secondRun.suggestions).toHaveLength(4);
+    expect(secondRun.roles).toHaveLength(firstRun.roles.length);
+    expect(secondRun.history).toHaveLength(firstRun.history.length);
+    expect(secondRun.history).toHaveLength(3);
 
     const report = await readReport();
     expect(report.contactsTotal).toBe(6);
     expect(report.memberIdHighWater).toBe(6);
     expect(report.pendingCandidates).toBe(0);
     expect(report.pendingApplications).toBe(0);
+    expect(report.pendingParticipants).toBe(0);
   });
 
   test('the contact backfill runner stays out of runAll', () => {

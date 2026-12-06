@@ -1,9 +1,9 @@
 /**
- * One-time contact backfill for candidates, applications and duplicate hints.
+ * One-time contact backfill for candidates, applications, rotation participants and duplicate hints.
  *
  * The runner is deliberately separate from `migrations.runAll` until production approval.
  * Each migration is idempotent: a rerun with a reset cursor writes no new contact, changes no
- * member ID and adds no duplicate suggestion pair.
+ * member ID, adds no rotation-history row and adds no duplicate suggestion pair.
  *
  * The report is read-only. It pages every table in bounded batches of 200 rows and never writes.
  */
@@ -15,11 +15,14 @@ import { internalAction, internalQuery } from '../_generated/server';
 import type { ActionCtx, QueryCtx } from '../_generated/server';
 import { migrations } from '../migrations';
 import {
+  addRole,
+  appendAudit,
   ensureApplicationContact,
   findDuplicateMatches,
   getContactForUser,
   insertContact,
   recordDuplicateSuggestions,
+  startRotationHistory,
 } from './store';
 
 const SYSTEM = { kind: 'system' } as const;
@@ -53,6 +56,52 @@ export const backfillApplicationContacts = migrations.define({
   },
 });
 
+/**
+ * Participants: link through the application contact, open one history row, and add the
+ * junior-commander role. A participant with no application stays pending and is reported.
+ */
+export const backfillParticipantContacts = migrations.define({
+  table: 'rotationParticipants',
+  migrateOne: async (ctx, participant) => {
+    if (participant.contactId !== undefined) return;
+    if (participant.applicationId === undefined) return;
+    const application = await ctx.db.get('jcepApplications', participant.applicationId);
+    if (!application) return; // stays pending; reported
+    const rotation = await ctx.db.get('rotations', participant.rotationId);
+    if (!rotation) return;
+    const contact = await ensureApplicationContact(ctx, application, SYSTEM);
+    await ctx.db.patch('rotationParticipants', participant._id, { contactId: contact._id });
+    const existing = await ctx.db
+      .query('contactRotationHistory')
+      .withIndex('by_participant', (q) => q.eq('participantId', participant._id))
+      .first();
+    if (!existing) {
+      await startRotationHistory(ctx, {
+        participantId: participant._id,
+        contactId: contact._id,
+        rotation,
+        ageGroup: participant.ageGroup,
+        applicationId: application._id,
+        startedAt: participant.addedAt,
+        startedBy: participant.addedBy,
+      });
+    }
+    await addRole(ctx, contact._id, 'junior_commander', {
+      source: 'backfill',
+      sourceRef: String(participant._id),
+      startedAt: participant.addedAt,
+      actor: SYSTEM,
+    });
+    await appendAudit(ctx, {
+      contactId: contact._id,
+      action: 'link_participant',
+      actor: SYSTEM,
+      changes: [{ field: 'rotationId', before: null, after: String(rotation._id) }],
+      relatedId: String(participant._id),
+    });
+  },
+});
+
 /** Duplicates: suggestions only, upserted, never a merge or a link. */
 export const backfillDuplicateSuggestions = migrations.define({
   table: 'contacts',
@@ -72,12 +121,14 @@ export const backfillDuplicateSuggestions = migrations.define({
 });
 
 /**
- * Run candidates, then applications, then duplicates. Later steps must see every contact the
- * earlier steps create. Usage: `npx convex run directory/backfill:runContactBackfill`.
+ * Run candidates, then applications, then participants, then duplicates. Later steps must see
+ * every contact the earlier steps create.
+ * Usage: `npx convex run directory/backfill:runContactBackfill`.
  */
 export const runContactBackfill = migrations.runner([
   internal.directory.backfill.backfillCandidateContacts,
   internal.directory.backfill.backfillApplicationContacts,
+  internal.directory.backfill.backfillParticipantContacts,
   internal.directory.backfill.backfillDuplicateSuggestions,
 ]);
 
@@ -88,6 +139,8 @@ export interface BackfillReport {
   pendingCandidates: number;
   /** Applications with no contact link. */
   pendingApplications: number;
+  /** Rotation participants with no contact link. */
+  pendingParticipants: number;
   /** Pending candidates plus the distinct contacts the pending applications would create. */
   wouldCreateContacts: number;
   /** Open directional rows in `contactDuplicateSuggestions`. */
@@ -95,7 +148,11 @@ export interface BackfillReport {
 }
 
 type ReportTable =
-  'programmeCandidates' | 'jcepApplications' | 'contacts' | 'contactDuplicateSuggestions';
+  | 'programmeCandidates'
+  | 'jcepApplications'
+  | 'rotationParticipants'
+  | 'contacts'
+  | 'contactDuplicateSuggestions';
 
 /** One bounded page of counts. Every counter is present so the action only sums. */
 interface ReportPage {
@@ -107,6 +164,7 @@ interface ReportPage {
 interface ReportCounts {
   pendingCandidates: number;
   pendingApplications: number;
+  pendingParticipants: number;
   /** Pending applications with no usable full account; each would create one contact. */
   accountless: number;
   contactsTotal: number;
@@ -119,6 +177,7 @@ function emptyCounts(): ReportCounts {
   return {
     pendingCandidates: 0,
     pendingApplications: 0,
+    pendingParticipants: 0,
     accountless: 0,
     contactsTotal: 0,
     openDuplicateSuggestions: 0,
@@ -162,6 +221,17 @@ async function applicationPage(ctx: QueryCtx, cursor: string | null): Promise<Re
   return { isDone: page.isDone, continueCursor: page.continueCursor, counts };
 }
 
+async function participantPage(ctx: QueryCtx, cursor: string | null): Promise<ReportPage> {
+  const page = await ctx.db
+    .query('rotationParticipants')
+    .paginate({ numItems: REPORT_PAGE_SIZE, cursor });
+  const counts = emptyCounts();
+  for (const row of page.page) {
+    if (row.contactId === undefined) counts.pendingParticipants += 1;
+  }
+  return { isDone: page.isDone, continueCursor: page.continueCursor, counts };
+}
+
 async function contactPage(ctx: QueryCtx, cursor: string | null): Promise<ReportPage> {
   const page = await ctx.db.query('contacts').paginate({ numItems: REPORT_PAGE_SIZE, cursor });
   const counts = emptyCounts();
@@ -185,6 +255,7 @@ const REPORT_PAGES: Record<
 > = {
   programmeCandidates: candidatePage,
   jcepApplications: applicationPage,
+  rotationParticipants: participantPage,
   contacts: contactPage,
   contactDuplicateSuggestions: suggestionPage,
 };
@@ -195,6 +266,7 @@ export const reportPage = internalQuery({
     table: v.union(
       v.literal('programmeCandidates'),
       v.literal('jcepApplications'),
+      v.literal('rotationParticipants'),
       v.literal('contacts'),
       v.literal('contactDuplicateSuggestions')
     ),
@@ -235,6 +307,7 @@ type ReportTotals = Omit<ReportCounts, 'userIds'>;
 function addCounts(totals: ReportTotals, accountIds: Set<Id<'users'>>, counts: ReportCounts): void {
   totals.pendingCandidates += counts.pendingCandidates;
   totals.pendingApplications += counts.pendingApplications;
+  totals.pendingParticipants += counts.pendingParticipants;
   totals.accountless += counts.accountless;
   totals.contactsTotal += counts.contactsTotal;
   totals.openDuplicateSuggestions += counts.openDuplicateSuggestions;
@@ -283,6 +356,7 @@ export const report = internalAction({
     const totals: ReportTotals = {
       pendingCandidates: 0,
       pendingApplications: 0,
+      pendingParticipants: 0,
       accountless: 0,
       contactsTotal: 0,
       openDuplicateSuggestions: 0,
@@ -291,6 +365,7 @@ export const report = internalAction({
     const tables: ReportTable[] = [
       'programmeCandidates',
       'jcepApplications',
+      'rotationParticipants',
       'contacts',
       'contactDuplicateSuggestions',
     ];
@@ -306,6 +381,7 @@ export const report = internalAction({
       memberIdHighWater: counter.lastIssued,
       pendingCandidates: totals.pendingCandidates,
       pendingApplications: totals.pendingApplications,
+      pendingParticipants: totals.pendingParticipants,
       wouldCreateContacts: totals.pendingCandidates + totals.accountless + usersWithoutContactCount,
       openDuplicateSuggestions: totals.openDuplicateSuggestions,
     };
