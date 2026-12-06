@@ -2,6 +2,11 @@ import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
 import { REFERENCE_SEED_KEY } from './migrationData/auditedDataV1';
+import {
+  contactRoleValidator,
+  contactStageValidator,
+  contactStatusValidator,
+} from '../application/directory/contract';
 import { lifecycleValidator } from '../application/lifecycle';
 import { ageGroupValidator } from '../application/programme/ageGroups';
 import { programmeApplicationCopyValidator } from '../application/programme/applicationContent';
@@ -430,6 +435,8 @@ export default defineSchema({
     /** Programme copy revision the applicant assented to; absent means generation 1 (design A15). */
     programmeContentGeneration: v.optional(v.number()),
     userId: v.optional(v.union(v.id('users'), v.null())), // User who submitted (if logged in)
+    /** Contact directory row created or reused for this submission (P1). */
+    contactId: v.optional(v.id('contacts')),
 
     // Section 2: Personal Particulars
     fullName: v.string(),
@@ -456,7 +463,117 @@ export default defineSchema({
   })
     .index('by_submission_year', ['submissionYear'])
     .index('by_submitted_at', ['submittedAt'])
-    .index('by_year_and_submitted', ['submissionYear', 'submittedAt']),
+    .index('by_year_and_submitted', ['submissionYear', 'submittedAt'])
+    .index('by_contact', ['contactId', 'submittedAt']),
+
+  /**
+   * Contact directory: one immutable person record per member.
+   * `memberId` is issued once and never patched; identity never comes from name, phone or email.
+   * Archived contacts stay readable. Merged contacts point at their survivor.
+   */
+  contacts: defineTable({
+    memberId: v.string(),
+    displayName: v.string(),
+    nameKey: v.string(),
+    phoneDisplay: v.optional(v.string()),
+    phoneNormalized: v.optional(v.string()),
+    phoneLast4: v.optional(v.string()),
+    email: v.optional(v.string()),
+    emailNormalized: v.optional(v.string()),
+    birthYear: v.optional(v.number()),
+    status: contactStatusValidator,
+    stage: contactStageValidator,
+    userId: v.optional(v.id('users')),
+    mergedIntoContactId: v.optional(v.id('contacts')),
+    createdAt: v.number(),
+    createdBy: v.optional(v.id('users')),
+    updatedAt: v.number(),
+  })
+    .index('by_member_id', ['memberId'])
+    .index('by_user', ['userId'])
+    .index('by_status_name', ['status', 'nameKey'])
+    .index('by_status_stage_name', ['status', 'stage', 'nameKey'])
+    .index('by_name_key', ['nameKey'])
+    .index('by_phone', ['phoneNormalized'])
+    .index('by_phone_last4', ['phoneLast4'])
+    .index('by_email', ['emailNormalized'])
+    .searchIndex('search_display_name', {
+      searchField: 'displayName',
+      filterFields: ['status', 'stage'],
+    }),
+
+  /** One row per deployment; allocates member IDs inside the writing transaction. */
+  contactMemberIdCounter: defineTable({
+    key: v.literal('member'),
+    lastIssued: v.number(),
+  }).index('by_key', ['key']),
+
+  /** Role history for contacts. A role with no `endedAt` is open. */
+  contactRoles: defineTable({
+    contactId: v.id('contacts'),
+    role: contactRoleValidator,
+    startedAt: v.number(),
+    endedAt: v.optional(v.number()),
+    source: v.union(
+      v.literal('application'),
+      v.literal('candidate'),
+      v.literal('rotation'),
+      v.literal('promotion'),
+      v.literal('backfill')
+    ),
+    sourceRef: v.optional(v.string()),
+    createdBy: v.optional(v.id('users')),
+  })
+    .index('by_contact_role', ['contactId', 'role'])
+    .index('by_role_contact', ['role', 'contactId']),
+
+  /** Directional duplicate hints. Each pair stores both directions. */
+  contactDuplicateSuggestions: defineTable({
+    contactId: v.id('contacts'),
+    matchedContactId: v.id('contacts'),
+    reasons: v.array(v.union(v.literal('name'), v.literal('phone'), v.literal('email'))),
+    status: v.union(v.literal('open'), v.literal('dismissed'), v.literal('merged')),
+    createdAt: v.number(),
+    resolvedAt: v.optional(v.number()),
+    resolvedBy: v.optional(v.id('users')),
+  })
+    .index('by_contact_status', ['contactId', 'status'])
+    .index('by_pair', ['contactId', 'matchedContactId'])
+    .index('by_status', ['status']),
+
+  /** Insert-only audit log. Only `appendAudit` in `convex/directory/store.ts` writes here. */
+  contactAuditEntries: defineTable({
+    contactId: v.id('contacts'),
+    action: v.union(
+      v.literal('create'),
+      v.literal('update'),
+      v.literal('archive'),
+      v.literal('unarchive'),
+      v.literal('role_add'),
+      v.literal('role_end'),
+      v.literal('link_account'),
+      v.literal('unlink_account'),
+      v.literal('merge'),
+      v.literal('unmerge'),
+      v.literal('link_application'),
+      v.literal('link_participant'),
+      v.literal('end_participant'),
+      v.literal('link_review_form'),
+      v.literal('candidate_sync'),
+      v.literal('duplicate_dismiss')
+    ),
+    actorKind: v.union(v.literal('user'), v.literal('public_application'), v.literal('system')),
+    actorUserId: v.optional(v.id('users')),
+    at: v.number(),
+    changes: v.array(
+      v.object({
+        field: v.string(),
+        before: v.union(v.string(), v.number(), v.boolean(), v.null()),
+        after: v.union(v.string(), v.number(), v.boolean(), v.null()),
+      })
+    ),
+    relatedId: v.optional(v.string()),
+  }).index('by_contact_at', ['contactId', 'at']),
 
   /**
    * JCEP Rotations — first-class evaluation cycles.
