@@ -140,10 +140,9 @@ export interface CreateReviewFormParams {
   rotationYear: number;
   rotationNumber: number; // 1-4
   buddyUserId: Id<'users'> | null;
-  buddyName: string;
-  buddyContactId?: Id<'contacts'> | null;
+  buddyContactId: Id<'contacts'>;
   juniorCommanderUserId: Id<'users'> | null;
-  juniorCommanderName: string;
+  juniorCommanderContactId?: Id<'contacts'>;
   ageGroup: AgeGroup;
   evaluationDate: number;
   rotationId?: Id<'rotations'>;

@@ -85,13 +85,13 @@ describe('GenerateReviewFormDialog', () => {
     expect(screen.getByRole('button', { name: 'Generate Form' })).toBeEnabled();
 
     await userEvent.click(screen.getByRole('button', { name: 'Generate Form' }));
-    expect(fake.createForm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        buddyContactId: 'c1',
-        buddyName: 'Commander Buddy',
-        rotationParticipantId: 'p1',
-      })
-    );
+    const payload = fake.createForm.mock.calls[0][0];
+    expect(payload).toMatchObject({
+      buddyContactId: 'c1',
+      rotationParticipantId: 'p1',
+    });
+    expect(payload).not.toHaveProperty('buddyName');
+    expect(payload).not.toHaveProperty('juniorCommanderName');
   });
 
   it('renders the server refusal in a destructive alert', async () => {
