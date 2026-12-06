@@ -100,6 +100,35 @@ describe('submitApplication creates or reuses a contact', () => {
     expect(contacts.every((contact) => contact.status !== 'merged')).toBe(true);
   });
 
+  test('two concurrent submissions get one member ID each and advance the counter by two', async () => {
+    // `convex-test` runs one top-level transaction at a time: its `TransactionManager.begin`
+    // waits for the running function before the next one starts. These two calls are therefore
+    // serialised, not interleaved. The spec proves the second allocation reads the committed
+    // counter and that no member ID is reissued. It does not prove an optimistic-concurrency retry.
+    const [first, second] = await Promise.all([
+      t.mutation(api.jcepApplications.submitApplication, application),
+      t.mutation(api.jcepApplications.submitApplication, application),
+    ]);
+
+    expect(first.memberId).not.toBe(second.memberId);
+    expect([first.memberId, second.memberId].sort()).toEqual(['M00001', 'M00002']);
+
+    const stored = await t.run(async (ctx) => {
+      const counter = await ctx.db
+        .query('contactMemberIdCounter')
+        .withIndex('by_key', (q) => q.eq('key', 'member'))
+        .first();
+      const contacts = await ctx.db.query('contacts').collect();
+      const applications = await ctx.db.query('jcepApplications').collect();
+      return { counter, contacts, applications };
+    });
+
+    expect(stored.counter?.lastIssued).toBe(2);
+    expect(stored.contacts.map((contact) => contact.memberId).sort()).toEqual(['M00001', 'M00002']);
+    expect(stored.applications).toHaveLength(2);
+    expect(new Set(stored.applications.map((row) => row.contactId)).size).toBe(2);
+  });
+
   test('a signed-in full user without a contact gets one linked contact', async () => {
     const sessionId = 'full-user-session' as SessionId;
     const userId = await seedFullUser(sessionId);
