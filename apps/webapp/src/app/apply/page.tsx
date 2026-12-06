@@ -340,7 +340,7 @@ function ApplyForm({
   );
 }
 
-function ApplicationSuccessCard() {
+function ApplicationSuccessCard({ memberId }: { memberId: string | null }) {
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-2xl mx-auto">
@@ -352,6 +352,14 @@ function ApplicationSuccessCard() {
               Thank you for applying to the Junior Commander Exposure Programme. We have received
               your application and will be in touch soon.
             </p>
+            {memberId && (
+              <p className="text-sm text-muted-foreground">
+                Your member ID is{' '}
+                <span className="font-mono text-xs font-bold tracking-wide tabular-nums text-foreground">
+                  {memberId}
+                </span>
+              </p>
+            )}
             <div className="pt-4">
               <Link href="/">
                 <Button>Return to Home</Button>
@@ -407,6 +415,7 @@ export default function ApplyPage() {
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [memberId, setMemberId] = useState<string | null>(null);
   const submitApplication = useMutation(api.jcepApplications.submitApplication);
   const [sessionId] = useSessionId();
   const ageGroups = useAgeGroupOptions();
@@ -483,7 +492,7 @@ export default function ApplyPage() {
 
     setIsSubmitting(true);
     try {
-      await submitApplication({
+      const result = await submitApplication({
         sessionId: sessionId || undefined, // Pass session ID to associate logged-in user
         fullName: formData.fullName,
         contactNumber: formData.contactNumber,
@@ -494,6 +503,7 @@ export default function ApplyPage() {
         acknowledgedMottoAndPledge: formData.acknowledgedMottoAndPledge,
         programmeContentGeneration: pinned.generation,
       });
+      setMemberId(result.memberId);
       setIsSuccess(true);
       toast.success('Application submitted successfully!');
     } catch (error) {
@@ -509,7 +519,7 @@ export default function ApplyPage() {
     <PublishedFormGate formError={formError} isReady={ageGroups.isReady} published={published}>
       {(content) =>
         isSuccess ? (
-          <ApplicationSuccessCard />
+          <ApplicationSuccessCard memberId={memberId} />
         ) : (
           <ApplyForm
             published={content}
