@@ -14,6 +14,7 @@ import {
   DataListItemHeader,
 } from '@/components/ui/data-list';
 import { cn } from '@/lib/utils';
+import { MemberId, NotLinkedMark } from '@/modules/directory/components/DirectoryPrimitives';
 import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import {
@@ -51,8 +52,29 @@ export function ReviewManagementParticipantListItem({
           <Badge variant="outline">No form</Badge>
         )}
       </DataListItemHeader>
+      <DataListField label="Member">
+        {form?.juniorCommanderMemberId ? (
+          <MemberId memberId={form.juniorCommanderMemberId} link />
+        ) : (
+          <span className="text-muted-foreground">&mdash;</span>
+        )}
+      </DataListField>
       <DataListField label="Buddy">
-        {form ? form.buddyName : <span className="text-muted-foreground">&mdash;</span>}
+        {form ? (
+          form.buddyContactId ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{form.buddyName}</span>
+              {form.buddyMemberId && <MemberId memberId={form.buddyMemberId} />}
+            </span>
+          ) : (
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{form.buddyName}</span>
+              <NotLinkedMark />
+            </span>
+          )
+        ) : (
+          <span className="text-muted-foreground">&mdash;</span>
+        )}
       </DataListField>
       <DataListField label="Age Group">
         {getAgeGroupLabel(ageGroupOptions, participant.ageGroup)}

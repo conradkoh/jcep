@@ -21,6 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { MemberId, NotLinkedMark } from '@/modules/directory/components/DirectoryPrimitives';
 import { getAgeGroupLabel, useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import {
@@ -68,10 +69,29 @@ function ParticipantRow({
   return (
     <TableRow>
       <TableCell className="font-medium whitespace-normal align-top break-words">
-        {participant.fullName}
+        <span className="block">{participant.fullName}</span>
+        {form?.juniorCommanderMemberId ? (
+          <MemberId memberId={form.juniorCommanderMemberId} className="text-[10px]" link />
+        ) : null}
       </TableCell>
       <TableCell className="whitespace-normal align-top break-words">
-        {form ? form.buddyName : <span className="text-muted-foreground">&mdash;</span>}
+        {form ? (
+          form.buddyContactId ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{form.buddyName}</span>
+              {form.buddyMemberId && (
+                <MemberId memberId={form.buddyMemberId} className="text-[10px]" />
+              )}
+            </span>
+          ) : (
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{form.buddyName}</span>
+              <NotLinkedMark />
+            </span>
+          )
+        ) : (
+          <span className="text-muted-foreground">&mdash;</span>
+        )}
       </TableCell>
       <TableCell className="whitespace-normal align-top">
         {getAgeGroupLabel(ageGroupOptions, participant.ageGroup)}

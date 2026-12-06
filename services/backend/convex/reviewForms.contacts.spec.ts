@@ -502,6 +502,46 @@ describe('review form contact links', () => {
     ).toBeNull();
   });
 
+  test('rotation form list carries both member IDs', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Rotation List JC',
+    });
+    const buddy = await createCommander(sessionId, 'Rotation List Buddy');
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2092,
+      rotationQuarter: 1,
+      evaluationDate: Date.UTC(2092, 0, 1),
+    });
+    await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2092,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Rotation List Buddy',
+      buddyContactId: buddy.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Rotation List JC',
+      juniorCommanderContactId: juniorCommander.contactId,
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2092, 0, 1),
+      rotationId,
+    });
+
+    const forms = await t.query(api.reviewForms.getReviewFormsByRotation, {
+      sessionId,
+      rotationId,
+    });
+    expect(forms).toEqual([
+      expect.objectContaining({
+        juniorCommanderMemberId: juniorCommander.memberId,
+        buddyMemberId: buddy.memberId,
+      }),
+    ]);
+  });
+
   test('linkReviewFormContact links, audits, and refuses a stale expectedContactId with CONFLICT', async () => {
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {

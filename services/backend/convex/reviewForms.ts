@@ -713,7 +713,10 @@ export const getReviewFormsByRotation = query({
       forms = forms.filter((form) => form.archivedAt == null);
     }
 
-    return forms.sort((a, b) => a.juniorCommanderName.localeCompare(b.juniorCommanderName));
+    return await withMemberIds(
+      ctx,
+      forms.sort((a, b) => a.juniorCommanderName.localeCompare(b.juniorCommanderName))
+    );
   },
 });
 
