@@ -1,5 +1,6 @@
 /**
- * One-time contact backfill for candidates, applications, rotation participants and duplicate hints.
+ * One-time contact backfill for candidates, applications, rotation participants, review forms
+ * and duplicate hints.
  *
  * The runner is deliberately separate from `migrations.runAll` until production approval.
  * Each migration is idempotent: a rerun with a reset cursor writes no new contact, changes no
@@ -9,6 +10,7 @@
  */
 import { v } from 'convex/values';
 
+import { normalizeName } from '../../application/directory/contract';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalAction, internalQuery } from '../_generated/server';
@@ -102,6 +104,96 @@ export const backfillParticipantContacts = migrations.define({
   },
 });
 
+/**
+ * Resolve the Junior Commander contact of a form: the participant contact first, then the
+ * active account contact. Returns null when neither proves the identity.
+ */
+async function resolveJcContactId(
+  ctx: QueryCtx,
+  form: Doc<'reviewForms'>
+): Promise<Id<'contacts'> | null> {
+  if (form.rotationParticipantId !== undefined) {
+    const participant = await ctx.db.get('rotationParticipants', form.rotationParticipantId);
+    if (participant?.contactId) return participant.contactId;
+  }
+  if (form.juniorCommanderUserId) {
+    const contact = await getContactForUser(ctx, form.juniorCommanderUserId);
+    if (contact?.status === 'active') return contact._id;
+  }
+  return null;
+}
+
+/**
+ * Resolve the buddy contact of a form: the active commander account contact first, then a unique
+ * active commander whose normalised name equals the typed buddy name. Ambiguity stays unlinked.
+ */
+async function resolveBuddyContactId(
+  ctx: QueryCtx,
+  form: Doc<'reviewForms'>
+): Promise<Id<'contacts'> | null> {
+  if (form.buddyUserId) {
+    const contact = await getContactForUser(ctx, form.buddyUserId);
+    if (contact?.status === 'active' && contact.stage === 'commander') return contact._id;
+  }
+  const rows = await ctx.db
+    .query('contacts')
+    .withIndex('by_name_key', (q) => q.eq('nameKey', normalizeName(form.buddyName)))
+    .filter((q) => q.and(q.eq(q.field('status'), 'active'), q.eq(q.field('stage'), 'commander')))
+    .take(2);
+  return rows.length === 1 ? rows[0]._id : null;
+}
+
+/**
+ * Review forms: link each missing side from strong evidence. Never overwrite an existing link,
+ * never create a contact and never change a typed name. Each link writes one audit entry.
+ */
+export const backfillReviewFormContacts = migrations.define({
+  table: 'reviewForms',
+  migrateOne: async (ctx, form) => {
+    const patch: {
+      juniorCommanderContactId?: Id<'contacts'>;
+      buddyContactId?: Id<'contacts'>;
+    } = {};
+
+    if (form.juniorCommanderContactId === undefined) {
+      const contactId = await resolveJcContactId(ctx, form);
+      if (contactId !== null) {
+        patch.juniorCommanderContactId = contactId;
+        await appendAudit(ctx, {
+          contactId,
+          action: 'link_review_form',
+          actor: SYSTEM,
+          changes: [
+            {
+              field: 'juniorCommanderFormLink',
+              before: null,
+              after: String(contactId),
+            },
+          ],
+          relatedId: String(form._id),
+        });
+      }
+    }
+
+    if (form.buddyContactId === undefined) {
+      const contactId = await resolveBuddyContactId(ctx, form);
+      if (contactId !== null) {
+        patch.buddyContactId = contactId;
+        await appendAudit(ctx, {
+          contactId,
+          action: 'link_review_form',
+          actor: SYSTEM,
+          changes: [{ field: 'buddyFormLink', before: null, after: String(contactId) }],
+          relatedId: String(form._id),
+        });
+      }
+    }
+
+    if (Object.keys(patch).length === 0) return;
+    await ctx.db.patch('reviewForms', form._id, patch);
+  },
+});
+
 /** Duplicates: suggestions only, upserted, never a merge or a link. */
 export const backfillDuplicateSuggestions = migrations.define({
   table: 'contacts',
@@ -121,14 +213,15 @@ export const backfillDuplicateSuggestions = migrations.define({
 });
 
 /**
- * Run candidates, then applications, then participants, then duplicates. Later steps must see
- * every contact the earlier steps create.
+ * Run candidates, then applications, then participants, then review forms, then duplicates.
+ * Later steps must see every contact the earlier steps create.
  * Usage: `npx convex run directory/backfill:runContactBackfill`.
  */
 export const runContactBackfill = migrations.runner([
   internal.directory.backfill.backfillCandidateContacts,
   internal.directory.backfill.backfillApplicationContacts,
   internal.directory.backfill.backfillParticipantContacts,
+  internal.directory.backfill.backfillReviewFormContacts,
   internal.directory.backfill.backfillDuplicateSuggestions,
 ]);
 
@@ -141,6 +234,14 @@ export interface BackfillReport {
   pendingApplications: number;
   /** Rotation participants with no contact link. */
   pendingParticipants: number;
+  /** Review forms with no Junior Commander contact link. */
+  formsMissingJcContact: number;
+  /** Review forms with no buddy contact link. */
+  formsMissingBuddyContact: number;
+  /** Missing Junior Commander links the backfill can resolve. */
+  formsJcResolvable: number;
+  /** Missing buddy links the backfill can resolve. */
+  formsBuddyResolvable: number;
   /** Pending candidates plus the distinct contacts the pending applications would create. */
   wouldCreateContacts: number;
   /** Open directional rows in `contactDuplicateSuggestions`. */
@@ -151,6 +252,7 @@ type ReportTable =
   | 'programmeCandidates'
   | 'jcepApplications'
   | 'rotationParticipants'
+  | 'reviewForms'
   | 'contacts'
   | 'contactDuplicateSuggestions';
 
@@ -167,6 +269,10 @@ interface ReportCounts {
   pendingParticipants: number;
   /** Pending applications with no usable full account; each would create one contact. */
   accountless: number;
+  formsMissingJcContact: number;
+  formsMissingBuddyContact: number;
+  formsJcResolvable: number;
+  formsBuddyResolvable: number;
   contactsTotal: number;
   openDuplicateSuggestions: number;
   /** Distinct full accounts on this page; the action dedupes across pages. */
@@ -179,6 +285,10 @@ function emptyCounts(): ReportCounts {
     pendingApplications: 0,
     pendingParticipants: 0,
     accountless: 0,
+    formsMissingJcContact: 0,
+    formsMissingBuddyContact: 0,
+    formsJcResolvable: 0,
+    formsBuddyResolvable: 0,
     contactsTotal: 0,
     openDuplicateSuggestions: 0,
     userIds: [],
@@ -239,6 +349,23 @@ async function contactPage(ctx: QueryCtx, cursor: string | null): Promise<Report
   return { isDone: page.isDone, continueCursor: page.continueCursor, counts };
 }
 
+/** Review forms, archived included. A missing link counts as resolvable when the backfill can fill it. */
+async function formPage(ctx: QueryCtx, cursor: string | null): Promise<ReportPage> {
+  const page = await ctx.db.query('reviewForms').paginate({ numItems: REPORT_PAGE_SIZE, cursor });
+  const counts = emptyCounts();
+  for (const form of page.page) {
+    if (form.juniorCommanderContactId === undefined) {
+      counts.formsMissingJcContact += 1;
+      if ((await resolveJcContactId(ctx, form)) !== null) counts.formsJcResolvable += 1;
+    }
+    if (form.buddyContactId === undefined) {
+      counts.formsMissingBuddyContact += 1;
+      if ((await resolveBuddyContactId(ctx, form)) !== null) counts.formsBuddyResolvable += 1;
+    }
+  }
+  return { isDone: page.isDone, continueCursor: page.continueCursor, counts };
+}
+
 async function suggestionPage(ctx: QueryCtx, cursor: string | null): Promise<ReportPage> {
   const page = await ctx.db
     .query('contactDuplicateSuggestions')
@@ -256,6 +383,7 @@ const REPORT_PAGES: Record<
   programmeCandidates: candidatePage,
   jcepApplications: applicationPage,
   rotationParticipants: participantPage,
+  reviewForms: formPage,
   contacts: contactPage,
   contactDuplicateSuggestions: suggestionPage,
 };
@@ -267,6 +395,7 @@ export const reportPage = internalQuery({
       v.literal('programmeCandidates'),
       v.literal('jcepApplications'),
       v.literal('rotationParticipants'),
+      v.literal('reviewForms'),
       v.literal('contacts'),
       v.literal('contactDuplicateSuggestions')
     ),
@@ -309,6 +438,10 @@ function addCounts(totals: ReportTotals, accountIds: Set<Id<'users'>>, counts: R
   totals.pendingApplications += counts.pendingApplications;
   totals.pendingParticipants += counts.pendingParticipants;
   totals.accountless += counts.accountless;
+  totals.formsMissingJcContact += counts.formsMissingJcContact;
+  totals.formsMissingBuddyContact += counts.formsMissingBuddyContact;
+  totals.formsJcResolvable += counts.formsJcResolvable;
+  totals.formsBuddyResolvable += counts.formsBuddyResolvable;
   totals.contactsTotal += counts.contactsTotal;
   totals.openDuplicateSuggestions += counts.openDuplicateSuggestions;
   for (const userId of counts.userIds) accountIds.add(userId);
@@ -358,6 +491,10 @@ export const report = internalAction({
       pendingApplications: 0,
       pendingParticipants: 0,
       accountless: 0,
+      formsMissingJcContact: 0,
+      formsMissingBuddyContact: 0,
+      formsJcResolvable: 0,
+      formsBuddyResolvable: 0,
       contactsTotal: 0,
       openDuplicateSuggestions: 0,
     };
@@ -366,6 +503,7 @@ export const report = internalAction({
       'programmeCandidates',
       'jcepApplications',
       'rotationParticipants',
+      'reviewForms',
       'contacts',
       'contactDuplicateSuggestions',
     ];
@@ -382,6 +520,10 @@ export const report = internalAction({
       pendingCandidates: totals.pendingCandidates,
       pendingApplications: totals.pendingApplications,
       pendingParticipants: totals.pendingParticipants,
+      formsMissingJcContact: totals.formsMissingJcContact,
+      formsMissingBuddyContact: totals.formsMissingBuddyContact,
+      formsJcResolvable: totals.formsJcResolvable,
+      formsBuddyResolvable: totals.formsBuddyResolvable,
       wouldCreateContacts: totals.pendingCandidates + totals.accountless + usersWithoutContactCount,
       openDuplicateSuggestions: totals.openDuplicateSuggestions,
     };

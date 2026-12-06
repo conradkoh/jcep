@@ -45,6 +45,9 @@ afterEach(async () => {
     for (const row of await ctx.db.query('contactRotationHistory').collect()) {
       await ctx.db.delete('contactRotationHistory', row._id);
     }
+    for (const row of await ctx.db.query('reviewForms').collect()) {
+      await ctx.db.delete('reviewForms', row._id);
+    }
     for (const row of await ctx.db.query('rotationParticipants').collect()) {
       await ctx.db.delete('rotationParticipants', row._id);
     }
@@ -240,6 +243,12 @@ async function runBackfill(cursor: string | null | undefined): Promise<void> {
     await runToCompletion(
       ctx,
       components.migrations,
+      internal.directory.backfill.backfillReviewFormContacts,
+      { cursor }
+    );
+    await runToCompletion(
+      ctx,
+      components.migrations,
       internal.directory.backfill.backfillDuplicateSuggestions,
       { cursor }
     );
@@ -249,6 +258,288 @@ async function runBackfill(cursor: string | null | undefined): Promise<void> {
 async function readReport() {
   return await t.action(internal.directory.backfill.report, {});
 }
+
+interface FormSeed {
+  userId: Id<'users'>;
+  rotationId?: Id<'rotations'>;
+  participantId?: Id<'rotationParticipants'>;
+  juniorCommanderName: string;
+  buddyName: string;
+  year: number;
+}
+
+/** Insert a legacy-style form with no contact links. */
+async function insertForm(seed: FormSeed): Promise<Id<'reviewForms'>> {
+  return await t.run(async (ctx) =>
+    ctx.db.insert('reviewForms', {
+      schemaVersion: 1,
+      buddyAccessToken: `buddy-${Math.random()}`,
+      jcAccessToken: `jc-${Math.random()}`,
+      tokenExpiresAt: null,
+      buddyResponsesVisibleToJC: false,
+      jcResponsesVisibleToBuddy: false,
+      visibilityChangedAt: null,
+      visibilityChangedBy: null,
+      rotationYear: seed.year,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: seed.buddyName,
+      juniorCommanderUserId: null,
+      juniorCommanderName: seed.juniorCommanderName,
+      ageGroup: 'RK',
+      evaluationDate: Date.now(),
+      rotationId: seed.rotationId,
+      rotationParticipantId: seed.participantId,
+      nextRotationPreference: null,
+      buddyEvaluation: null,
+      jcReflection: null,
+      jcFeedback: null,
+      status: 'not_started',
+      submittedAt: null,
+      submittedBy: null,
+      createdBy: seed.userId,
+    })
+  );
+}
+
+interface FormBackfillSeed {
+  userId: Id<'users'>;
+  rotationId: Id<'rotations'>;
+  applicationId: Id<'jcepApplications'>;
+  participantId: Id<'rotationParticipants'>;
+  commanderId: Id<'contacts'>;
+}
+
+/** One participant with no contact yet, one commander contact, and one form for the participant. */
+async function seedFormBackfill(): Promise<FormBackfillSeed> {
+  return await t.run(async (ctx) => {
+    const now = Date.now();
+    const userId = await ctx.db.insert('users', {
+      type: 'full',
+      name: 'Form Backfill User',
+      email: 'form-backfill@example.com',
+      accessLevel: 'user',
+    });
+    const applicationId = await ctx.db.insert('jcepApplications', {
+      submittedAt: now,
+      submissionYear: 2026,
+      fullName: 'Form Backfill Junior',
+      contactNumber: '+65 8000 0001',
+      reasonForChoice1: 'I want to serve.',
+      ageGroupChoice1: 'RK',
+      ageGroupChoice2: null,
+      reasonForChoice2: null,
+      acknowledgedMottoAndPledge: true,
+    });
+    const rotationId = await ctx.db.insert('rotations', {
+      rotationYear: 2026,
+      rotationQuarter: 1,
+      evaluationDate: now,
+      createdAt: now,
+      createdBy: userId,
+    });
+    const participantId = await ctx.db.insert('rotationParticipants', {
+      rotationId,
+      applicationId,
+      fullName: 'Form Backfill Junior',
+      ageGroup: 'RK',
+      addedAt: now,
+      addedBy: userId,
+    });
+    await ctx.db.insert('contactMemberIdCounter', { key: 'member', lastIssued: 1 });
+    const commanderId = await ctx.db.insert('contacts', {
+      memberId: 'M00001',
+      displayName: 'Unique Commander',
+      nameKey: 'unique commander',
+      status: 'active',
+      stage: 'commander',
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { userId, rotationId, applicationId, participantId, commanderId };
+  });
+}
+
+describe('review form contact backfill', () => {
+  test('links the Junior Commander through the participant and the buddy by unique name', async () => {
+    const seeded = await seedFormBackfill();
+    const formId = await insertForm({
+      userId: seeded.userId,
+      rotationId: seeded.rotationId,
+      participantId: seeded.participantId,
+      juniorCommanderName: 'Typed JC Name',
+      buddyName: 'Unique Commander',
+      year: 2026,
+    });
+
+    await runBackfill(undefined);
+
+    const state = await t.run(async (ctx) => ({
+      participant: await ctx.db.get('rotationParticipants', seeded.participantId),
+      form: await ctx.db.get('reviewForms', formId),
+      audits: await ctx.db.query('contactAuditEntries').collect(),
+    }));
+    expect(state.participant?.contactId).toBeDefined();
+    expect(state.form?.juniorCommanderContactId).toBe(state.participant?.contactId);
+    expect(state.form?.buddyContactId).toBe(seeded.commanderId);
+    // Typed names are snapshots and never rewritten.
+    expect(state.form?.juniorCommanderName).toBe('Typed JC Name');
+    expect(state.form?.buddyName).toBe('Unique Commander');
+    const formAudits = state.audits.filter(
+      (row) => row.action === 'link_review_form' && row.relatedId === String(formId)
+    );
+    expect(formAudits).toHaveLength(2);
+  });
+
+  test('leaves the buddy unlinked when two commanders share the exact name', async () => {
+    const userId = await t.run(async (ctx) => {
+      const now = Date.now();
+      const id = await ctx.db.insert('users', {
+        type: 'full',
+        name: 'Twin User',
+        email: 'twin@example.com',
+        accessLevel: 'user',
+      });
+      for (const memberId of ['M00001', 'M00002']) {
+        await ctx.db.insert('contacts', {
+          memberId,
+          displayName: 'Twin Commander',
+          nameKey: 'twin commander',
+          status: 'active',
+          stage: 'commander',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      return id;
+    });
+    const formId = await insertForm({
+      userId,
+      juniorCommanderName: 'Twin Junior',
+      buddyName: 'Twin Commander',
+      year: 2027,
+    });
+
+    await runBackfill(undefined);
+
+    const form = await t.run((ctx) => ctx.db.get('reviewForms', formId));
+    expect(form?.buddyContactId).toBeUndefined();
+  });
+
+  test('leaves the buddy unlinked when the exact name belongs to a non-commander', async () => {
+    const userId = await t.run(async (ctx) => {
+      const now = Date.now();
+      const id = await ctx.db.insert('users', {
+        type: 'full',
+        name: 'Plain User',
+        email: 'plain@example.com',
+        accessLevel: 'user',
+      });
+      await ctx.db.insert('contacts', {
+        memberId: 'M00001',
+        displayName: 'Plain Name',
+        nameKey: 'plain name',
+        status: 'active',
+        stage: 'applicant',
+        createdAt: now,
+        updatedAt: now,
+      });
+      return id;
+    });
+    const formId = await insertForm({
+      userId,
+      juniorCommanderName: 'Plain Junior',
+      buddyName: 'Plain Name',
+      year: 2028,
+    });
+
+    await runBackfill(undefined);
+
+    const form = await t.run((ctx) => ctx.db.get('reviewForms', formId));
+    expect(form?.buddyContactId).toBeUndefined();
+  });
+
+  test('a second run creates no contact, reuses member IDs and writes no extra audit row', async () => {
+    const seeded = await seedFormBackfill();
+    const formId = await insertForm({
+      userId: seeded.userId,
+      rotationId: seeded.rotationId,
+      participantId: seeded.participantId,
+      juniorCommanderName: 'Second Run JC',
+      buddyName: 'Unique Commander',
+      year: 2029,
+    });
+
+    await runBackfill(undefined);
+    const first = await t.run(async (ctx) => ({
+      contacts: (await ctx.db.query('contacts').collect()).length,
+      audits: (await ctx.db.query('contactAuditEntries').collect()).length,
+      form: await ctx.db.get('reviewForms', formId),
+    }));
+    const firstReport = await readReport();
+
+    await runBackfill(null);
+
+    const second = await t.run(async (ctx) => ({
+      contacts: (await ctx.db.query('contacts').collect()).length,
+      audits: (await ctx.db.query('contactAuditEntries').collect()).length,
+      form: await ctx.db.get('reviewForms', formId),
+    }));
+    const secondReport = await readReport();
+    expect(second.contacts).toBe(first.contacts);
+    expect(second.audits).toBe(first.audits);
+    expect(second.form?.juniorCommanderContactId).toBe(first.form?.juniorCommanderContactId);
+    expect(second.form?.buddyContactId).toBe(first.form?.buddyContactId);
+    expect(secondReport.memberIdHighWater).toBe(firstReport.memberIdHighWater);
+    expect(secondReport.formsMissingJcContact).toBe(0);
+    expect(secondReport.formsMissingBuddyContact).toBe(0);
+  });
+
+  test('the report counts missing and resolvable form links before the run', async () => {
+    const seeded = await seedFormBackfill();
+    const jcContactId = await t.run(async (ctx) => {
+      const now = Date.now();
+      const counter = await ctx.db.query('contactMemberIdCounter').first();
+      if (counter) {
+        await ctx.db.patch('contactMemberIdCounter', counter._id, { lastIssued: 2 });
+      }
+      return await ctx.db.insert('contacts', {
+        memberId: 'M00002',
+        displayName: 'Pre Linked JC',
+        nameKey: 'pre linked jc',
+        status: 'active',
+        stage: 'junior_commander',
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+    await t.run((ctx) =>
+      ctx.db.patch('rotationParticipants', seeded.participantId, { contactId: jcContactId })
+    );
+    await insertForm({
+      userId: seeded.userId,
+      rotationId: seeded.rotationId,
+      participantId: seeded.participantId,
+      juniorCommanderName: 'Report JC',
+      buddyName: 'Unique Commander',
+      year: 2030,
+    });
+
+    const before = await readReport();
+    expect(before.formsMissingJcContact).toBe(1);
+    expect(before.formsMissingBuddyContact).toBe(1);
+    expect(before.formsJcResolvable).toBe(1);
+    expect(before.formsBuddyResolvable).toBe(1);
+
+    await runBackfill(undefined);
+
+    const after = await readReport();
+    expect(after.formsMissingJcContact).toBe(0);
+    expect(after.formsMissingBuddyContact).toBe(0);
+    expect(after.formsJcResolvable).toBe(0);
+    expect(after.formsBuddyResolvable).toBe(0);
+  });
+});
 
 describe('directory backfill', () => {
   test('links candidates and applications, suggests duplicates, and reports before and after', async () => {
@@ -261,6 +552,10 @@ describe('directory backfill', () => {
       pendingCandidates: 2,
       pendingApplications: 3,
       pendingParticipants: 2,
+      formsMissingJcContact: 0,
+      formsMissingBuddyContact: 0,
+      formsJcResolvable: 0,
+      formsBuddyResolvable: 0,
       wouldCreateContacts: 4,
       openDuplicateSuggestions: 0,
     });
@@ -274,6 +569,10 @@ describe('directory backfill', () => {
       pendingCandidates: 0,
       pendingApplications: 0,
       pendingParticipants: 0,
+      formsMissingJcContact: 0,
+      formsMissingBuddyContact: 0,
+      formsJcResolvable: 0,
+      formsBuddyResolvable: 0,
       wouldCreateContacts: 0,
       openDuplicateSuggestions: 4,
     });
