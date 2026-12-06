@@ -1,6 +1,7 @@
 'use client';
 
 import { api } from '@workspace/backend/convex/_generated/api';
+import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useSessionQuery } from 'convex-helpers/react/sessions';
 import { useMemo } from 'react';
 
@@ -24,10 +25,15 @@ function toPickerRow(row: ContactListRow): ContactPickerRow {
 }
 
 /**
- * Picker search. `commander` mode returns active commander contacts only; `directory` mode
- * returns every active contact. Never returns a full phone number or an email address.
+ * Picker search. `rotation` mode searches the directory minus the contacts already on that
+ * rotation; `commander` mode returns active commander contacts only; `directory` mode returns
+ * every active contact. Never returns a full phone number or an email address.
  */
-export function useContactPicker(mode: ContactPickerMode, term: string) {
+export function useContactPicker(
+  mode: ContactPickerMode,
+  term: string,
+  rotationId?: Id<'rotations'> | null
+) {
   const trimmed = useDebouncedValue(term, 250).trim();
   const isTooShort = trimmed.length < PICKER_MIN_LENGTH;
   const filters = useMemo<ContactFilters>(
@@ -35,16 +41,25 @@ export function useContactPicker(mode: ContactPickerMode, term: string) {
     [mode]
   );
 
-  const result = useSessionQuery(
+  const listResult = useSessionQuery(
     api.directory.contacts.listContacts,
-    isTooShort
+    mode === 'rotation' || isTooShort
       ? 'skip'
       : { search: trimmed, filters, paginationOpts: { numItems: PICKER_LIMIT, cursor: null } }
   );
+  const rotationResult = useSessionQuery(
+    api.directory.contacts.searchContactsForRotation,
+    mode === 'rotation' && !isTooShort && rotationId ? { rotationId, search: trimmed } : 'skip'
+  );
 
+  const rows =
+    mode === 'rotation' ? (rotationResult ?? []) : (listResult?.items ?? []).map(toPickerRow);
   return {
-    rows: (result?.items ?? []).map(toPickerRow),
-    isLoading: !isTooShort && result === undefined,
+    rows,
+    isLoading:
+      mode === 'rotation'
+        ? !isTooShort && rotationResult === undefined
+        : !isTooShort && listResult === undefined,
     isTooShort,
   };
 }

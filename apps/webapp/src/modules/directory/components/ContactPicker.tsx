@@ -1,6 +1,7 @@
 'use client';
 
-import { Search, X } from 'lucide-react';
+import type { Id } from '@workspace/backend/convex/_generated/dataModel';
+import { Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { useContactPicker } from '../hooks/useContactPicker';
@@ -8,14 +9,18 @@ import type { ContactPickerMode, ContactPickerRow } from '../types';
 import { ContactStageBadge, MaskedPhone, MemberId } from './DirectoryPrimitives';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 export interface ContactPickerProps {
   mode: ContactPickerMode;
+  rotationId?: Id<'rotations'> | null;
   value: ContactPickerRow | null;
   onChange: (row: ContactPickerRow | null) => void;
   placeholder?: string;
+  allowCreateCommander?: boolean;
+  onCreateCommander?: () => void;
   autoFocus?: boolean;
   className?: string;
 }
@@ -23,14 +28,17 @@ export interface ContactPickerProps {
 /** The one contact picker. Consumers pass a mode; nothing else differs. */
 export function ContactPicker({
   mode,
+  rotationId,
   value,
   onChange,
   placeholder,
+  allowCreateCommander,
+  onCreateCommander,
   autoFocus,
   className,
 }: ContactPickerProps) {
   const [term, setTerm] = useState('');
-  const { rows, isLoading, isTooShort } = useContactPicker(mode, term);
+  const { rows, isLoading, isTooShort } = useContactPicker(mode, term, rotationId ?? null);
 
   if (value !== null) {
     return (
@@ -60,7 +68,12 @@ export function ContactPicker({
       <div className="relative">
         <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
-          placeholder={placeholder ?? 'Search name, member ID, phone or email'}
+          placeholder={
+            placeholder ??
+            (mode === 'directory'
+              ? 'Search name, member ID, phone or email'
+              : 'Search by name, member ID, phone or email')
+          }
           value={term}
           onChange={(event) => setTerm(event.target.value)}
           className="pl-9"
@@ -72,7 +85,11 @@ export function ContactPicker({
       ) : isLoading ? (
         <p className="text-xs text-muted-foreground">Searching…</p>
       ) : rows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{`No contacts match “${term.trim()}”.`}</p>
+        <p className="text-xs text-muted-foreground">
+          {mode === 'commander'
+            ? `No commander contacts match “${term.trim()}”.`
+            : `No contacts match “${term.trim()}”.`}
+        </p>
       ) : (
         <ul className="max-h-56 space-y-2 overflow-y-auto">
           {rows.map((row) => (
@@ -102,6 +119,12 @@ export function ContactPicker({
             </li>
           ))}
         </ul>
+      )}
+      {mode === 'commander' && allowCreateCommander && (
+        <Button variant="outline" size="sm" onClick={onCreateCommander}>
+          <Plus className="size-4" />
+          Create commander contact
+        </Button>
       )}
     </div>
   );

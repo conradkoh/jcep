@@ -81,6 +81,64 @@ describe('rotations year overview', () => {
     );
   });
 
+  test('year overview unmatched forms carry contact and member IDs', async () => {
+    const year = 2033;
+    const { sessionId, userId, participantId } = await seedRotationWithLinkedForm(year);
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Overview Linked JC',
+    });
+    const buddy = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Overview Linked Buddy',
+      asCommander: true,
+    });
+    await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: year,
+      rotationNumber: 2,
+      buddyUserId: null,
+      buddyName: 'Overview Linked Buddy',
+      buddyContactId: buddy.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Overview Linked JC',
+      juniorCommanderContactId: juniorCommander.contactId,
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: year,
+      rotationNumber: 3,
+      buddyUserId: userId,
+      buddyName: 'Legacy Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Legacy JC',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+
+    const overview = await t.query(api.rotations.getRotationYearOverview, { sessionId, year });
+    const linked = overview.unmatchedForms.find(
+      (form) => form.juniorCommanderName === 'Overview Linked JC'
+    );
+    expect(linked?.juniorCommanderContactId).toBe(juniorCommander.contactId);
+    expect(linked?.juniorCommanderMemberId).toBe(juniorCommander.memberId);
+    expect(linked?.buddyContactId).toBe(buddy.contactId);
+    expect(linked?.buddyMemberId).toBe(buddy.memberId);
+    const legacy = overview.unmatchedForms.find((form) => form.juniorCommanderName === 'Legacy JC');
+    expect(legacy?.juniorCommanderContactId).toBeNull();
+    expect(legacy?.juniorCommanderMemberId).toBeNull();
+    expect(legacy?.buddyContactId).toBeNull();
+    expect(legacy?.buddyMemberId).toBeNull();
+
+    const column = overview.rotations.find((col) => col.rotation.rotationQuarter === 1);
+    const row = column?.participants.find((row) => row.participantId === participantId);
+    expect(row?.participantId).toBe(participantId);
+    expect(row?.nextRotationPreference).toBeNull();
+    expect(row?.reviewFormId).toBeTruthy();
+  });
+
   test('linkReviewFormToParticipant rejects duplicate participant form', async () => {
     const year = 2032;
     const { sessionId, userId, participantId, formId } = await seedRotationWithLinkedForm(year);

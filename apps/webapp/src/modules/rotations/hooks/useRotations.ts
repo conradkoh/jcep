@@ -47,6 +47,10 @@ export function useSetApplicantAssignment() {
   return useSessionMutation(api.rotations.setApplicantAssignment);
 }
 
+export function useAddContactToRotation() {
+  return useSessionMutation(api.rotations.addContactToRotation);
+}
+
 export function useSetRotationParticipantAgeGroup() {
   return useSessionMutation(api.rotations.setRotationParticipantAgeGroup);
 }

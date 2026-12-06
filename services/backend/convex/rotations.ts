@@ -884,12 +884,25 @@ export const getRotationYearOverview = query({
       })
     );
 
-    const unmatchedForms = activeForms
-      .filter((form) => form.rotationParticipantId == null)
+    const unmatchedFormsForYear = activeForms.filter((form) => form.rotationParticipantId == null);
+    const unmatchedContactMemberIds = await memberIdsByContact(
+      ctx,
+      unmatchedFormsForYear.flatMap((form) => [form.juniorCommanderContactId, form.buddyContactId])
+    );
+    const unmatchedForms = unmatchedFormsForYear
       .sort((a, b) => a.juniorCommanderName.localeCompare(b.juniorCommanderName))
       .map((form) => ({
         formId: form._id,
         juniorCommanderName: form.juniorCommanderName,
+        juniorCommanderContactId: form.juniorCommanderContactId ?? null,
+        juniorCommanderMemberId: form.juniorCommanderContactId
+          ? (unmatchedContactMemberIds.get(form.juniorCommanderContactId) ?? null)
+          : null,
+        buddyName: form.buddyName,
+        buddyContactId: form.buddyContactId ?? null,
+        buddyMemberId: form.buddyContactId
+          ? (unmatchedContactMemberIds.get(form.buddyContactId) ?? null)
+          : null,
         rotationYear: form.rotationYear,
         rotationNumber: form.rotationNumber,
         rotationId: form.rotationId,

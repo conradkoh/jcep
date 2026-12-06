@@ -18,6 +18,10 @@ vi.mock('convex-helpers/react/sessions', () => ({
       fake.queries.push(args);
       return { items: fake.rows, nextCursor: null, truncated: false };
     }
+    if (getFunctionName(fn) === 'directory/contacts:searchContactsForRotation') {
+      fake.queries.push(args);
+      return [{ ...ROW, memberId: 'M00012' }];
+    }
     return undefined;
   },
   useSessionMutation: () => vi.fn(),
@@ -100,10 +104,39 @@ describe('ContactPicker', () => {
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
+  it('reads rotation search results from the rotation query', async () => {
+    render(
+      <ContactPicker mode="rotation" rotationId={'r1' as never} value={null} onChange={vi.fn()} />
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText('Search by name, member ID, phone or email'),
+      'ja'
+    );
+    expect(await screen.findByText('M00012')).toBeInTheDocument();
+    expect(fake.queries.some((args) => (args as { rotationId?: string }).rotationId === 'r1')).toBe(
+      true
+    );
+  });
+
+  it('offers the commander create action only when allowed', () => {
+    const { rerender } = render(<ContactPicker mode="commander" value={null} onChange={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Create commander contact' })).toBeNull();
+    rerender(
+      <ContactPicker
+        mode="commander"
+        value={null}
+        onChange={vi.fn()}
+        allowCreateCommander
+        onCreateCommander={vi.fn()}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Create commander contact' })).toBeInTheDocument();
+  });
+
   it('sends commander filters in commander mode', async () => {
     render(<ContactPicker mode="commander" value={null} onChange={vi.fn()} />);
     await userEvent.type(
-      screen.getByPlaceholderText('Search name, member ID, phone or email'),
+      screen.getByPlaceholderText('Search by name, member ID, phone or email'),
       'ja'
     );
     await waitFor(() => {

@@ -29,16 +29,10 @@ export type RotationParticipant = {
   addedBy: Id<'users'>;
 };
 
-export type ApplicantSearchResult = {
-  _id: Id<'jcepApplications'>;
-  fullName: string;
-  contactNumber: string;
-  ageGroupChoice1: AgeGroup;
-  submissionYear: number;
-};
-
 export type RosterApplicant = {
   applicationId: Id<'jcepApplications'>;
+  contactId: Id<'contacts'> | null;
+  memberId: string | null;
   fullName: string;
   contactNumber: string;
   ageGroupChoice1: AgeGroup;
@@ -48,27 +42,56 @@ export type RosterApplicant = {
   participantId: Id<'rotationParticipants'> | null;
 };
 
+/** A participant placed from the directory with no application record. */
+export type ContactOnlyParticipant = {
+  participantId: Id<'rotationParticipants'>;
+  contactId: Id<'contacts'> | null;
+  memberId: string | null;
+  fullName: string;
+  ageGroup: AgeGroup;
+};
+
 export type RotationRoster = {
   rotation: Rotation;
   applicants: RosterApplicant[];
+  contactOnlyParticipants: ContactOnlyParticipant[];
 };
 
 export type RotationYearParticipant = {
   participantId: Id<'rotationParticipants'>;
+  contactId: Id<'contacts'> | null;
+  memberId: string | null;
   fullName: string;
   ageGroup: AgeGroup;
   nextRotationPreference: AgeGroup | null;
   reviewFormId: Id<'reviewForms'> | null;
 };
 
+export type EndedRotationParticipant = {
+  historyId: Id<'contactRotationHistory'>;
+  contactId: Id<'contacts'>;
+  memberId: string;
+  fullName: string;
+  ageGroup: AgeGroup;
+  startedAt: number;
+  endedAt: number;
+  endReason: 'removed' | 'moved' | null;
+};
+
 export type RotationYearColumn = {
   rotation: Rotation;
   participants: RotationYearParticipant[];
+  endedParticipants: EndedRotationParticipant[];
 };
 
 export type UnmatchedReviewForm = {
   formId: Id<'reviewForms'>;
   juniorCommanderName: string;
+  juniorCommanderContactId: Id<'contacts'> | null;
+  juniorCommanderMemberId: string | null;
+  buddyName: string;
+  buddyContactId: Id<'contacts'> | null;
+  buddyMemberId: string | null;
   rotationYear: number;
   rotationNumber: number;
   rotationId?: Id<'rotations'>;

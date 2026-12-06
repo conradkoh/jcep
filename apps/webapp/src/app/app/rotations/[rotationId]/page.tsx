@@ -104,6 +104,7 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
   }
 
   const { rotation, applicants } = data;
+  const contactOnlyParticipants = data?.contactOnlyParticipants ?? [];
   const participantCount = applicants.filter((a) => a.ageGroupOnRotation !== null).length;
 
   const handleDelete = async () => {
@@ -216,8 +217,7 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
             Applicant Roster ({applicants.length} eligible)
           </h2>
           <p className="text-sm text-muted-foreground mb-4">
-            Applicants submitted within 1 year of the evaluation date. Assign each to a rotation or
-            leave unassigned.
+            Place an applicant or any directory contact on this rotation.
           </p>
           {ageGroups.isLoading ? (
             <Card className="p-8">
@@ -231,6 +231,7 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
             <RotationRosterTable
               currentRotationId={rotationId}
               applicants={applicants}
+              contactOnlyParticipants={contactOnlyParticipants}
               ageGroupOptions={ageGroups.options}
             />
           )}
