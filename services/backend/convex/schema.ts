@@ -596,15 +596,41 @@ export default defineSchema({
    */
   rotationParticipants: defineTable({
     rotationId: v.id('rotations'),
-    applicationId: v.id('jcepApplications'),
+    applicationId: v.optional(v.id('jcepApplications')),
+    contactId: v.optional(v.id('contacts')),
     fullName: v.string(),
-    ageGroup: v.union(v.literal('RK'), v.literal('DR'), v.literal('AR'), v.literal('ER')),
+    ageGroup: ageGroupValidator,
     addedAt: v.number(),
     addedBy: v.id('users'),
   })
     .index('by_rotation', ['rotationId'])
     .index('by_rotation_and_application', ['rotationId', 'applicationId'])
-    .index('by_application', ['applicationId']),
+    .index('by_application', ['applicationId'])
+    .index('by_contact', ['contactId'])
+    .index('by_rotation_and_contact', ['rotationId', 'contactId']),
+
+  /**
+   * One row per participant placement, keep-forever history.
+   * `participantId` may point to a deleted `rotationParticipants` row after removal; that is
+   * expected. Readers treat a missing participant as history only.
+   */
+  contactRotationHistory: defineTable({
+    contactId: v.id('contacts'),
+    rotationId: v.id('rotations'),
+    participantId: v.id('rotationParticipants'),
+    rotationYear: v.number(),
+    rotationSlot: v.number(),
+    ageGroup: ageGroupValidator,
+    applicationId: v.optional(v.id('jcepApplications')),
+    startedAt: v.number(),
+    startedBy: v.id('users'),
+    endedAt: v.optional(v.number()),
+    endedBy: v.optional(v.id('users')),
+    endReason: v.optional(v.union(v.literal('removed'), v.literal('moved'))),
+  })
+    .index('by_contact_started', ['contactId', 'startedAt'])
+    .index('by_participant', ['participantId'])
+    .index('by_rotation', ['rotationId']),
 
   /**
    * Programme candidate directory.

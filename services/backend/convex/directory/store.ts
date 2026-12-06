@@ -2,8 +2,8 @@
  * Transactional helpers for the contact directory.
  *
  * This module owns member-ID allocation, contact insertion, role/stage writes,
- * duplicate hints, contact resolution, and the audit log. It exports no Convex
- * functions and performs no permission checks: callers guard first.
+ * duplicate hints, contact resolution, rotation-history writes, and the audit log.
+ * It exports no Convex functions and performs no permission checks: callers guard first.
  *
  * `appendAudit` is the only writer of `contactAuditEntries`. Audit rows are
  * insert-only; nothing patches or deletes them.
@@ -680,4 +680,78 @@ export async function ensureApplicationContact(
   const fresh = await ctx.db.get('contacts', contact._id);
   if (!fresh) throw referenceRowNotFound('Contact not found');
   return fresh;
+}
+
+/** Open a history row for a new roster row. Reads the rotation for year and slot. */
+export async function startRotationHistory(
+  ctx: MutationCtx,
+  input: {
+    participantId: Id<'rotationParticipants'>;
+    contactId: Id<'contacts'>;
+    rotation: Pick<Doc<'rotations'>, '_id' | 'rotationYear' | 'rotationQuarter'>;
+    ageGroup: Doc<'rotationParticipants'>['ageGroup'];
+    applicationId?: Id<'jcepApplications'>;
+    startedAt: number;
+    startedBy: Id<'users'>;
+  }
+): Promise<Id<'contactRotationHistory'>> {
+  return await ctx.db.insert('contactRotationHistory', {
+    contactId: input.contactId,
+    rotationId: input.rotation._id,
+    participantId: input.participantId,
+    rotationYear: input.rotation.rotationYear,
+    rotationSlot: input.rotation.rotationQuarter,
+    ageGroup: input.ageGroup,
+    applicationId: input.applicationId,
+    startedAt: input.startedAt,
+    startedBy: input.startedBy,
+  });
+}
+
+/**
+ * End the open history row of a participant. No-op (returns false) when no open row exists,
+ * which covers rows created before the backfill. Appends audit 'end_participant' with
+ * relatedId = String(participantId) and changes [{ field: 'endReason', before: null, after: reason }]
+ * when a row ended. Actor: { kind: 'user', userId: endedBy }.
+ */
+export async function endRotationHistory(
+  ctx: MutationCtx,
+  participantId: Id<'rotationParticipants'>,
+  endedBy: Id<'users'>,
+  reason: 'removed' | 'moved'
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query('contactRotationHistory')
+    .withIndex('by_participant', (q) => q.eq('participantId', participantId))
+    .take(5);
+  const open = rows.find((row) => row.endedAt === undefined);
+  if (!open) return false;
+  await ctx.db.patch('contactRotationHistory', open._id, {
+    endedAt: Date.now(),
+    endedBy,
+    endReason: reason,
+  });
+  await appendAudit(ctx, {
+    contactId: open.contactId,
+    action: 'end_participant',
+    actor: { kind: 'user', userId: endedBy },
+    changes: [{ field: 'endReason', before: null, after: reason }],
+    relatedId: String(participantId),
+  });
+  return true;
+}
+
+/** Copy a new age group onto the open history row. No-op when no open row exists. */
+export async function updateOpenHistoryAgeGroup(
+  ctx: MutationCtx,
+  participantId: Id<'rotationParticipants'>,
+  ageGroup: Doc<'rotationParticipants'>['ageGroup']
+): Promise<void> {
+  const rows = await ctx.db
+    .query('contactRotationHistory')
+    .withIndex('by_participant', (q) => q.eq('participantId', participantId))
+    .take(5);
+  const open = rows.find((row) => row.endedAt === undefined);
+  if (!open) return;
+  await ctx.db.patch('contactRotationHistory', open._id, { ageGroup });
 }
