@@ -14,6 +14,9 @@ const WRITES_ENV = 'JCEP_REFERENCE_WRITES_ENABLED';
 afterEach(async () => {
   delete process.env[WRITES_ENV];
   await t.run(async (ctx) => {
+    for (const row of await ctx.db.query('contactMerges').collect()) {
+      await ctx.db.delete('contactMerges', row._id);
+    }
     for (const row of await ctx.db.query('contactAuditEntries').collect()) {
       await ctx.db.delete('contactAuditEntries', row._id);
     }
@@ -650,6 +653,80 @@ describe('contact directory functions', () => {
     expect(ended?.rotations[0].endedAt).not.toBeNull();
     expect(ended?.rotations[0].endReason).toBe('removed');
     expect(ended?.rotations[0].rotationExists).toBe(true);
+  });
+  test('filters by review status', async () => {
+    const { sessionId } = await admin();
+    const first = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Not Started Owner',
+    });
+    const second = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Submitted Owner',
+    });
+    const commander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Review Filter Buddy',
+      asCommander: true,
+    });
+    const evaluationDate = Date.UTC(2027, 0, 1);
+
+    const createForm = async (
+      contactId: Id<'contacts'>,
+      juniorCommanderName: string
+    ): Promise<Id<'reviewForms'>> => {
+      const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+        sessionId,
+        rotationYear: 2027,
+        rotationNumber: 1,
+        buddyUserId: null,
+        buddyName: 'Typed Buddy',
+        juniorCommanderUserId: null,
+        juniorCommanderName,
+        juniorCommanderContactId: contactId,
+        ageGroup: 'RK',
+        evaluationDate,
+      });
+      return formId;
+    };
+
+    await createForm(first.contactId, 'Not Started Owner');
+    const submittedFormId = await createForm(second.contactId, 'Submitted Owner');
+    await t.run((ctx) => ctx.db.patch('reviewForms', submittedFormId, { status: 'submitted' }));
+
+    const submitted = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { reviewStatus: 'submitted' },
+      paginationOpts: page,
+    });
+    expect(submitted.items.map((row) => row.memberId)).toEqual([second.memberId]);
+
+    const notStarted = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { reviewStatus: 'not_started' },
+      paginationOpts: page,
+    });
+    expect(notStarted.items.map((row) => row.memberId)).toEqual([first.memberId]);
+
+    await t.run((ctx) =>
+      ctx.db.patch('reviewForms', submittedFormId, {
+        buddyContactId: commander.contactId,
+        buddyName: commander.memberId,
+      })
+    );
+    const withBuddy = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { reviewStatus: 'submitted' },
+      paginationOpts: page,
+    });
+    expect(withBuddy.items.map((row) => row.memberId)).toContain(commander.memberId);
+
+    const intersected = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { stage: 'contact_only', reviewStatus: 'submitted' },
+      paginationOpts: page,
+    });
+    expect(intersected.items.map((row) => row.memberId)).toEqual([second.memberId]);
   });
 });
 

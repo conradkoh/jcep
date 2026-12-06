@@ -41,6 +41,7 @@ import {
   type ContactStage,
   type ContactStatus,
 } from '../../application/directory/contract';
+import { reviewStatusValidator, type ReviewStatus } from '../../application/review/contract';
 import { getAuthUser } from '../../modules/auth/session';
 import type { Doc, Id } from '../_generated/dataModel';
 import { mutation, query } from '../_generated/server';
@@ -66,6 +67,8 @@ export interface ContactFilters {
   role?: ContactRole;
   applicationYear?: number;
   rotationId?: Id<'rotations'>;
+  /** Only contacts with a review form in this status, as Junior Commander or as buddy. */
+  reviewStatus?: ReviewStatus;
   hasAccount?: boolean;
 }
 
@@ -527,6 +530,7 @@ export const listContacts = query({
         role: v.optional(contactRoleValidator),
         applicationYear: v.optional(v.number()),
         rotationId: v.optional(v.id('rotations')),
+        reviewStatus: v.optional(reviewStatusValidator),
         hasAccount: v.optional(v.boolean()),
       })
     ),
@@ -537,9 +541,14 @@ export const listContacts = query({
     const pageSize = requirePageSize(args.paginationOpts.numItems);
     const status: ContactStatus = args.filters?.status ?? 'active';
     const stage = args.filters?.stage;
-    const { role, applicationYear, rotationId, hasAccount } = args.filters ?? {};
+    const { role, applicationYear, rotationId, reviewStatus, hasAccount } = args.filters ?? {};
 
-    const { scopeSet, scopeTruncated } = await loadScope(ctx, role, applicationYear, rotationId);
+    const { scopeSet, scopeTruncated } = await loadScope(ctx, {
+      role,
+      applicationYear,
+      rotationId,
+      reviewStatus,
+    });
 
     const matches = (contact: Doc<'contacts'>): boolean => {
       if (contact.status !== status) return false;
@@ -686,46 +695,107 @@ function intersect(
   return current === null ? next : new Set([...current].filter((id) => next.has(id)));
 }
 
-async function loadScope(
-  ctx: DirectoryCtx,
-  role: ContactRole | undefined,
-  applicationYear: number | undefined,
-  rotationId: Id<'rotations'> | undefined
-): Promise<{ scopeSet: Set<Id<'contacts'>> | null; scopeTruncated: boolean }> {
-  let scopeSet: Set<Id<'contacts'>> | null = null;
-  let scopeTruncated = false;
+interface ScopePart {
+  ids: Set<Id<'contacts'>> | null;
+  truncated: boolean;
+}
 
-  if (role !== undefined) {
-    const rows = await ctx.db
+function noScope(): ScopePart {
+  return { ids: null, truncated: false };
+}
+
+type ContactIdRows = { contactId: Id<'contacts'> }[];
+
+/** Project a bounded set of rows that each carry a `contactId`. */
+async function contactIdScope(rowsPromise: Promise<ContactIdRows>): Promise<ScopePart> {
+  const rows = await rowsPromise;
+  return {
+    ids: new Set(rows.slice(0, SCOPE_LIMIT).map((row) => row.contactId)),
+    truncated: rows.length > SCOPE_LIMIT,
+  };
+}
+
+async function roleScope(ctx: DirectoryCtx, role: ContactRole | undefined): Promise<ScopePart> {
+  if (role === undefined) return noScope();
+  return await contactIdScope(
+    ctx.db
       .query('contactRoles')
       .withIndex('by_role_contact', (q) => q.eq('role', role))
-      .take(SCOPE_LIMIT + 1);
-    if (rows.length > SCOPE_LIMIT) scopeTruncated = true;
-    scopeSet = new Set(rows.slice(0, SCOPE_LIMIT).map((row) => row.contactId));
-  }
+      .take(SCOPE_LIMIT + 1)
+  );
+}
 
-  if (applicationYear !== undefined) {
-    const rows = await ctx.db
-      .query('jcepApplications')
-      .withIndex('by_submission_year', (q) => q.eq('submissionYear', applicationYear))
-      .take(SCOPE_LIMIT + 1);
-    if (rows.length > SCOPE_LIMIT) scopeTruncated = true;
-    const ids = rows
-      .slice(0, SCOPE_LIMIT)
-      .map((row) => row.contactId)
-      .filter((id): id is Id<'contacts'> => id !== undefined);
-    scopeSet = intersect(scopeSet, new Set(ids));
-  }
+async function applicationYearScope(
+  ctx: DirectoryCtx,
+  applicationYear: number | undefined
+): Promise<ScopePart> {
+  if (applicationYear === undefined) return noScope();
+  const rows = await ctx.db
+    .query('jcepApplications')
+    .withIndex('by_submission_year', (q) => q.eq('submissionYear', applicationYear))
+    .take(SCOPE_LIMIT + 1);
+  const ids = rows
+    .slice(0, SCOPE_LIMIT)
+    .map((row) => row.contactId)
+    .filter((id): id is Id<'contacts'> => id !== undefined);
+  return { ids: new Set(ids), truncated: rows.length > SCOPE_LIMIT };
+}
 
-  if (rotationId !== undefined) {
-    const rows = await ctx.db
+async function rotationScope(
+  ctx: DirectoryCtx,
+  rotationId: Id<'rotations'> | undefined
+): Promise<ScopePart> {
+  if (rotationId === undefined) return noScope();
+  return await contactIdScope(
+    ctx.db
       .query('contactRotationHistory')
       .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
-      .take(SCOPE_LIMIT + 1);
-    if (rows.length > SCOPE_LIMIT) scopeTruncated = true;
-    scopeSet = intersect(scopeSet, new Set(rows.slice(0, SCOPE_LIMIT).map((row) => row.contactId)));
-  }
+      .take(SCOPE_LIMIT + 1)
+  );
+}
 
+function addFormContactIds(rows: Doc<'reviewForms'>[], ids: Set<Id<'contacts'>>): void {
+  for (const row of rows) {
+    if (row.juniorCommanderContactId) ids.add(row.juniorCommanderContactId);
+    if (row.buddyContactId) ids.add(row.buddyContactId);
+  }
+}
+
+async function reviewStatusScope(
+  ctx: DirectoryCtx,
+  reviewStatus: ReviewStatus | undefined
+): Promise<ScopePart> {
+  if (reviewStatus === undefined) return noScope();
+  const rows = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_status', (q) => q.eq('status', reviewStatus))
+    .take(SCOPE_LIMIT + 1);
+  const ids = new Set<Id<'contacts'>>();
+  addFormContactIds(rows.slice(0, SCOPE_LIMIT), ids);
+  return { ids, truncated: rows.length > SCOPE_LIMIT };
+}
+
+async function loadScope(
+  ctx: DirectoryCtx,
+  filters: {
+    role?: ContactRole;
+    applicationYear?: number;
+    rotationId?: Id<'rotations'>;
+    reviewStatus?: ReviewStatus;
+  }
+): Promise<{ scopeSet: Set<Id<'contacts'>> | null; scopeTruncated: boolean }> {
+  const parts = await Promise.all([
+    roleScope(ctx, filters.role),
+    applicationYearScope(ctx, filters.applicationYear),
+    rotationScope(ctx, filters.rotationId),
+    reviewStatusScope(ctx, filters.reviewStatus),
+  ]);
+  let scopeSet: Set<Id<'contacts'>> | null = null;
+  let scopeTruncated = false;
+  for (const part of parts) {
+    if (part.ids !== null) scopeSet = intersect(scopeSet, part.ids);
+    scopeTruncated = scopeTruncated || part.truncated;
+  }
   return { scopeSet, scopeTruncated };
 }
 
