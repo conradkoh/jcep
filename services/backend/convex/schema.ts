@@ -316,6 +316,10 @@ export default defineSchema({
     buddyName: v.string(), // Buddy's display name
     juniorCommanderUserId: v.union(v.id('users'), v.null()), // Null if JC not registered
     juniorCommanderName: v.string(), // JC's display name
+    /** Link to the Junior Commander contact. Absent on legacy forms. */
+    juniorCommanderContactId: v.optional(v.id('contacts')),
+    /** Link to the buddy contact (always a commander when written). Absent on legacy forms. */
+    buddyContactId: v.optional(v.id('contacts')),
     ageGroup: v.union(v.literal('RK'), v.literal('DR'), v.literal('AR'), v.literal('ER')), // Age group rotation
     evaluationDate: v.number(), // Timestamp of evaluation
     rotationId: v.optional(v.id('rotations')),
@@ -421,7 +425,11 @@ export default defineSchema({
     .index('by_status', ['status'])
     .index('by_buddy_access_token', ['buddyAccessToken'])
     .index('by_jc_access_token', ['jcAccessToken'])
-    .index('by_rotation', ['rotationId']),
+    .index('by_rotation', ['rotationId'])
+    .index('by_jc_contact', ['juniorCommanderContactId'])
+    .index('by_buddy_contact', ['buddyContactId'])
+    .index('by_year_and_jc_contact', ['rotationYear', 'juniorCommanderContactId'])
+    .index('by_year_and_buddy_contact', ['rotationYear', 'buddyContactId']),
 
   /**
    * JCEP Application Forms for public application submissions.

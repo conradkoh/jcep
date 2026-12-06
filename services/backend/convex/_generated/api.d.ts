@@ -18,6 +18,7 @@ import type * as cleanupTasks from "../cleanupTasks.js";
 import type * as crypto from "../crypto.js";
 import type * as directory_backfill from "../directory/backfill.js";
 import type * as directory_contacts from "../directory/contacts.js";
+import type * as directory_reviewAccess from "../directory/reviewAccess.js";
 import type * as directory_store from "../directory/store.js";
 import type * as discussions from "../discussions.js";
 import type * as e2e from "../e2e.js";
@@ -60,6 +61,7 @@ declare const fullApi: ApiFromModules<{
   crypto: typeof crypto;
   "directory/backfill": typeof directory_backfill;
   "directory/contacts": typeof directory_contacts;
+  "directory/reviewAccess": typeof directory_reviewAccess;
   "directory/store": typeof directory_store;
   discussions: typeof discussions;
   e2e: typeof e2e;

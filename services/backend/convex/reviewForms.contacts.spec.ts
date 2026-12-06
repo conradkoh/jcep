@@ -1,0 +1,396 @@
+import type { SessionId } from 'convex-helpers/server/sessions';
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { loginAs } from '../test-utils/auth';
+import { t } from '../test.setup';
+import { api } from './_generated/api';
+import type { Id } from './_generated/dataModel';
+
+/** Each application needs its own contact number. */
+let applicantCounter = 0;
+async function submitApplicant(fullName: string): Promise<Id<'jcepApplications'>> {
+  applicantCounter += 1;
+  const { applicationId } = await t.mutation(api.jcepApplications.submitApplication, {
+    fullName,
+    contactNumber: `8300${String(applicantCounter).padStart(4, '0')}`,
+    ageGroupChoice1: 'RK',
+    reasonForChoice1: 'Test',
+    acknowledgedMottoAndPledge: true,
+  });
+  return applicationId;
+}
+
+/** Create a rotation and one participant on it. `addParticipant` links the application contact. */
+async function seedParticipant(
+  sessionId: SessionId,
+  input: {
+    year: number;
+    slot: number;
+    name: string;
+    ageGroup: 'RK' | 'DR' | 'AR' | 'ER';
+    evaluationDate: number;
+  }
+): Promise<{ rotationId: Id<'rotations'>; participantId: Id<'rotationParticipants'> }> {
+  const applicationId = await submitApplicant(input.name);
+  const existing = await t.run((ctx) =>
+    ctx.db
+      .query('rotations')
+      .withIndex('by_year_quarter', (q) =>
+        q.eq('rotationYear', input.year).eq('rotationQuarter', input.slot)
+      )
+      .first()
+  );
+  const rotationId =
+    existing?._id ??
+    (
+      await t.mutation(api.rotations.createRotation, {
+        sessionId,
+        rotationYear: input.year,
+        rotationQuarter: input.slot,
+        evaluationDate: input.evaluationDate,
+        label: 'Contact link test rotation',
+      })
+    ).rotationId;
+  const { participantId } = await t.mutation(api.rotations.addParticipant, {
+    sessionId,
+    rotationId,
+    applicationId,
+    ageGroup: input.ageGroup,
+  });
+  return { rotationId, participantId };
+}
+
+async function createCommander(
+  sessionId: SessionId,
+  displayName: string
+): Promise<{ contactId: Id<'contacts'>; memberId: string }> {
+  return await t.mutation(api.directory.contacts.createContact, {
+    sessionId,
+    displayName,
+    asCommander: true,
+  });
+}
+
+async function storedForm(formId: Id<'reviewForms'>) {
+  return await t.run((ctx) => ctx.db.get('reviewForms', formId));
+}
+
+const RESPONSE = { questionText: 'Question', answer: 'Answer' };
+
+const BUDDY_EVALUATION = {
+  tasksParticipated: RESPONSE,
+  strengths: RESPONSE,
+  areasForImprovement: RESPONSE,
+  wordsOfEncouragement: RESPONSE,
+};
+
+const JC_REFLECTION = {
+  nextRotationPreference: 'RK' as const,
+  activitiesParticipated: RESPONSE,
+  learningsFromJCEP: RESPONSE,
+  whatToDoDifferently: RESPONSE,
+  goalsForNextRotation: RESPONSE,
+};
+
+const JC_FEEDBACK = {
+  gratitudeToBuddy: RESPONSE,
+  programFeedback: RESPONSE,
+};
+
+/** The shared `t` instance keeps rows between tests; clear the tables this file uses. */
+afterEach(async () => {
+  await t.run(async (ctx) => {
+    for (const row of await ctx.db.query('reviewForms').collect()) {
+      await ctx.db.delete('reviewForms', row._id);
+    }
+    for (const row of await ctx.db.query('contactAuditEntries').collect()) {
+      await ctx.db.delete('contactAuditEntries', row._id);
+    }
+    for (const row of await ctx.db.query('contactDuplicateSuggestions').collect()) {
+      await ctx.db.delete('contactDuplicateSuggestions', row._id);
+    }
+    for (const row of await ctx.db.query('contactRoles').collect()) {
+      await ctx.db.delete('contactRoles', row._id);
+    }
+    for (const row of await ctx.db.query('contacts').collect()) {
+      await ctx.db.delete('contacts', row._id);
+    }
+    for (const row of await ctx.db.query('contactMemberIdCounter').collect()) {
+      await ctx.db.delete('contactMemberIdCounter', row._id);
+    }
+    for (const row of await ctx.db.query('contactRotationHistory').collect()) {
+      await ctx.db.delete('contactRotationHistory', row._id);
+    }
+    for (const row of await ctx.db.query('rotationParticipants').collect()) {
+      await ctx.db.delete('rotationParticipants', row._id);
+    }
+    for (const row of await ctx.db.query('rotations').collect()) {
+      await ctx.db.delete('rotations', row._id);
+    }
+    for (const row of await ctx.db.query('jcepApplications').collect()) {
+      await ctx.db.delete('jcepApplications', row._id);
+    }
+  });
+});
+
+describe('review form contact links', () => {
+  test('rotation form stores both contact links and snapshots the buddy name', async () => {
+    const evaluationDate = Date.UTC(2080, 0, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { rotationId, participantId } = await seedParticipant(sessionId, {
+      year: 2080,
+      slot: 1,
+      name: 'Rotation Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    const participant = await t.run((ctx) => ctx.db.get('rotationParticipants', participantId));
+    const commander = await createCommander(sessionId, 'Commander Snapshot');
+
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2080,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Typed Buddy',
+      buddyContactId: commander.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Rotation Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationId,
+      rotationParticipantId: participantId,
+    });
+
+    const form = await storedForm(formId);
+    expect(form?.juniorCommanderContactId).toBe(participant?.contactId);
+    expect(form?.buddyContactId).toBe(commander.contactId);
+    expect(form?.buddyName).toBe('Commander Snapshot');
+  });
+
+  test('participant form with a free-text buddy and no buddy contact is INVALID_INPUT', async () => {
+    const evaluationDate = Date.UTC(2081, 0, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { rotationId, participantId } = await seedParticipant(sessionId, {
+      year: 2081,
+      slot: 1,
+      name: 'Free Text Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+
+    await expect(
+      t.mutation(api.reviewForms.createReviewForm, {
+        sessionId,
+        rotationYear: 2081,
+        rotationNumber: 1,
+        buddyUserId: null,
+        buddyName: 'Free Text Buddy',
+        juniorCommanderUserId: null,
+        juniorCommanderName: 'Free Text Junior',
+        ageGroup: 'RK',
+        evaluationDate,
+        rotationId,
+        rotationParticipantId: participantId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('buddy contact that is not a commander is INVALID_INPUT', async () => {
+    const evaluationDate = Date.UTC(2082, 0, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { rotationId, participantId } = await seedParticipant(sessionId, {
+      year: 2082,
+      slot: 1,
+      name: 'Not Commander Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    const nonCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Plain Contact',
+    });
+
+    await expect(
+      t.mutation(api.reviewForms.createReviewForm, {
+        sessionId,
+        rotationYear: 2082,
+        rotationNumber: 1,
+        buddyUserId: null,
+        buddyName: 'Plain Contact',
+        buddyContactId: nonCommander.contactId,
+        juniorCommanderUserId: null,
+        juniorCommanderName: 'Not Commander Junior',
+        ageGroup: 'RK',
+        evaluationDate,
+        rotationId,
+        rotationParticipantId: participantId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+
+    await expect(
+      t.mutation(api.reviewForms.createForOperator, {
+        sessionId,
+        participantId,
+        buddyContact: nonCommander.memberId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('linked Junior Commander account reads, edits and submits a form with null user IDs', async () => {
+    const evaluationDate = Date.UTC(2083, 0, 1);
+    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { rotationId, participantId } = await seedParticipant(adminSession, {
+      year: 2083,
+      slot: 1,
+      name: 'Linked Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+    });
+    const participant = await t.run((ctx) => ctx.db.get('rotationParticipants', participantId));
+    if (!participant?.contactId) throw new Error('Participant contact missing');
+    const jcContactId = participant.contactId;
+    const commander = await createCommander(adminSession, 'Linked JC Buddy');
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId: adminSession,
+      rotationYear: 2083,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Linked JC Buddy',
+      buddyContactId: commander.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Linked Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationId,
+      rotationParticipantId: participantId,
+    });
+    const { sessionId: jcSession, userId: jcUserId } = await loginAs({});
+    await t.run((ctx) => ctx.db.patch('contacts', jcContactId, { userId: jcUserId }));
+
+    const read = await t.query(api.reviewForms.getReviewForm, { sessionId: jcSession, formId });
+    expect(read?.viewerAccess).toEqual({ isAdmin: false, isBuddy: false, isJC: true });
+
+    await t.mutation(api.reviewForms.updateJCReflection, {
+      sessionId: jcSession,
+      formId,
+      ...JC_REFLECTION,
+    });
+    await t.mutation(api.reviewForms.updateJCFeedback, {
+      sessionId: jcSession,
+      formId,
+      ...JC_FEEDBACK,
+    });
+    await expect(
+      t.mutation(api.reviewForms.updateBuddyEvaluation, {
+        sessionId: jcSession,
+        formId,
+        ...BUDDY_EVALUATION,
+      })
+    ).rejects.toThrow('Not authorized to update buddy evaluation');
+
+    // The buddy section still needs an author with rights. The admin fills it.
+    await t.mutation(api.reviewForms.updateBuddyEvaluation, {
+      sessionId: adminSession,
+      formId,
+      ...BUDDY_EVALUATION,
+    });
+    await t.mutation(api.reviewForms.submitReviewForm, { sessionId: jcSession, formId });
+
+    const byYear = await t.query(api.reviewForms.getReviewFormsByYear, {
+      sessionId: jcSession,
+      year: 2083,
+    });
+    expect(byYear.map((form) => form._id)).toContain(formId);
+  });
+
+  test('linked buddy account sees the form in getReviewFormsByBuddy and can edit buddy section', async () => {
+    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(adminSession, 'Linked Buddy');
+    const { sessionId: buddySession, userId: buddyUserId } = await loginAs({});
+    await t.run((ctx) => ctx.db.patch('contacts', commander.contactId, { userId: buddyUserId }));
+
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId: adminSession,
+      rotationYear: 2084,
+      rotationNumber: 2,
+      buddyUserId: null,
+      buddyName: 'Typed Name Is Ignored',
+      buddyContactId: commander.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Buddy List Junior',
+      ageGroup: 'DR',
+      evaluationDate: Date.UTC(2084, 0, 1),
+    });
+
+    const listed = await t.query(api.reviewForms.getReviewFormsByBuddy, {
+      sessionId: buddySession,
+    });
+    expect(listed.map((form) => form._id)).toContain(formId);
+
+    await t.mutation(api.reviewForms.updateBuddyEvaluation, {
+      sessionId: buddySession,
+      formId,
+      ...BUDDY_EVALUATION,
+    });
+    const edited = await storedForm(formId);
+    expect(edited?.buddyEvaluation).not.toBeNull();
+  });
+
+  test('signed-in user with no contact link and no user-ID match is refused', async () => {
+    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId: adminSession,
+      rotationYear: 2085,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Unlinked Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Unlinked Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2085, 0, 1),
+    });
+    const { sessionId } = await loginAs({});
+
+    await expect(t.query(api.reviewForms.getReviewForm, { sessionId, formId })).rejects.toThrow(
+      'Not authorized to view this form'
+    );
+
+    const byYear = await t.query(api.reviewForms.getReviewFormsByYear, {
+      sessionId,
+      year: 2085,
+    });
+    expect(byYear.map((form) => form._id)).not.toContain(formId);
+    const byBuddy = await t.query(api.reviewForms.getReviewFormsByBuddy, { sessionId });
+    expect(byBuddy.map((form) => form._id)).not.toContain(formId);
+    const byUser = await t.query(api.reviewForms.getReviewFormsByUser, { sessionId });
+    expect(byUser.map((form) => form._id)).not.toContain(formId);
+  });
+
+  test('token read keeps its shape', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2086,
+      rotationNumber: 3,
+      buddyUserId: null,
+      buddyName: 'Token Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Token Junior',
+      ageGroup: 'AR',
+      evaluationDate: Date.UTC(2086, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing after create');
+
+    const result = await t.query(api.reviewForms.getReviewFormByToken, {
+      accessToken: stored.buddyAccessToken,
+    });
+    expect(result).toEqual({
+      form: { ...stored, jcReflection: null, jcFeedback: null },
+      accessLevel: 'buddy',
+    });
+    expect(Object.keys(result ?? {}).sort()).toEqual(['accessLevel', 'form']);
+    expect(result !== null && 'viewerAccess' in result.form).toBe(false);
+  });
+});

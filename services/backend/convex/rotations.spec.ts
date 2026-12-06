@@ -30,12 +30,14 @@ describe('rotations year overview', () => {
       applicationId,
       ageGroup: 'RK',
     });
+    const buddyContactId = await createCommander(sessionId, 'Buddy');
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
       sessionId,
       rotationYear: year,
       rotationNumber: 1,
       buddyUserId: userId,
       buddyName: 'Buddy',
+      buddyContactId,
       juniorCommanderUserId: null,
       juniorCommanderName: 'Year Overview JC',
       ageGroup: 'RK',
@@ -119,6 +121,16 @@ async function submitApplicant(fullName: string): Promise<Id<'jcepApplications'>
   return applicationId;
 }
 
+/** A guarded buddy contact. Participant forms require one at creation. */
+async function createCommander(sessionId: SessionId, displayName: string): Promise<Id<'contacts'>> {
+  const { contactId } = await t.mutation(api.directory.contacts.createContact, {
+    sessionId,
+    displayName,
+    asCommander: true,
+  });
+  return contactId;
+}
+
 /** Read the stored review form row through the test seam. Fixture reads only. */
 async function storedForm(formId: Id<'reviewForms'>) {
   return t.run((ctx) => ctx.db.get('reviewForms', formId));
@@ -138,12 +150,14 @@ describe('roster integrity and form links', () => {
       name: string;
     }
   ) {
+    const buddyContactId = await createCommander(sessionId, 'Buddy');
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
       sessionId,
       rotationYear: input.year,
       rotationNumber: input.slot,
       buddyUserId: userId,
       buddyName: 'Buddy',
+      buddyContactId,
       juniorCommanderUserId: null,
       juniorCommanderName: input.name,
       ageGroup: 'RK',
@@ -839,12 +853,14 @@ describe('rotation contact placement', () => {
       displayName: 'Remove Contact',
     });
     const { participantId } = await addContact(sessionId, rotationId, contact.memberId);
+    const buddyContactId = await createCommander(sessionId, 'Buddy');
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
       sessionId,
       rotationYear: 2063,
       rotationNumber: 1,
       buddyUserId: userId,
       buddyName: 'Buddy',
+      buddyContactId,
       juniorCommanderUserId: null,
       juniorCommanderName: 'Remove Contact',
       ageGroup: 'RK',
