@@ -4,7 +4,7 @@ import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useQuery } from 'convex/react';
 import { useSessionQuery } from 'convex-helpers/react/sessions';
-import { ArrowLeft, Calendar, Phone, User } from 'lucide-react';
+import { ArrowLeft, Calendar, Phone, User, UserCheck, UserX } from 'lucide-react';
 import Link from 'next/link';
 import { use, useState } from 'react';
 
@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { RequireLogin } from '@/modules/auth/RequireLogin';
+import { DuplicateBadge, MemberId } from '@/modules/directory/components/DirectoryPrimitives';
 import {
   ApplicationAccessDenied,
   ApplicationLoadingCard,
@@ -115,6 +116,46 @@ function ApplicationViewContent({ applicationId }: { applicationId: Id<'jcepAppl
                 This application was archived on {formatDate(application.archivedAt)}
               </p>
             </Card>
+          )}
+
+          {application.contact ? (
+            <Card className="p-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <MemberId memberId={application.contact.memberId} link />
+                <Link
+                  href={`/app/contacts/${application.contact.memberId}`}
+                  className="text-sm underline underline-offset-4"
+                >
+                  Open person record
+                </Link>
+                <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  {application.contact.hasAccount ? (
+                    <>
+                      <UserCheck className="size-3" aria-hidden />
+                      Account linked
+                    </>
+                  ) : (
+                    <>
+                      <UserX className="size-3" aria-hidden />
+                      No account
+                    </>
+                  )}
+                </span>
+                {application.contact.possibleDuplicate && (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <DuplicateBadge />
+                    <Link
+                      href={`/app/contacts/${application.contact.memberId}#duplicates`}
+                      className="text-xs underline underline-offset-4"
+                    >
+                      Resolve
+                    </Link>
+                  </span>
+                )}
+              </div>
+            </Card>
+          ) : (
+            <p className="text-xs text-muted-foreground">No person record linked</p>
           )}
 
           {/* Personal Information */}

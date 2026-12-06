@@ -12,6 +12,8 @@ import {
   MoreVertical,
   Pencil,
   Shield,
+  UserCheck,
+  UserX,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
@@ -40,6 +42,12 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { RequireLogin } from '@/modules/auth/RequireLogin';
+import {
+  DuplicateBadge,
+  MemberId,
+  MaskedPhone,
+} from '@/modules/directory/components/DirectoryPrimitives';
+import { phoneLast4 } from '@/modules/directory/utils/format';
 
 function ApplicationsPageContent() {
   const isAdmin = useHasPermission(APPLICATIONS_MANAGE_PERMISSION);
@@ -260,12 +268,40 @@ function ApplicationsPageContent() {
                                     <TableCell className="whitespace-normal align-top">
                                       <div className="space-y-1">
                                         <p className="font-medium break-words">{app.fullName}</p>
-                                        <p className="text-sm text-muted-foreground break-words">
-                                          {app.contactNumber}
+                                        {app.contact ? (
+                                          <MemberId memberId={app.contact.memberId} link />
+                                        ) : null}
+                                        <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground break-words">
+                                          <MaskedPhone last4={phoneLast4(app.contactNumber)} />
+                                          <span aria-hidden>·</span>
+                                          <span>{formatDate(app.submittedAt)}</span>
                                         </p>
-                                        <p className="text-xs text-muted-foreground">
-                                          {formatDate(app.submittedAt)}
-                                        </p>
+                                        {app.contact ? (
+                                          <p className="flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                            {app.contact.hasAccount ? (
+                                              <>
+                                                <UserCheck className="size-3" aria-hidden />
+                                                ACCOUNT LINKED
+                                              </>
+                                            ) : (
+                                              <>
+                                                <UserX className="size-3" aria-hidden />
+                                                NO ACCOUNT
+                                              </>
+                                            )}
+                                          </p>
+                                        ) : null}
+                                        {app.contact?.possibleDuplicate ? (
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <DuplicateBadge />
+                                            <Link
+                                              href={`/app/contacts/${app.contact.memberId}#duplicates`}
+                                              className="text-xs underline underline-offset-4"
+                                            >
+                                              Resolve
+                                            </Link>
+                                          </div>
+                                        ) : null}
                                       </div>
                                     </TableCell>
                                     <TableCell className="whitespace-normal align-top">
