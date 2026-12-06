@@ -339,7 +339,7 @@ export const getReviewFormByToken = query({
 });
 
 /** Person-facing list rows carry both contact member IDs; an unlinked side is null. */
-export type ReviewFormWithMemberIds = Doc<'reviewForms'> & {
+type ReviewFormWithMemberIds = Doc<'reviewForms'> & {
   juniorCommanderMemberId: string | null;
   buddyMemberId: string | null;
 };

@@ -50,7 +50,7 @@ export interface DuplicateMatch {
 export const MAX_DUPLICATE_MATCHES_PER_KEY = 10;
 
 /** Role rows read per contact; a contact holds at most a handful. */
-export const ROLE_ROWS_LIMIT = 100;
+const ROLE_ROWS_LIMIT = 100;
 
 /** Issue the next member ID inside the caller's transaction. IDs never repeat. */
 export async function allocateMemberId(ctx: MutationCtx): Promise<string> {

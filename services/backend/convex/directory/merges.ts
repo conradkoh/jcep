@@ -25,7 +25,7 @@ import {
 } from '../utils/referenceWrites';
 
 /** A merge moves at most this many rows; the bound keeps one transaction small. */
-export const MAX_MERGE_RECORDS = 500;
+const MAX_MERGE_RECORDS = 500;
 
 /** Every merge read asks for one row more than the limit, so an overflow is visible. */
 const RECORD_READ_LIMIT = MAX_MERGE_RECORDS + 1;
