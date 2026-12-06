@@ -3,6 +3,7 @@ export {
   REVIEWS_MANAGE_PERMISSION,
   ROTATIONS_MANAGE_PERMISSION,
   APPLICATIONS_MANAGE_PERMISSION,
+  DIRECTORY_MANAGE_PERMISSION,
 } from './permissions';
 export { authStateHasPermission, type UserForPermissions } from './resolve';
 export { RequirePermission, type RequirePermissionProps } from './RequirePermission';

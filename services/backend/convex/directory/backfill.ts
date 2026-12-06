@@ -7,15 +7,19 @@
  * member ID, adds no rotation-history row and adds no duplicate suggestion pair.
  *
  * The report is read-only. It pages every table in bounded batches of 200 rows and never writes.
+ * The report is reachable from the directory UI through the public getBackfillReport action,
+ * which requires directory:manage.
  */
 import { v } from 'convex/values';
+import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { normalizeName } from '../../application/directory/contract';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
-import { internalAction, internalQuery } from '../_generated/server';
+import { action, internalAction, internalQuery } from '../_generated/server';
 import type { ActionCtx, QueryCtx } from '../_generated/server';
 import { migrations } from '../migrations';
+import { requireDirectoryUser } from './contacts';
 import {
   addRole,
   appendAudit,
@@ -247,6 +251,36 @@ export interface BackfillReport {
   /** Open directional rows in `contactDuplicateSuggestions`. */
   openDuplicateSuggestions: number;
 }
+
+/**
+ * Permission guard for the public report action.
+ *
+ * A Convex action cannot read the database, so it asks this internal query to resolve the
+ * session and assert `directory:manage` before it runs the report.
+ */
+export const requireDirectoryManager = internalQuery({
+  args: { ...SessionIdArg },
+  handler: async (ctx, args): Promise<null> => {
+    await requireDirectoryUser(ctx, args);
+    return null;
+  },
+});
+
+/**
+ * The one public door to the backfill report.
+ *
+ * The report itself pages every backfill table, so it stays internal. This action checks
+ * `directory:manage` and then returns the same `BackfillReport`; it writes nothing.
+ */
+export const getBackfillReport = action({
+  args: { ...SessionIdArg },
+  handler: async (ctx, args): Promise<BackfillReport> => {
+    await ctx.runQuery(internal.directory.backfill.requireDirectoryManager, {
+      sessionId: args.sessionId,
+    });
+    return await ctx.runAction(internal.directory.backfill.report, {});
+  },
+});
 
 type ReportTable =
   | 'programmeCandidates'
