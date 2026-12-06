@@ -318,7 +318,16 @@ describe('createConvexBackend: reference list and show', () => {
   it('derives the batch year argument and the getCandidate function', async () => {
     const bodies: string[] = [];
     const backend = createBackend(async (_input, init) => {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        path: string;
+      };
       bodies.push(typeof init?.body === 'string' ? init.body : '');
+      if (body.path === 'programmeAdministration:listCandidates') {
+        return success({
+          items: [{ id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1 }],
+          nextCursor: null,
+        });
+      }
       return success({ id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1 });
     });
     await backend.listReference('sess', 'programme-candidates', { cursor: 'c1', batchYear: 2027 });

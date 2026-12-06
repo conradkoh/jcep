@@ -109,7 +109,12 @@ export interface ContactRecord {
     source: Doc<'contactRoles'>['source'];
   }[];
   account: { userId: Id<'users'>; name: string; email: string | null } | null;
-  candidate: null;
+  candidate: {
+    candidateId: string;
+    fullName: string;
+    birthYear: number;
+    deleted: boolean;
+  } | null;
   applications: {
     applicationId: Id<'jcepApplications'>;
     submissionYear: number;
@@ -367,6 +372,12 @@ export const getContactRecord = query({
       .order('desc')
       .take(100);
 
+    // At most one candidate per contact; the candidate sync keeps the link unique.
+    const candidateRow = await ctx.db
+      .query('programmeCandidates')
+      .withIndex('by_contact', (q) => q.eq('contactId', contact._id))
+      .first();
+
     const duplicateRows = await ctx.db
       .query('contactDuplicateSuggestions')
       .withIndex('by_contact_status', (q) => q.eq('contactId', contact._id).eq('status', 'open'))
@@ -405,7 +416,15 @@ export const getContactRecord = query({
         source: row.source,
       })),
       account,
-      candidate: null,
+      candidate:
+        candidateRow === null
+          ? null
+          : {
+              candidateId: candidateRow.candidateId,
+              fullName: candidateRow.fullName,
+              birthYear: candidateRow.birthYear,
+              deleted: candidateRow.deleted,
+            },
       applications: applicationRows.map((row) => ({
         applicationId: row._id,
         submissionYear: row.submissionYear,

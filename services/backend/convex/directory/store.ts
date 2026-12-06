@@ -326,6 +326,135 @@ export async function addRole(
 }
 
 /**
+ * End the open row for a role. Stage is a projection of ALL role rows including ended ones, so it is
+ * never lowered here. Writes nothing when no open row exists.
+ */
+export async function endRole(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  role: ContactRole,
+  actor: AuditActor
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query('contactRoles')
+    .withIndex('by_contact_role', (q) => q.eq('contactId', contactId).eq('role', role))
+    .take(10);
+  const open = rows.find((row) => row.endedAt === undefined);
+  if (!open) return false;
+  const now = Date.now();
+  await ctx.db.patch('contactRoles', open._id, { endedAt: now });
+  await appendAudit(ctx, {
+    contactId,
+    action: 'role_end',
+    actor,
+    changes: [{ field: 'role', before: role, after: null }],
+  });
+  return true;
+}
+
+/**
+ * Copy a candidate's name and birth year onto its contact. One `candidate_sync` audit entry per
+ * change. A merged contact is never synced: its identity now belongs to the survivor.
+ */
+export async function syncContactFromCandidate(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  candidate: { fullName: string; birthYear: number },
+  actor: AuditActor,
+  candidateId: string
+): Promise<void> {
+  const contact = await ctx.db.get('contacts', contactId);
+  if (!isSyncableContact(contact)) return;
+
+  const validated = validateContactFields({
+    displayName: candidate.fullName,
+    birthYear: candidate.birthYear,
+  });
+  const changes = candidateContactChanges(contact, validated);
+  if (changes.length === 0) return;
+
+  await ctx.db.patch('contacts', contactId, {
+    displayName: validated.displayName,
+    nameKey: validated.nameKey,
+    birthYear: birthYearPatch(validated),
+    updatedAt: Date.now(),
+  });
+  await appendAudit(ctx, {
+    contactId,
+    action: 'candidate_sync',
+    actor,
+    changes,
+    relatedId: candidateId,
+  });
+
+  if (changes.some(isNameChange)) {
+    await recordNameMatches(ctx, contactId, contact, validated.nameKey);
+  }
+}
+
+function isSyncableContact(contact: Doc<'contacts'> | null): contact is Doc<'contacts'> {
+  return contact !== null && contact.status !== 'merged';
+}
+
+/** A cleared birth year is stored as absent, not as null. */
+function birthYearPatch(validated: ReturnType<typeof validateContactFields>): number | undefined {
+  return validated.birthYear === null ? undefined : validated.birthYear;
+}
+
+function isNameChange(change: AuditChange): boolean {
+  return change.field === 'displayName';
+}
+
+function nameChange(
+  contact: Doc<'contacts'>,
+  validated: ReturnType<typeof validateContactFields>
+): AuditChange | null {
+  if (validated.displayName === undefined) return null;
+  if (validated.displayName === contact.displayName) return null;
+  return { field: 'displayName', before: contact.displayName, after: validated.displayName };
+}
+
+function birthYearChange(
+  contact: Doc<'contacts'>,
+  validated: ReturnType<typeof validateContactFields>
+): AuditChange | null {
+  if (validated.birthYear === undefined) return null;
+  const before = contact.birthYear ?? null;
+  if (validated.birthYear === before) return null;
+  return { field: 'birthYear', before, after: validated.birthYear };
+}
+
+/** The field changes a candidate sync would write. Empty when the contact already matches. */
+function candidateContactChanges(
+  contact: Doc<'contacts'>,
+  validated: ReturnType<typeof validateContactFields>
+): AuditChange[] {
+  return [nameChange(contact, validated), birthYearChange(contact, validated)].filter(
+    (change): change is AuditChange => change !== null
+  );
+}
+
+/** Refresh duplicate hints after a name change. Hints never match or link. */
+async function recordNameMatches(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  contact: Doc<'contacts'>,
+  nameKey: string | undefined
+): Promise<void> {
+  if (nameKey === undefined) return;
+  const matches = await findDuplicateMatches(
+    ctx,
+    {
+      nameKey,
+      phoneNormalized: contact.phoneNormalized,
+      emailNormalized: contact.emailNormalized,
+    },
+    contactId
+  );
+  await recordDuplicateSuggestions(ctx, contactId, matches);
+}
+
+/**
  * Find contacts that share a name key, phone, or email. Each lookup stops at
  * `MAX_DUPLICATE_MATCHES_PER_KEY`. Merged contacts never match.
  */

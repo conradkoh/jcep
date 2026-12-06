@@ -277,12 +277,14 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     userId: application.userId,
   });
 
-  const toCandidateRow = (candidate: FakeCandidate): RowMap['programme-candidates'] => ({
-    id: candidate.id,
-    fullName: candidate.fullName,
-    birthYear: candidate.birthYear,
-    revision: candidate.revision,
-  });
+  // The CLI keeps its P1 JSON shape until P7 adds the member ID, so the projection omits it.
+  const toCandidateRow = (candidate: FakeCandidate): RowMap['programme-candidates'] =>
+    ({
+      id: candidate.id,
+      fullName: candidate.fullName,
+      birthYear: candidate.birthYear,
+      revision: candidate.revision,
+    }) as RowMap['programme-candidates'];
 
   const toAgeGroupRow = (option: FakeAgeGroupOption): RowMap['age-groups'] => ({
     id: option.id as RowMap['age-groups']['id'],

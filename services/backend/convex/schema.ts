@@ -617,9 +617,11 @@ export default defineSchema({
     birthYear: v.number(),
     revision: v.number(),
     deleted: v.boolean(),
+    contactId: v.optional(v.id('contacts')),
   })
     .index('by_candidate_id', ['candidateId'])
-    .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId']),
+    .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId'])
+    .index('by_contact', ['contactId']),
 
   /**
    * Active candidate count per birth year — the projection the directory keeps transactionally.

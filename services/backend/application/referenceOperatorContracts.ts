@@ -23,6 +23,12 @@ export interface Candidate {
   revision: RowRevision;
 }
 
+/** A candidate list or detail row: the write row plus the linked contact's member ID. */
+export interface CandidateRow extends Candidate {
+  /** Member ID of the linked contact; null until the candidate is linked. */
+  memberId: string | null;
+}
+
 export interface AgeOption {
   id: AgeGroup;
   reviewLabel: string;
@@ -110,7 +116,7 @@ export type Contract = {
 
 /** One entry per operator resource. Later packages add keys; the generic surface stays fixed. */
 export interface RowMap {
-  'programme-candidates': Candidate;
+  'programme-candidates': CandidateRow;
   'age-groups': AgeOption;
   'review-questions': QuestionBank;
   'programme-schedule': Schedule;
@@ -171,4 +177,6 @@ export interface DeletedRow {
   revision: RowRevision;
 }
 
-export type WriteResult<K extends WritableResource> = RowMap[K] | DeletedRow;
+/** Write results never carry a read-only projection such as the linked member ID. */
+type WriteRowMap = Omit<RowMap, 'programme-candidates'> & { 'programme-candidates': Candidate };
+export type WriteResult<K extends WritableResource> = WriteRowMap[K] | DeletedRow;

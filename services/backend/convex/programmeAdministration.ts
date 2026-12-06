@@ -10,6 +10,7 @@ import {
   APPLICATIONS_MANAGE_PERMISSION,
   requireAuthenticatedPermission,
 } from '../application/auth';
+import { endRole, insertContact, syncContactFromCandidate } from './directory/store';
 import { paginateReferencePage } from './utils/referencePagination';
 import { requireExpectedRevision, requireReferenceWrite } from './utils/referenceWrites';
 import {
@@ -17,7 +18,12 @@ import {
   jcepBatchYearToBirthYear,
 } from '../application/programme/candidateBatches';
 import { isNewCandidateId } from '../application/programme/candidateIds';
-import type { Candidate, DeletedRow, Page } from '../application/referenceOperatorContracts';
+import type {
+  Candidate,
+  CandidateRow,
+  DeletedRow,
+  Page,
+} from '../application/referenceOperatorContracts';
 import { getAuthUser } from '../modules/auth/getAuthUser';
 
 const MAX_ACTIVE_COHORTS = 48;
@@ -96,7 +102,7 @@ export const listCandidates = query({
     batchYear: v.optional(v.number()),
     paginationOpts: paginationOptsValidator,
   },
-  handler: async (ctx, args): Promise<Page<Candidate>> => {
+  handler: async (ctx, args): Promise<Page<CandidateRow>> => {
     await requireApplicationsManage(ctx, args);
     const birthYear = args.batchYear === undefined ? null : birthYearForBatch(args.batchYear);
     const rows =
@@ -113,7 +119,7 @@ export const listCandidates = query({
             .order('desc');
     const page = await paginateReferencePage(rows, args.paginationOpts);
     return {
-      items: page.page.map(toCandidate),
+      items: await Promise.all(page.page.map((doc) => toCandidateRow(ctx, doc))),
       nextCursor: page.isDone ? null : page.continueCursor,
     };
   },
@@ -121,10 +127,10 @@ export const listCandidates = query({
 
 export const getCandidate = query({
   args: { ...SessionIdArg, id: v.string() },
-  handler: async (ctx, args): Promise<Candidate | null> => {
+  handler: async (ctx, args): Promise<CandidateRow | null> => {
     await requireApplicationsManage(ctx, args);
     const doc = await findCandidate(ctx, args.id, { includeDeleted: false });
-    return doc === null ? null : toCandidate(doc);
+    return doc === null ? null : await toCandidateRow(ctx, doc);
   },
 });
 
@@ -156,12 +162,22 @@ export const createCandidate = mutation({
       });
     }
     await reserveBirthYear(ctx, birthYear);
+    const user = await getAuthUser(ctx, args);
+    const actor = { kind: 'user', userId: user._id } as const;
+    // One contact per candidate. The initial role keeps the create and the role in one audit entry.
+    const { contactId } = await insertContact(ctx, {
+      displayName: fullName,
+      birthYear,
+      actor,
+      initialRoles: [{ role: 'candidate', source: 'candidate', sourceRef: candidateId }],
+    });
     await ctx.db.insert('programmeCandidates', {
       candidateId,
       fullName,
       birthYear,
       revision: 1,
       deleted: false,
+      contactId,
     });
     await adjustActiveCount(ctx, birthYear, 1);
     return { id: candidateId, fullName, birthYear, revision: 1 };
@@ -198,6 +214,16 @@ export const updateCandidate = mutation({
     }
     const revision = existing.revision + 1;
     await ctx.db.patch('programmeCandidates', existing._id, { fullName, birthYear, revision });
+    if (existing.contactId) {
+      const user = await getAuthUser(ctx, args);
+      await syncContactFromCandidate(
+        ctx,
+        existing.contactId,
+        { fullName, birthYear },
+        { kind: 'user', userId: user._id },
+        existing.candidateId
+      );
+    }
     return { id: existing.candidateId, fullName, birthYear, revision };
   },
 });
@@ -217,6 +243,11 @@ export const deleteCandidate = mutation({
     const revision = existing.revision + 1;
     await ctx.db.patch('programmeCandidates', existing._id, { deleted: true, revision });
     await adjustActiveCount(ctx, existing.birthYear, -1);
+    if (existing.contactId) {
+      const user = await getAuthUser(ctx, args);
+      // The contact and its history stay. Delete ends only the open candidate role.
+      await endRole(ctx, existing.contactId, 'candidate', { kind: 'user', userId: user._id });
+    }
     return { id: existing.candidateId, deleted: true, revision };
   },
 });
@@ -232,6 +263,15 @@ function toCandidate(doc: Doc<'programmeCandidates'>): Candidate {
     birthYear: doc.birthYear,
     revision: doc.revision,
   };
+}
+
+/** List and detail rows add the linked contact's member ID. Write results do not. */
+async function toCandidateRow(
+  ctx: QueryCtx | MutationCtx,
+  doc: Doc<'programmeCandidates'>
+): Promise<CandidateRow> {
+  const contact = doc.contactId ? await ctx.db.get('contacts', doc.contactId) : null;
+  return { ...toCandidate(doc), memberId: contact?.memberId ?? null };
 }
 
 async function findCandidate(

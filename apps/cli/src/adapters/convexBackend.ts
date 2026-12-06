@@ -211,20 +211,28 @@ export function createConvexBackend(options: {
     }
   }
 
+  /** Drop the P2 read projection until the CLI displays member IDs in P7. */
+  function withoutMemberId<T extends { memberId: string | null }>(row: T): Omit<T, 'memberId'> {
+    const { memberId: _memberId, ...rest } = row;
+    return rest;
+  }
+
   async function listCandidates(sessionId: string, input: ListInput<'programme-candidates'>) {
     const page = await client.query(api.programmeAdministration.listCandidates, {
       sessionId: sessionId as SessionId,
       batchYear: input.batchYear,
       paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
     });
-    return { items: page.items, nextCursor: page.nextCursor };
+    // The operator CLI keeps its P1 JSON shape until P7 adds the member ID.
+    return { items: page.items.map(withoutMemberId), nextCursor: page.nextCursor };
   }
 
   async function getCandidate(sessionId: string, id: string) {
-    return await client.query(api.programmeAdministration.getCandidate, {
+    const row = await client.query(api.programmeAdministration.getCandidate, {
       sessionId: sessionId as SessionId,
       id,
     });
+    return row === null ? null : withoutMemberId(row);
   }
 
   async function writeCandidate(sessionId: string, input: WriteInput<'programme-candidates'>) {
