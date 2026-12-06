@@ -567,6 +567,11 @@ export default defineSchema({
       buddyFormIds: v.array(v.id('reviewForms')),
       candidateRowIds: v.array(v.id('programmeCandidates')),
       roleIds: v.array(v.id('contactRoles')),
+      /**
+       * Source role rows the survivor already held open for the same role. They never move,
+       * so unmerge needs no restore step for them. Recorded for lineage and audit.
+       */
+      droppedRoleIds: v.optional(v.array(v.id('contactRoles'))),
       userId: v.optional(v.id('users')),
     }),
     mergedAt: v.number(),

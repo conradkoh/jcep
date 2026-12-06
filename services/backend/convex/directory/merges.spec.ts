@@ -68,6 +68,16 @@ async function submitApplicant(fullName: string): Promise<Id<'jcepApplications'>
   return applicationId;
 }
 
+/** The member ID the submitted application links to. */
+async function memberIdForApplication(applicationId: Id<'jcepApplications'>): Promise<string> {
+  const application = await t.run((ctx) => ctx.db.get('jcepApplications', applicationId));
+  const applicationContactId = application?.contactId;
+  if (applicationContactId === undefined) throw new Error('Application has no contact');
+  const contact = await t.run((ctx) => ctx.db.get('contacts', applicationContactId));
+  if (!contact) throw new Error('Contact not found');
+  return contact.memberId;
+}
+
 /** A full account, for the account-link move. */
 async function createFullUser(name: string, email: string): Promise<Id<'users'>> {
   return await t.run((ctx) => ctx.db.insert('users', { type: 'full', name, email }));
@@ -135,6 +145,58 @@ describe('contact merge and unmerge', () => {
     expect(storedSource?.status).toBe('merged');
     expect(storedSource?.mergedIntoContactId).toBe(survivor.contactId);
     expect(storedSource?.userId).toBeUndefined();
+  });
+
+  test('merge collapses a role both contacts hold open', async () => {
+    const { sessionId } = await admin();
+    const firstMemberId = await memberIdForApplication(await submitApplicant('Same Role One'));
+    const secondMemberId = await memberIdForApplication(await submitApplicant('Same Role Two'));
+
+    const before = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: secondMemberId,
+    });
+    expect(
+      before?.roles.filter((role) => role.role === 'applicant' && role.endedAt === null)
+    ).toHaveLength(1);
+
+    const merged = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: firstMemberId,
+      survivor: secondMemberId,
+    });
+
+    const survivor = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: merged.survivorMemberId,
+    });
+    expect(
+      survivor?.roles.filter((role) => role.role === 'applicant' && role.endedAt === null)
+    ).toHaveLength(1);
+
+    const lineage = await t.run((ctx) => ctx.db.get('contactMerges', merged.mergeId));
+    expect(lineage?.moved.droppedRoleIds).toHaveLength(1);
+    expect(lineage?.moved.roleIds).toHaveLength(0);
+
+    await t.mutation(api.directory.merges.unmergeContacts, {
+      sessionId,
+      mergeId: merged.mergeId,
+    });
+
+    const restored = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: merged.retiredMemberId,
+    });
+    expect(
+      restored?.roles.filter((role) => role.role === 'applicant' && role.endedAt === null)
+    ).toHaveLength(1);
+    const kept = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: merged.survivorMemberId,
+    });
+    expect(
+      kept?.roles.filter((role) => role.role === 'applicant' && role.endedAt === null)
+    ).toHaveLength(1);
   });
 
   test('the retired member ID is never issued again', async () => {

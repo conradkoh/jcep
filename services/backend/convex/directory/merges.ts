@@ -184,12 +184,50 @@ async function assertMergeCompatible(
   assertNoOppositeFormRoles(sourceRecords, survivorRecords);
 }
 
+/** The roles a contact holds with no end date. */
+function openRoles(roles: Doc<'contactRoles'>[]): Set<Doc<'contactRoles'>['role']> {
+  const open = new Set<Doc<'contactRoles'>['role']>();
+  for (const row of roles) {
+    if (row.endedAt === undefined) open.add(row.role);
+  }
+  return open;
+}
+
+/**
+ * Split the source role rows into the rows that move and the rows the survivor already holds.
+ * A dropped row stays on the retired source, so one role never has two open rows after a merge.
+ * Unmerge restores only the moved rows, which is why the dropped ids are recorded in the lineage.
+ */
+// fallow-ignore-next-line complexity
+function partitionSourceRoles(
+  sourceRoles: Doc<'contactRoles'>[],
+  survivorRoles: Doc<'contactRoles'>[]
+): { movedRoleIds: Id<'contactRoles'>[]; droppedRoleIds: Id<'contactRoles'>[] } {
+  const open = openRoles(survivorRoles);
+  const movedRoleIds: Id<'contactRoles'>[] = [];
+  const droppedRoleIds: Id<'contactRoles'>[] = [];
+  for (const row of sourceRoles) {
+    if (row.endedAt === undefined && open.has(row.role)) {
+      droppedRoleIds.push(row._id);
+      continue;
+    }
+    movedRoleIds.push(row._id);
+    if (row.endedAt === undefined) open.add(row.role);
+  }
+  return { movedRoleIds, droppedRoleIds };
+}
+
 /** The account link moves only when the survivor has none. */
 function movedRecords(
   source: Doc<'contacts'>,
   sourceRecords: ContactRecords,
-  survivor: Doc<'contacts'>
+  survivor: Doc<'contacts'>,
+  survivorRecords: ContactRecords
 ): Doc<'contactMerges'>['moved'] {
+  const { movedRoleIds, droppedRoleIds } = partitionSourceRoles(
+    sourceRecords.roles,
+    survivorRecords.roles
+  );
   return {
     applicationIds: sourceRecords.applications.map((row) => row._id),
     participantIds: sourceRecords.participants.map((row) => row._id),
@@ -197,7 +235,8 @@ function movedRecords(
     jcFormIds: sourceRecords.jcForms.map((row) => row._id),
     buddyFormIds: sourceRecords.buddyForms.map((row) => row._id),
     candidateRowIds: sourceRecords.candidates.map((row) => row._id),
-    roleIds: sourceRecords.roles.map((row) => row._id),
+    roleIds: movedRoleIds,
+    droppedRoleIds,
     userId:
       source.userId !== undefined && survivor.userId === undefined ? source.userId : undefined,
   };
@@ -251,6 +290,7 @@ function assertNoOppositeFormRoles(
 async function moveSourceRecords(
   ctx: MutationCtx,
   records: ContactRecords,
+  moved: Doc<'contactMerges'>['moved'],
   survivorId: Id<'contacts'>
 ): Promise<void> {
   for (const row of records.applications) {
@@ -271,8 +311,8 @@ async function moveSourceRecords(
   for (const row of records.candidates) {
     await ctx.db.patch('programmeCandidates', row._id, { contactId: survivorId });
   }
-  for (const row of records.roles) {
-    await ctx.db.patch('contactRoles', row._id, { contactId: survivorId });
+  for (const id of moved.roleIds) {
+    await ctx.db.patch('contactRoles', id, { contactId: survivorId });
   }
 }
 
@@ -374,9 +414,9 @@ export const mergeContacts = mutation({
     await assertMergeCompatible(ctx, source, survivor, sourceRecords, survivorRecords);
 
     const now = Date.now();
-    const moved = movedRecords(source, sourceRecords, survivor);
+    const moved = movedRecords(source, sourceRecords, survivor, survivorRecords);
 
-    await moveSourceRecords(ctx, sourceRecords, survivor._id);
+    await moveSourceRecords(ctx, sourceRecords, moved, survivor._id);
     await moveAccountLink(ctx, survivor, moved, now);
     await retireSource(ctx, source, survivor, now);
     await recomputeStage(ctx, survivor._id);
