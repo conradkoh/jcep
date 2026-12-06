@@ -267,6 +267,22 @@ describe('contact merge and unmerge', () => {
     ).rejects.toMatchObject({
       data: { code: 'CONFLICT', message: 'Both contacts are on 2090 Rotation 2' },
     });
+
+    const rosterRows = await t.run((ctx) =>
+      ctx.db
+        .query('rotationParticipants')
+        .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
+        .collect()
+    );
+    expect(rosterRows.map((row) => row.contactId).sort()).toEqual(
+      [first.contactId, second.contactId].sort()
+    );
+    expect((await storedContact(first.contactId))?.status).toBe('active');
+    expect((await storedContact(second.contactId))?.status).toBe('active');
+    const roleRows = await t.run((ctx) => ctx.db.query('contactRoles').collect());
+    expect(roleRows.filter((row) => row.contactId === first.contactId)).toHaveLength(1);
+    expect(roleRows.filter((row) => row.contactId === second.contactId)).toHaveLength(1);
+    expect(await t.run((ctx) => ctx.db.query('contactMerges').collect())).toHaveLength(0);
   });
 
   test('refuses a form where each contact holds the other role', async () => {
@@ -318,6 +334,21 @@ describe('contact merge and unmerge', () => {
         message: 'Both contacts hold opposite roles on the same review form',
       },
     });
+
+    const form = await t.run((ctx) =>
+      ctx.db
+        .query('reviewForms')
+        .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
+        .first()
+    );
+    expect(form?.juniorCommanderContactId).toBe(source.contactId);
+    expect(form?.buddyContactId).toBe(buddy.contactId);
+    expect((await storedContact(source.contactId))?.status).toBe('active');
+    expect((await storedContact(buddy.contactId))?.status).toBe('active');
+    const roleRows = await t.run((ctx) => ctx.db.query('contactRoles').collect());
+    expect(roleRows.filter((row) => row.contactId === source.contactId)).toHaveLength(1);
+    expect(roleRows.filter((row) => row.contactId === buddy.contactId)).toHaveLength(1);
+    expect(await t.run((ctx) => ctx.db.query('contactMerges').collect())).toHaveLength(0);
   });
 
   test('refuses more than 500 records', async () => {
