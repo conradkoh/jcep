@@ -59,6 +59,8 @@ export interface ReviewForm {
   juniorCommanderName: string;
   juniorCommanderContactId?: Id<'contacts'> | null;
   buddyContactId?: Id<'contacts'> | null;
+  juniorCommanderMemberId?: string | null;
+  buddyMemberId?: string | null;
   ageGroup: AgeGroup;
   evaluationDate: number; // timestamp
   rotationId?: Id<'rotations'>;
@@ -139,6 +141,7 @@ export interface CreateReviewFormParams {
   rotationNumber: number; // 1-4
   buddyUserId: Id<'users'> | null;
   buddyName: string;
+  buddyContactId?: Id<'contacts'> | null;
   juniorCommanderUserId: Id<'users'> | null;
   juniorCommanderName: string;
   ageGroup: AgeGroup;

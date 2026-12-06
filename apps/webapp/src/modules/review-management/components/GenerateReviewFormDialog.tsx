@@ -4,6 +4,7 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -13,8 +14,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CommanderPicker } from '@/modules/directory/components/CommanderPicker';
+import type { ContactPickerRow } from '@/modules/directory/types';
 import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import { useCreateReviewForm } from '@/modules/review/hooks/useReviewForm';
@@ -49,12 +51,14 @@ export function GenerateReviewFormDialog({
   ageGroupOptions,
 }: GenerateReviewFormDialogProps) {
   const createForm = useCreateReviewForm();
-  const [buddyName, setBuddyName] = useState('');
+  const [buddy, setBuddy] = useState<ContactPickerRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
-      setBuddyName('');
+      setBuddy(null);
+      setError(null);
       setIsCreating(false);
     }
     onOpenChange(nextOpen);
@@ -63,18 +67,19 @@ export function GenerateReviewFormDialog({
   // fallow-ignore-next-line complexity
   const handleGenerate = async () => {
     if (!participant) return;
-    if (!buddyName.trim()) {
-      toast.error('Please enter the buddy name');
+    if (buddy === null) {
+      setError('Choose the buddy commander.');
       return;
     }
-
     setIsCreating(true);
+    setError(null);
     try {
       await createForm({
         rotationYear: rotation.rotationYear,
         rotationNumber: rotation.rotationQuarter,
         buddyUserId: null,
-        buddyName: buddyName.trim(),
+        buddyContactId: buddy.contactId,
+        buddyName: buddy.displayName,
         juniorCommanderUserId: null,
         juniorCommanderName: participant.fullName,
         ageGroup: participant.ageGroup,
@@ -85,8 +90,8 @@ export function GenerateReviewFormDialog({
       toast.success(`Review form created for ${participant.fullName}`);
       handleOpenChange(false);
       onCreated?.();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to create review form');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Failed to create review form');
       setIsCreating(false);
     }
   };
@@ -97,7 +102,8 @@ export function GenerateReviewFormDialog({
         <DialogHeader>
           <DialogTitle>Generate Review Form</DialogTitle>
           <DialogDescription>
-            Enter the buddy name for {participant?.fullName ?? 'this junior commander'}.
+            Choose the commander who is the buddy for{' '}
+            {participant?.fullName ?? 'this junior commander'}.
           </DialogDescription>
         </DialogHeader>
         {participant && (
@@ -115,23 +121,22 @@ export function GenerateReviewFormDialog({
               </div>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="buddy-name">Buddy Name</Label>
-              <Input
-                id="buddy-name"
-                placeholder="Enter buddy name"
-                value={buddyName}
-                onChange={(e) => setBuddyName(e.target.value)}
-                autoFocus
-              />
+              <Label>Buddy</Label>
+              <CommanderPicker value={buddy} onChange={setBuddy} />
             </div>
           </div>
+        )}
+        {error !== null && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
         )}
         <DialogFooter>
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isCreating}>
             Cancel
           </Button>
-          <Button onClick={handleGenerate} disabled={isCreating || !buddyName.trim()}>
-            {isCreating ? 'Generating...' : 'Generate Form'}
+          <Button onClick={handleGenerate} disabled={isCreating || buddy === null}>
+            {isCreating ? 'Generating…' : 'Generate Form'}
           </Button>
         </DialogFooter>
       </DialogContent>

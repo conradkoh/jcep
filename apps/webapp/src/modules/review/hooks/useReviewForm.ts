@@ -138,7 +138,10 @@ export function useCreateReviewForm() {
   const createMutation = useSessionMutation(api.reviewForms.createReviewForm);
 
   return async (params: CreateReviewFormParams): Promise<CreateReviewFormResponse> => {
-    return await createMutation(params);
+    return await createMutation({
+      ...params,
+      buddyContactId: params.buddyContactId ?? undefined,
+    });
   };
 }
 
