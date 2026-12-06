@@ -1084,4 +1084,54 @@ describe('rotation contact placement', () => {
       record?.roles.some((role) => role.role === 'junior_commander' && role.endedAt === null)
     ).toBe(true);
   });
+
+  test('year overview lists ended participants per rotation', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2070, 1);
+    const removedContact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Removed Person',
+    });
+    const { participantId: removedParticipantId } = await addContact(
+      sessionId,
+      rotationId,
+      removedContact.memberId,
+      'DR'
+    );
+    await t.mutation(api.rotations.removeParticipant, {
+      sessionId,
+      participantId: removedParticipantId,
+    });
+
+    const liveContact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Live Person',
+    });
+    const { participantId: liveParticipantId } = await addContact(
+      sessionId,
+      rotationId,
+      liveContact.memberId,
+      'RK'
+    );
+
+    const overview = await t.query(api.rotations.getRotationYearOverview, {
+      sessionId,
+      year: 2070,
+    });
+    const column = overview.rotations.find((entry) => entry.rotation._id === rotationId);
+    expect(column?.endedParticipants).toHaveLength(1);
+    const endedRow = column?.endedParticipants[0];
+    expect(endedRow?.contactId).toBe(removedContact.contactId);
+    expect(endedRow?.memberId).toBe(removedContact.memberId);
+    expect(endedRow?.fullName).toBe('Removed Person');
+    expect(endedRow?.ageGroup).toBe('DR');
+    expect(typeof endedRow?.startedAt).toBe('number');
+    expect(typeof endedRow?.endedAt).toBe('number');
+    expect(endedRow?.endReason).toBe('removed');
+
+    expect(column?.endedParticipants.some((row) => row.contactId === liveContact.contactId)).toBe(
+      false
+    );
+    expect(column?.participants.some((row) => row.participantId === liveParticipantId)).toBe(true);
+  });
 });

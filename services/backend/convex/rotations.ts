@@ -765,6 +765,62 @@ export const setRotationParticipantAgeGroup = mutation({
   },
 });
 
+/** Ended placements listed per rotation column; one rotation cannot hold more. */
+const ENDED_PER_ROTATION = 100;
+
+/** One ended placement on a rotation, for the roster's ENDED group (R11, ux-design). */
+export interface EndedRotationParticipant {
+  historyId: Id<'contactRotationHistory'>;
+  contactId: Id<'contacts'>;
+  memberId: string;
+  fullName: string;
+  ageGroup: Doc<'rotationParticipants'>['ageGroup'];
+  startedAt: number;
+  endedAt: number;
+  endReason: 'removed' | 'moved' | null;
+}
+
+/**
+ * Ended placements on one rotation, newest end first.
+ *
+ * Reads `contactRotationHistory.by_rotation` so a removed participant stays visible after the
+ * roster row is deleted. `fullName` is the live contact display name.
+ */
+async function endedParticipantsForRotation(
+  ctx: QueryCtx,
+  rotationId: Id<'rotations'>
+): Promise<EndedRotationParticipant[]> {
+  const rows = await ctx.db
+    .query('contactRotationHistory')
+    .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
+    .take(ENDED_PER_ROTATION);
+  const ended: EndedRotationParticipant[] = [];
+  for (const row of rows) {
+    if (row.endedAt === undefined) continue;
+    const contact = await ctx.db.get('contacts', row.contactId);
+    if (!contact) continue;
+    ended.push(toEndedParticipant(row, contact, row.endedAt));
+  }
+  return ended.sort((a, b) => b.endedAt - a.endedAt);
+}
+
+function toEndedParticipant(
+  row: Doc<'contactRotationHistory'>,
+  contact: Doc<'contacts'>,
+  endedAt: number
+): EndedRotationParticipant {
+  return {
+    historyId: row._id,
+    contactId: row.contactId,
+    memberId: contact.memberId,
+    fullName: contact.displayName,
+    ageGroup: row.ageGroup,
+    startedAt: row.startedAt,
+    endedAt,
+    endReason: row.endReason ?? null,
+  };
+}
+
 /**
  * Year overview of rotations, their participants, and the JC's stated next
  * rotation preference from each participant's linked review form.
@@ -820,7 +876,11 @@ export const getRotationYearOverview = query({
           };
         });
 
-        return { rotation, participants: rows };
+        return {
+          rotation,
+          participants: rows,
+          endedParticipants: await endedParticipantsForRotation(ctx, rotation._id),
+        };
       })
     );
 
