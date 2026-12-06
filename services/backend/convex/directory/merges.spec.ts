@@ -1,0 +1,620 @@
+import type { SessionId } from 'convex-helpers/server/sessions';
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { loginAs } from '../../test-utils/auth';
+import { t } from '../../test.setup';
+import { api } from '../_generated/api';
+import type { Id } from '../_generated/dataModel';
+
+const admin = () => loginAs({ roleNames: ['jcep_admin'] });
+const page = { numItems: 20, cursor: null };
+
+/** The shared `t` instance keeps rows between tests; clear the tables this file uses. */
+afterEach(async () => {
+  await t.run(async (ctx) => {
+    for (const row of await ctx.db.query('contactMerges').collect()) {
+      await ctx.db.delete('contactMerges', row._id);
+    }
+    for (const row of await ctx.db.query('contactAuditEntries').collect()) {
+      await ctx.db.delete('contactAuditEntries', row._id);
+    }
+    for (const row of await ctx.db.query('contactDuplicateSuggestions').collect()) {
+      await ctx.db.delete('contactDuplicateSuggestions', row._id);
+    }
+    for (const row of await ctx.db.query('contactRoles').collect()) {
+      await ctx.db.delete('contactRoles', row._id);
+    }
+    for (const row of await ctx.db.query('contacts').collect()) {
+      await ctx.db.delete('contacts', row._id);
+    }
+    for (const row of await ctx.db.query('contactMemberIdCounter').collect()) {
+      await ctx.db.delete('contactMemberIdCounter', row._id);
+    }
+    for (const row of await ctx.db.query('contactRotationHistory').collect()) {
+      await ctx.db.delete('contactRotationHistory', row._id);
+    }
+    for (const row of await ctx.db.query('rotationParticipants').collect()) {
+      await ctx.db.delete('rotationParticipants', row._id);
+    }
+    for (const row of await ctx.db.query('rotations').collect()) {
+      await ctx.db.delete('rotations', row._id);
+    }
+    for (const row of await ctx.db.query('reviewForms').collect()) {
+      await ctx.db.delete('reviewForms', row._id);
+    }
+    for (const row of await ctx.db.query('jcepApplications').collect()) {
+      await ctx.db.delete('jcepApplications', row._id);
+    }
+    for (const row of await ctx.db.query('programmeCandidates').collect()) {
+      await ctx.db.delete('programmeCandidates', row._id);
+    }
+    for (const row of await ctx.db.query('programmeCandidateBatches').collect()) {
+      await ctx.db.delete('programmeCandidateBatches', row._id);
+    }
+  });
+});
+
+/** Each application needs its own contact number. */
+let applicantCounter = 0;
+async function submitApplicant(fullName: string): Promise<Id<'jcepApplications'>> {
+  applicantCounter += 1;
+  const { applicationId } = await t.mutation(api.jcepApplications.submitApplication, {
+    fullName,
+    contactNumber: `8400${String(applicantCounter).padStart(4, '0')}`,
+    ageGroupChoice1: 'RK',
+    reasonForChoice1: 'Test',
+    acknowledgedMottoAndPledge: true,
+  });
+  return applicationId;
+}
+
+/** A full account, for the account-link move. */
+async function createFullUser(name: string, email: string): Promise<Id<'users'>> {
+  return await t.run((ctx) => ctx.db.insert('users', { type: 'full', name, email }));
+}
+
+async function storedContact(contactId: Id<'contacts'>) {
+  return await t.run((ctx) => ctx.db.get('contacts', contactId));
+}
+
+const evaluationDate = Date.UTC(2090, 0, 1);
+
+describe('contact merge and unmerge', () => {
+  test('merge moves every record to the survivor', async () => {
+    const { sessionId } = await admin();
+    const sourceRig = await seedSourceWithRecords(sessionId);
+
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Survivor Person',
+    });
+
+    const result = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: sourceRig.sourceMemberId,
+      survivor: survivor.memberId,
+    });
+
+    expect(result.retiredMemberId).toBe(sourceRig.sourceMemberId);
+    expect(result.survivorMemberId).toBe(survivor.memberId);
+
+    const application = await t.run((ctx) =>
+      ctx.db.get('jcepApplications', sourceRig.applicationId)
+    );
+    expect(application?.contactId).toBe(survivor.contactId);
+
+    const participant = await t.run((ctx) =>
+      ctx.db.get('rotationParticipants', sourceRig.participantId)
+    );
+    expect(participant?.contactId).toBe(survivor.contactId);
+
+    const history = await t.run((ctx) => ctx.db.get('contactRotationHistory', sourceRig.historyId));
+    expect(history?.contactId).toBe(survivor.contactId);
+
+    const form = await t.run((ctx) => ctx.db.get('reviewForms', sourceRig.formId));
+    expect(form?.juniorCommanderContactId).toBe(survivor.contactId);
+
+    const candidate = await t.run((ctx) =>
+      ctx.db.get('programmeCandidates', sourceRig.candidateId)
+    );
+    expect(candidate?.contactId).toBe(survivor.contactId);
+
+    const survivorRoles = await t.run((ctx) =>
+      ctx.db
+        .query('contactRoles')
+        .withIndex('by_contact_role', (q) => q.eq('contactId', survivor.contactId))
+        .collect()
+    );
+    expect(survivorRoles.map((row) => row.role).sort()).toEqual(['applicant', 'junior_commander']);
+
+    const storedSurvivor = await storedContact(survivor.contactId);
+    expect(storedSurvivor?.userId).toBe(sourceRig.userId);
+    expect(storedSurvivor?.stage).toBe('junior_commander');
+
+    const storedSource = await storedContact(sourceRig.sourceContactId);
+    expect(storedSource?.status).toBe('merged');
+    expect(storedSource?.mergedIntoContactId).toBe(survivor.contactId);
+    expect(storedSource?.userId).toBeUndefined();
+  });
+
+  test('the retired member ID is never issued again', async () => {
+    const { sessionId } = await admin();
+    const source = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Retired Person',
+    });
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Survivor Person',
+    });
+    await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: source.memberId,
+      survivor: survivor.memberId,
+    });
+
+    const next = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Next Person',
+    });
+    expect(numberOf(next.memberId)).toBeGreaterThan(numberOf(source.memberId));
+  });
+
+  test('the person record lists merges in both directions', async () => {
+    const { sessionId } = await admin();
+    const source = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Source Person',
+    });
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Survivor Person',
+    });
+    await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: source.memberId,
+      survivor: survivor.memberId,
+    });
+
+    for (const contact of [survivor.memberId, source.memberId]) {
+      const record = await t.query(api.directory.contacts.getContactRecord, { sessionId, contact });
+      expect(record?.merges).toHaveLength(1);
+      const row = record?.merges[0];
+      expect(row?.status).toBe('merged');
+      expect(row?.sourceMemberId).toBe(source.memberId);
+      expect(row?.survivorMemberId).toBe(survivor.memberId);
+      expect(typeof row?.mergedAt).toBe('number');
+      expect(row?.undoneAt).toBeNull();
+    }
+  });
+
+  test('refuses two contacts with different accounts and writes nothing', async () => {
+    const { sessionId } = await admin();
+    const left = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Left Account',
+    });
+    const right = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Right Account',
+    });
+    const leftUser = await createFullUser('Left User', 'left@example.com');
+    const rightUser = await createFullUser('Right User', 'right@example.com');
+    await t.mutation(api.directory.accounts.linkAccount, {
+      sessionId,
+      contact: left.contactId,
+      userId: leftUser,
+    });
+    await t.mutation(api.directory.accounts.linkAccount, {
+      sessionId,
+      contact: right.contactId,
+      userId: rightUser,
+    });
+
+    await expect(
+      t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: left.memberId,
+        survivor: right.memberId,
+      })
+    ).rejects.toMatchObject({
+      data: { code: 'CONFLICT', message: 'Both contacts have different accounts' },
+    });
+
+    expect((await storedContact(left.contactId))?.status).toBe('active');
+    expect((await storedContact(right.contactId))?.status).toBe('active');
+    expect((await storedContact(left.contactId))?.userId).toBe(leftUser);
+    expect((await storedContact(right.contactId))?.userId).toBe(rightUser);
+    const merges = await t.run((ctx) => ctx.db.query('contactMerges').collect());
+    expect(merges).toHaveLength(0);
+  });
+
+  test('refuses two contacts on the same rotation', async () => {
+    const { sessionId } = await admin();
+    const first = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'First Pair',
+    });
+    const second = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Second Pair',
+    });
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2090,
+      rotationQuarter: 2,
+      evaluationDate,
+    });
+    await t.mutation(api.rotations.addContactToRotation, {
+      sessionId,
+      rotationId,
+      contact: first.memberId,
+      ageGroup: 'RK',
+    });
+    await t.mutation(api.rotations.addContactToRotation, {
+      sessionId,
+      rotationId,
+      contact: second.memberId,
+      ageGroup: 'RK',
+    });
+
+    await expect(
+      t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: first.memberId,
+        survivor: second.memberId,
+      })
+    ).rejects.toMatchObject({
+      data: { code: 'CONFLICT', message: 'Both contacts are on 2090 Rotation 2' },
+    });
+  });
+
+  test('refuses a form where each contact holds the other role', async () => {
+    const { sessionId } = await admin();
+    const source = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Opposite Source',
+    });
+    const buddy = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Opposite Buddy',
+      asCommander: true,
+    });
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2091,
+      rotationQuarter: 1,
+      evaluationDate,
+    });
+    const { participantId } = await t.mutation(api.rotations.addContactToRotation, {
+      sessionId,
+      rotationId,
+      contact: source.memberId,
+      ageGroup: 'RK',
+    });
+    await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2091,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyContactId: buddy.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Opposite Source',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationId,
+      rotationParticipantId: participantId,
+    });
+
+    await expect(
+      t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: source.memberId,
+        survivor: buddy.memberId,
+      })
+    ).rejects.toMatchObject({
+      data: {
+        code: 'CONFLICT',
+        message: 'Both contacts hold opposite roles on the same review form',
+      },
+    });
+  });
+
+  test('refuses more than 500 records', async () => {
+    const { sessionId, userId } = await admin();
+    const source = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Many Records',
+    });
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Small Survivor',
+    });
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2092,
+      rotationQuarter: 1,
+      evaluationDate,
+    });
+    await t.run(async (ctx) => {
+      const participantId = await ctx.db.insert('rotationParticipants', {
+        rotationId,
+        fullName: 'Many Records',
+        ageGroup: 'RK',
+        addedAt: Date.now(),
+        addedBy: userId,
+      });
+      for (let index = 0; index < 501; index += 1) {
+        await ctx.db.insert('contactRotationHistory', {
+          contactId: source.contactId,
+          rotationId,
+          participantId,
+          rotationYear: 2092,
+          rotationSlot: 1,
+          ageGroup: 'RK',
+          startedAt: Date.now(),
+          startedBy: userId,
+        });
+      }
+    });
+
+    await expect(
+      t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: source.memberId,
+        survivor: survivor.memberId,
+      })
+    ).rejects.toMatchObject({
+      data: { code: 'INVALID_INPUT', message: 'Contact has too many records to merge' },
+    });
+  });
+
+  test('unmerge restores the moved records only', async () => {
+    const { sessionId } = await admin();
+    const sourceRig = await seedSourceWithRecords(sessionId);
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Survivor Person',
+    });
+    const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: sourceRig.sourceMemberId,
+      survivor: survivor.memberId,
+    });
+
+    const { rotationId: laterRotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: 2093,
+      rotationQuarter: 2,
+      evaluationDate,
+    });
+    const { participantId: laterParticipantId } = await t.mutation(
+      api.rotations.addContactToRotation,
+      {
+        sessionId,
+        rotationId: laterRotationId,
+        contact: survivor.memberId,
+        ageGroup: 'RK',
+      }
+    );
+
+    await t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId });
+
+    const application = await t.run((ctx) =>
+      ctx.db.get('jcepApplications', sourceRig.applicationId)
+    );
+    expect(application?.contactId).toBe(sourceRig.sourceContactId);
+    const participant = await t.run((ctx) =>
+      ctx.db.get('rotationParticipants', sourceRig.participantId)
+    );
+    expect(participant?.contactId).toBe(sourceRig.sourceContactId);
+    const history = await t.run((ctx) => ctx.db.get('contactRotationHistory', sourceRig.historyId));
+    expect(history?.contactId).toBe(sourceRig.sourceContactId);
+    const form = await t.run((ctx) => ctx.db.get('reviewForms', sourceRig.formId));
+    expect(form?.juniorCommanderContactId).toBe(sourceRig.sourceContactId);
+    const candidate = await t.run((ctx) =>
+      ctx.db.get('programmeCandidates', sourceRig.candidateId)
+    );
+    expect(candidate?.contactId).toBe(sourceRig.sourceContactId);
+
+    const laterParticipant = await t.run((ctx) =>
+      ctx.db.get('rotationParticipants', laterParticipantId)
+    );
+    expect(laterParticipant?.contactId).toBe(survivor.contactId);
+
+    const source = await storedContact(sourceRig.sourceContactId);
+    expect(source?.status).toBe('active');
+    expect(source?.mergedIntoContactId).toBeUndefined();
+    expect(source?.userId).toBe(sourceRig.userId);
+    const storedSurvivor = await storedContact(survivor.contactId);
+    expect(storedSurvivor?.userId).toBeUndefined();
+
+    const merge = await t.run((ctx) => ctx.db.get('contactMerges', mergeId));
+    expect(merge?.status).toBe('undone');
+    expect(typeof merge?.undoneAt).toBe('number');
+  });
+
+  test('an archived source returns to archived', async () => {
+    const { sessionId } = await admin();
+    const source = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Archived Source',
+    });
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: source.memberId,
+    });
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Archived Survivor',
+    });
+    const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: source.memberId,
+      survivor: survivor.memberId,
+    });
+
+    await t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId });
+
+    expect((await storedContact(source.contactId))?.status).toBe('archived');
+  });
+
+  test('unmerge is refused while the survivor is merged again', async () => {
+    const { sessionId } = await admin();
+    const first = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'First Merge',
+    });
+    const second = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Second Merge',
+    });
+    const third = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Third Merge',
+    });
+    const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: first.memberId,
+      survivor: second.memberId,
+    });
+    await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: second.memberId,
+      survivor: third.memberId,
+    });
+
+    await expect(
+      t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId })
+    ).rejects.toMatchObject({
+      data: { code: 'CONFLICT', message: 'Undo the later merge first' },
+    });
+  });
+
+  test('merge and unmerge audit both contacts', async () => {
+    const { sessionId, userId } = await admin();
+    const source = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Audit Source',
+    });
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Audit Survivor',
+    });
+    const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: source.memberId,
+      survivor: survivor.memberId,
+    });
+
+    for (const contact of [source.memberId, survivor.memberId]) {
+      const audit = await t.query(api.directory.contacts.listContactAudit, {
+        sessionId,
+        contact,
+        paginationOpts: page,
+      });
+      const merges = audit.page.filter((entry) => entry.action === 'merge');
+      expect(merges).toHaveLength(1);
+      expect(merges[0].actorUserId).toBe(userId);
+    }
+
+    await t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId });
+
+    for (const contact of [source.memberId, survivor.memberId]) {
+      const audit = await t.query(api.directory.contacts.listContactAudit, {
+        sessionId,
+        contact,
+        paginationOpts: page,
+      });
+      const unmerges = audit.page.filter((entry) => entry.action === 'unmerge');
+      expect(unmerges).toHaveLength(1);
+      expect(unmerges[0].actorUserId).toBe(userId);
+    }
+  });
+});
+
+/** Numeric part of a member ID, for ordering checks. */
+function numberOf(memberId: string): number {
+  return Number(memberId.slice(1));
+}
+
+/**
+ * One contact with every mergeable record: an application, a rotation placement and its
+ * history row, a review form as Junior Commander, a candidate row, a role set and an account.
+ */
+async function seedSourceWithRecords(sessionId: SessionId) {
+  const applicationId = await submitApplicant('Source Person');
+  const application = await t.run((ctx) => ctx.db.get('jcepApplications', applicationId));
+  if (!application?.contactId) throw new Error('application has no contact');
+  const sourceContactId = application.contactId;
+  const source = await t.run((ctx) => ctx.db.get('contacts', sourceContactId));
+  if (!source) throw new Error('source contact missing');
+
+  const { rotationId } = await t.mutation(api.rotations.createRotation, {
+    sessionId,
+    rotationYear: 2080,
+    rotationQuarter: 1,
+    evaluationDate,
+  });
+  const { participantId } = await t.mutation(api.rotations.addParticipant, {
+    sessionId,
+    rotationId,
+    applicationId,
+    ageGroup: 'RK',
+  });
+  const buddy = await t.mutation(api.directory.contacts.createContact, {
+    sessionId,
+    displayName: 'Buddy Commander',
+    asCommander: true,
+  });
+  const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+    sessionId,
+    rotationYear: 2080,
+    rotationNumber: 1,
+    buddyUserId: null,
+    buddyName: 'Buddy Commander',
+    buddyContactId: buddy.contactId,
+    juniorCommanderUserId: null,
+    juniorCommanderName: 'Source Person',
+    ageGroup: 'RK',
+    evaluationDate,
+    rotationId,
+    rotationParticipantId: participantId,
+  });
+  const candidateId = await t.run((ctx) =>
+    ctx.db.insert('programmeCandidates', {
+      candidateId: 'MERGE-CANDIDATE',
+      fullName: 'Source Person',
+      birthYear: 2005,
+      revision: 1,
+      deleted: false,
+      contactId: sourceContactId,
+    })
+  );
+  const history = await t.run((ctx) =>
+    ctx.db
+      .query('contactRotationHistory')
+      .withIndex('by_participant', (q) => q.eq('participantId', participantId))
+      .first()
+  );
+  if (!history) throw new Error('history row missing');
+
+  const userId = await createFullUser('Source Account', 'source@example.com');
+  await t.mutation(api.directory.accounts.linkAccount, {
+    sessionId,
+    contact: sourceContactId,
+    userId,
+  });
+
+  return {
+    applicationId,
+    sourceContactId,
+    sourceMemberId: source.memberId,
+    rotationId,
+    participantId,
+    historyId: history._id,
+    formId,
+    candidateId,
+    userId,
+  };
+}
