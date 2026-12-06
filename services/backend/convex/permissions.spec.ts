@@ -72,3 +72,34 @@ describe('programme admin permission enforcement', () => {
     });
   });
 });
+
+describe('directory:manage — listContacts', () => {
+  const paginationOpts = { numItems: 10, cursor: null };
+
+  test('denies plain user', async () => {
+    const { sessionId } = await loginAs();
+    await expect(
+      t.query(api.directory.contacts.listContacts, { sessionId, paginationOpts })
+    ).rejects.toMatchObject({
+      data: { code: 'FORBIDDEN' },
+    });
+  });
+
+  test('allows jcep_admin', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const result = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      paginationOpts,
+    });
+    expect(result).toBeDefined();
+  });
+
+  test('allows system_admin', async () => {
+    const { sessionId } = await loginAs({ accessLevel: 'system_admin' });
+    const result = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      paginationOpts,
+    });
+    expect(result).toBeDefined();
+  });
+});

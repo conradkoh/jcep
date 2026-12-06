@@ -1,0 +1,450 @@
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { loginAs } from '../../test-utils/auth';
+import { t } from '../../test.setup';
+import { api } from '../_generated/api';
+
+const admin = () => loginAs({ roleNames: ['jcep_admin'] });
+
+const page = { numItems: 20, cursor: null };
+
+/** The shared `t` instance keeps rows between tests; clear the tables this file uses. */
+afterEach(async () => {
+  await t.run(async (ctx) => {
+    for (const row of await ctx.db.query('contactAuditEntries').collect()) {
+      await ctx.db.delete('contactAuditEntries', row._id);
+    }
+    for (const row of await ctx.db.query('contactDuplicateSuggestions').collect()) {
+      await ctx.db.delete('contactDuplicateSuggestions', row._id);
+    }
+    for (const row of await ctx.db.query('contactRoles').collect()) {
+      await ctx.db.delete('contactRoles', row._id);
+    }
+    for (const row of await ctx.db.query('contacts').collect()) {
+      await ctx.db.delete('contacts', row._id);
+    }
+    for (const row of await ctx.db.query('contactMemberIdCounter').collect()) {
+      await ctx.db.delete('contactMemberIdCounter', row._id);
+    }
+    for (const row of await ctx.db.query('jcepApplications').collect()) {
+      await ctx.db.delete('jcepApplications', row._id);
+    }
+  });
+});
+
+describe('contact directory functions', () => {
+  test('issues consecutive member IDs and never patches them', async () => {
+    const { sessionId } = await admin();
+
+    const first = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Tan Wei Ming',
+    });
+    const second = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Lim Mei Ling',
+    });
+    expect(first.memberId).toBe('M00001');
+    expect(second.memberId).toBe('M00002');
+    expect(first.memberId).toMatch(/^M\d{5,}$/);
+
+    const updated = await t.mutation(api.directory.contacts.updateContact, {
+      sessionId,
+      contact: first.memberId,
+      displayName: 'Tan Wei Ming Updated',
+      phone: '+65 9123 4567',
+    });
+    expect(updated.memberId).toBe('M00001');
+
+    const promoted = await t.mutation(api.directory.contacts.promoteContact, {
+      sessionId,
+      contact: first.memberId,
+    });
+    expect(promoted.contactId).toBe(first.contactId);
+
+    const archived = await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: first.memberId,
+    });
+    expect(archived.status).toBe('archived');
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: first.memberId,
+    });
+    expect(record?.memberId).toBe('M00001');
+
+    // Simulate the merge lineage write that P6 will own.
+    await t.run(async (ctx) => {
+      await ctx.db.patch('contacts', first.contactId, {
+        status: 'merged',
+        mergedIntoContactId: second.contactId,
+      });
+    });
+
+    const third = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'New Person',
+    });
+    expect(third.memberId).toBe('M00003');
+
+    const mergedRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: first.memberId,
+    });
+    expect(mergedRecord?.memberId).toBe('M00001');
+    expect(mergedRecord?.mergedIntoMemberId).toBe('M00002');
+  });
+
+  test('suggests a duplicate by phone but still saves the contact', async () => {
+    const { sessionId } = await admin();
+    await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Tan Wei Ming',
+      phone: '+65 9123 4567',
+    });
+
+    const second = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Tan Wei Ming',
+      phone: '+65 9123 4567',
+    });
+    expect(second.possibleDuplicates).toHaveLength(1);
+    expect(second.possibleDuplicates[0].reasons).toContain('phone');
+    expect(second.memberId).toBe('M00002');
+
+    const suggestions = await t.run(async (ctx) => {
+      return ctx.db
+        .query('contactDuplicateSuggestions')
+        .withIndex('by_status', (q) => q.eq('status', 'open'))
+        .take(20);
+    });
+    expect(suggestions).toHaveLength(2);
+  });
+
+  test('finds contacts by member ID, name word, full phone, and last four', async () => {
+    const { sessionId } = await admin();
+    const created = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Tan Wei Ming',
+      phone: '+65 9123 4567',
+    });
+
+    for (const search of ['M00001', 'tan', '+65 9123 4567', '4567']) {
+      const result = await t.query(api.directory.contacts.listContacts, {
+        sessionId,
+        search,
+        paginationOpts: page,
+      });
+      expect(result.items.map((item) => item.contactId)).toContain(created.contactId);
+    }
+  });
+
+  test('list rows expose only the safe field set', async () => {
+    const { sessionId } = await admin();
+    await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Tan Wei Ming',
+      phone: '+65 9123 4567',
+      email: 'tan@example.com',
+    });
+
+    const result = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      paginationOpts: page,
+    });
+    expect(result.items).toHaveLength(1);
+    const row = result.items[0];
+    expect(row.phoneLast4).toBe('4567');
+    expect(Object.keys(row).sort()).toEqual(
+      [
+        'birthYear',
+        'contactId',
+        'displayName',
+        'hasAccount',
+        'memberId',
+        'phoneLast4',
+        'possibleDuplicate',
+        'stage',
+        'status',
+      ].sort()
+    );
+  });
+
+  test('hides archived contacts by default and restores them', async () => {
+    const { sessionId } = await admin();
+    const created = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Tan Wei Ming',
+    });
+
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: created.memberId,
+    });
+
+    const def = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      paginationOpts: page,
+    });
+    expect(def.items).toHaveLength(0);
+
+    const archived = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      filters: { status: 'archived' },
+      paginationOpts: page,
+    });
+    expect(archived.items.map((item) => item.memberId)).toEqual(['M00001']);
+
+    await t.mutation(api.directory.contacts.unarchiveContact, {
+      sessionId,
+      contact: created.memberId,
+    });
+    const restored = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      paginationOpts: page,
+    });
+    expect(restored.items.map((item) => item.memberId)).toEqual(['M00001']);
+  });
+
+  test('follows the stage order and never lowers on an ended role', async () => {
+    const { sessionId } = await admin();
+    const created = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Tan Wei Ming',
+    });
+    expect(
+      (
+        await t.query(api.directory.contacts.getContactRecord, {
+          sessionId,
+          contact: created.memberId,
+        })
+      )?.stage
+    ).toBe('contact_only');
+
+    const promoted = await t.mutation(api.directory.contacts.promoteContact, {
+      sessionId,
+      contact: created.memberId,
+    });
+    expect(promoted.stage).toBe('commander');
+
+    // A second promotion finds the open commander role and writes nothing.
+    await t.mutation(api.directory.contacts.promoteContact, {
+      sessionId,
+      contact: created.memberId,
+    });
+    const roleAdds = await t.run(async (ctx) => {
+      return ctx.db
+        .query('contactAuditEntries')
+        .withIndex('by_contact_at', (q) => q.eq('contactId', created.contactId))
+        .take(50);
+    });
+    expect(roleAdds.filter((entry) => entry.action === 'role_add')).toHaveLength(1);
+
+    // Ending the role does not lower the stage.
+    await t.run(async (ctx) => {
+      const roles = await ctx.db
+        .query('contactRoles')
+        .withIndex('by_contact_role', (q) => q.eq('contactId', created.contactId))
+        .take(10);
+      for (const role of roles) {
+        await ctx.db.patch('contactRoles', role._id, { endedAt: 1 });
+      }
+    });
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: created.memberId,
+    });
+    expect(record?.stage).toBe('commander');
+  });
+
+  test('writes exactly one audit entry per action, newest first', async () => {
+    const { sessionId, userId } = await admin();
+    const created = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Old Name',
+    });
+    await t.mutation(api.directory.contacts.updateContact, {
+      sessionId,
+      contact: created.memberId,
+      displayName: 'New Name',
+    });
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: created.memberId,
+    });
+    await t.mutation(api.directory.contacts.unarchiveContact, {
+      sessionId,
+      contact: created.memberId,
+    });
+    await t.mutation(api.directory.contacts.promoteContact, {
+      sessionId,
+      contact: created.memberId,
+    });
+
+    const audit = await t.query(api.directory.contacts.listContactAudit, {
+      sessionId,
+      contact: created.memberId,
+      paginationOpts: page,
+    });
+    expect(audit.page.map((entry) => entry.action)).toEqual([
+      'role_add',
+      'unarchive',
+      'archive',
+      'update',
+      'create',
+    ]);
+    for (const entry of audit.page) {
+      expect(entry.actorKind).toBe('user');
+      expect(entry.actorUserId).toBe(userId);
+      expect(entry.at).toBeGreaterThan(0);
+      expect(entry.changes.length).toBeGreaterThan(0);
+    }
+    const update = audit.page.find((entry) => entry.action === 'update');
+    expect(update?.changes).toContainEqual({
+      field: 'displayName',
+      before: 'Old Name',
+      after: 'New Name',
+    });
+  });
+
+  test('exports no Convex function that writes audit rows', async () => {
+    const contactsModule = await import('./contacts');
+    expect(Object.keys(contactsModule).filter((key) => /audit/i.test(key))).toEqual([
+      'listContactAudit',
+    ]);
+
+    const documented = new Set([
+      'createContact',
+      'updateContact',
+      'archiveContact',
+      'unarchiveContact',
+      'promoteContact',
+      'getContactRecord',
+      'listContacts',
+      'listContactAudit',
+    ]);
+    for (const [key, value] of Object.entries(contactsModule)) {
+      if (documented.has(key)) continue;
+      const isConvexFunction =
+        typeof value === 'function' && ('isQuery' in value || 'isMutation' in value);
+      expect(isConvexFunction).toBe(false);
+    }
+
+    const storeModule = await import('./store');
+    for (const value of Object.values(storeModule)) {
+      if (typeof value !== 'function') continue;
+      expect('isQuery' in value || 'isMutation' in value).toBe(false);
+    }
+  });
+
+  test('enforces directory:manage on every function', async () => {
+    const { sessionId } = await loginAs();
+    const common = { sessionId };
+    const calls = [
+      () =>
+        t.mutation(api.directory.contacts.createContact, {
+          ...common,
+          displayName: 'Blocked',
+        }),
+      () =>
+        t.mutation(api.directory.contacts.updateContact, {
+          ...common,
+          contact: 'M00001',
+          displayName: 'Blocked',
+        }),
+      () => t.mutation(api.directory.contacts.archiveContact, { ...common, contact: 'M00001' }),
+      () => t.mutation(api.directory.contacts.unarchiveContact, { ...common, contact: 'M00001' }),
+      () => t.mutation(api.directory.contacts.promoteContact, { ...common, contact: 'M00001' }),
+      () => t.query(api.directory.contacts.getContactRecord, { ...common, contact: 'M00001' }),
+      () => t.query(api.directory.contacts.listContacts, { ...common, paginationOpts: page }),
+      () =>
+        t.query(api.directory.contacts.listContactAudit, {
+          ...common,
+          contact: 'M00001',
+          paginationOpts: page,
+        }),
+    ];
+    for (const call of calls) {
+      await expect(call()).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    }
+
+    const roleAdmin = await loginAs({ roleNames: ['jcep_admin'] });
+    const systemAdmin = await loginAs({ accessLevel: 'system_admin' });
+    for (const leader of [roleAdmin, systemAdmin]) {
+      await expect(
+        t.query(api.directory.contacts.listContacts, {
+          sessionId: leader.sessionId,
+          paginationOpts: page,
+        })
+      ).resolves.toBeDefined();
+      await expect(
+        t.mutation(api.directory.contacts.createContact, {
+          sessionId: leader.sessionId,
+          displayName: 'Allowed Person',
+        })
+      ).resolves.toBeDefined();
+    }
+  });
+
+  test('rejects invalid contact input', async () => {
+    const { sessionId } = await admin();
+    const invalidCreates = [
+      { displayName: '   ' },
+      { displayName: 'a'.repeat(161) },
+      { displayName: 'Valid Name', phone: 'abc' },
+      { displayName: 'Valid Name', email: 'nope' },
+      { displayName: 'Valid Name', birthYear: 1800 },
+    ];
+    for (const input of invalidCreates) {
+      await expect(
+        t.mutation(api.directory.contacts.createContact, { sessionId, ...input })
+      ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+    }
+
+    const created = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Valid Name',
+    });
+    await expect(
+      t.mutation(api.directory.contacts.updateContact, {
+        sessionId,
+        contact: created.memberId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('bounds page size and search results', async () => {
+    const { sessionId } = await admin();
+    await expect(
+      t.query(api.directory.contacts.listContacts, {
+        sessionId,
+        paginationOpts: { numItems: 101, cursor: null },
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      for (let i = 1; i <= 51; i += 1) {
+        await ctx.db.insert('contacts', {
+          memberId: `M${String(i).padStart(5, '0')}`,
+          displayName: 'Shared Name',
+          nameKey: 'shared name',
+          status: 'active',
+          stage: 'contact_only',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    });
+
+    const result = await t.query(api.directory.contacts.listContacts, {
+      sessionId,
+      search: 'Shared',
+      paginationOpts: { numItems: 50, cursor: null },
+    });
+    expect(result.items).toHaveLength(50);
+    expect(result.truncated).toBe(true);
+  });
+});
