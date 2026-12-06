@@ -13,6 +13,12 @@ const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
 });
 
+/** The last four digits of a typed phone number, or null. Never returns the full number. */
+export function phoneLast4(value: string): string | null {
+  const digits = value.replace(/\D/g, '');
+  return digits.length >= 4 ? digits.slice(-4) : null;
+}
+
 /** `6 Dec 2026`. */
 export function formatDate(timestamp: number): string {
   return DATE_FORMAT.format(new Date(timestamp)).replace(/^0/, '');

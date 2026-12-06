@@ -11,6 +11,7 @@ import { CreateContactDialog } from './CreateContactDialog';
 import {
   DirectoryFilterControls,
   DirectoryFiltersPopover,
+  STAGE_OPTIONS,
   countActiveFilters,
   toContactFilters,
 } from './DirectoryFilters';
@@ -23,7 +24,12 @@ import { UnlinkAccountDialog } from './UnlinkAccountDialog';
 import { useAccountLink } from '../hooks/useContactAccounts';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useContactList, useContactRecord, useContactWrites } from '../hooks/useDirectory';
-import { EMPTY_DIRECTORY_FILTERS, type ContactListRow, type DirectoryFilterValues } from '../types';
+import {
+  EMPTY_DIRECTORY_FILTERS,
+  type ContactListRow,
+  type ContactRole,
+  type DirectoryFilterValues,
+} from '../types';
 
 import { useHasPermission, ROTATIONS_MANAGE_PERMISSION } from '@/application/auth';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -47,12 +53,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { formatReviewStatus, formatRotationPeriod } from '@/modules/directory/utils/format';
+import {
+  formatReviewStatus,
+  formatRole,
+  formatRotationPeriod,
+} from '@/modules/directory/utils/format';
 import { useListRotations } from '@/modules/rotations/hooks/useRotations';
-
-('use client');
-
-('use client');
 
 const SEARCH_DEBOUNCE_MS = 250;
 const ANY = '__any__';
@@ -177,7 +183,7 @@ export function DirectoryListPage() {
   const chips = [
     filterValues.role !== '' && {
       key: 'role',
-      label: `Role: ${filterValues.role === 'junior_commander' ? 'Junior Commander' : filterValues.role[0].toUpperCase() + filterValues.role.slice(1)}`,
+      label: `Role: ${formatRole(filterValues.role as ContactRole)}`,
     },
     filterValues.applicationYear !== '' && {
       key: 'applicationYear',
@@ -220,13 +226,7 @@ export function DirectoryListPage() {
               id="inline-stage"
               placeholder="Any stage"
               value={filterValues.stage}
-              options={[
-                { value: 'contact_only', label: 'Contact only' },
-                { value: 'applicant', label: 'Applicant' },
-                { value: 'candidate', label: 'Candidate' },
-                { value: 'junior_commander', label: 'Junior Commander' },
-                { value: 'commander', label: 'Commander' },
-              ]}
+              options={STAGE_OPTIONS}
               onChange={(stage) => setFilterValues((previous) => ({ ...previous, stage }))}
             />
             <InlineSelect

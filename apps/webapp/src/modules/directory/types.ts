@@ -10,7 +10,6 @@ import type {
   ContactStatus,
 } from '@workspace/backend/application/directory/contract';
 import type { ReviewStatus } from '@workspace/backend/application/review/contract';
-import type { BackfillReport } from '@workspace/backend/convex/directory/backfill';
 
 export type { ContactRole, ContactStage, ContactStatus, ReviewStatus };
 
@@ -85,17 +84,5 @@ export interface ContactFormValues {
   asCommander: boolean;
 }
 
-/** Two picker modes ship now; `rotation` arrives with the rotation dialog in P8b. */
-export type ContactPickerMode = 'directory' | 'commander';
-
-/** The counters the backfill page shows, in display order. */
-export const BACKFILL_STAT_FIELDS = [
-  'contactsTotal',
-  'memberIdHighWater',
-  'pendingApplications',
-  'pendingCandidates',
-  'pendingParticipants',
-  'formsMissingJcContact',
-  'formsMissingBuddyContact',
-  'openDuplicateSuggestions',
-] as const satisfies readonly (keyof BackfillReport)[];
+/** Three picker modes. `rotation` excludes contacts already placed on that rotation. */
+export type ContactPickerMode = 'directory' | 'commander' | 'rotation';

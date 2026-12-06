@@ -2,6 +2,8 @@
 
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 
+import { UnlinkAccountDialog } from './UnlinkAccountDialog';
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -79,26 +81,13 @@ export function ContactRecordDialogs({ dismiss, unmerge, unlink }: ContactRecord
         </AlertDialog>
       )}
 
-      <AlertDialog open={unlink.open} onOpenChange={unlink.onOpenChange}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Unlink account?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {`${unlink.accountName ?? 'The person'} keeps their account. Applications, rotations and review forms stay on the contact.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={unlink.isWorking}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={unlink.isWorking}
-              onClick={unlink.onConfirm}
-            >
-              {unlink.isWorking ? 'Unlinking…' : 'Unlink account'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <UnlinkAccountDialog
+        open={unlink.open}
+        onOpenChange={unlink.onOpenChange}
+        accountName={unlink.accountName}
+        isWorking={unlink.isWorking}
+        onConfirm={unlink.onConfirm}
+      />
     </>
   );
 }

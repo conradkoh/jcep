@@ -125,7 +125,11 @@ export function BackfillReportPage() {
             {STATS.map((stat) => {
               const value = report[stat.key];
               const display =
-                stat.key === 'memberIdHighWater' ? formatMemberId(value) : String(value);
+                stat.key === 'memberIdHighWater'
+                  ? value === 0
+                    ? '—'
+                    : formatMemberId(value)
+                  : String(value);
               return (
                 <StatCard
                   key={stat.key}

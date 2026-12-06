@@ -76,7 +76,12 @@ function EditContactPageContent({ memberId }: { memberId: string }) {
     setIsSaving(true);
     try {
       const result = await updateContact({ contact: memberId, ...patch });
-      setDuplicates(result.possibleDuplicates ?? []);
+      const matches = result.possibleDuplicates ?? [];
+      if (matches.length > 0) {
+        setDuplicates(matches);
+        toast.success('Contact updated. Check the possible duplicate below.');
+        return;
+      }
       toast.success('Contact updated');
       router.push(`/app/contacts/${memberId}`);
     } catch {
@@ -104,11 +109,15 @@ function EditContactPageContent({ memberId }: { memberId: string }) {
               <p key={match.memberId} className="flex flex-wrap items-center gap-2">
                 <MemberId memberId={match.memberId} link />
                 <span>{match.reasons.join(', ')}</span>
-                <Link href={`/app/contacts/${match.memberId}`} className="underline">
-                  Open record
-                </Link>
               </p>
             ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => router.push(`/app/contacts/${memberId}`)}
+            >
+              {`Back to ${memberId}`}
+            </Button>
           </AlertDescription>
         </Alert>
       )}
