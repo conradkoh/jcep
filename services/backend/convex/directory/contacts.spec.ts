@@ -671,18 +671,14 @@ describe('contact directory functions', () => {
     });
     const evaluationDate = Date.UTC(2027, 0, 1);
 
-    const createForm = async (
-      contactId: Id<'contacts'>,
-      juniorCommanderName: string
-    ): Promise<Id<'reviewForms'>> => {
+    const createForm = async (contactId: Id<'contacts'>): Promise<Id<'reviewForms'>> => {
       const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
         sessionId,
         rotationYear: 2027,
         rotationNumber: 1,
         buddyUserId: null,
-        buddyName: 'Typed Buddy',
+        buddyContactId: commander.contactId,
         juniorCommanderUserId: null,
-        juniorCommanderName,
         juniorCommanderContactId: contactId,
         ageGroup: 'RK',
         evaluationDate,
@@ -690,8 +686,8 @@ describe('contact directory functions', () => {
       return formId;
     };
 
-    await createForm(first.contactId, 'Not Started Owner');
-    const submittedFormId = await createForm(second.contactId, 'Submitted Owner');
+    await createForm(first.contactId);
+    const submittedFormId = await createForm(second.contactId);
     await t.run((ctx) => ctx.db.patch('reviewForms', submittedFormId, { status: 'submitted' }));
 
     const submitted = await t.query(api.directory.contacts.listContacts, {
@@ -699,14 +695,21 @@ describe('contact directory functions', () => {
       filters: { reviewStatus: 'submitted' },
       paginationOpts: page,
     });
-    expect(submitted.items.map((row) => row.memberId)).toEqual([second.memberId]);
+    // Each form now links a buddy contact, so the status scope contains both roles.
+    expect(submitted.items.map((row) => row.memberId)).toEqual([
+      commander.memberId,
+      second.memberId,
+    ]);
 
     const notStarted = await t.query(api.directory.contacts.listContacts, {
       sessionId,
       filters: { reviewStatus: 'not_started' },
       paginationOpts: page,
     });
-    expect(notStarted.items.map((row) => row.memberId)).toEqual([first.memberId]);
+    expect(notStarted.items.map((row) => row.memberId)).toEqual([
+      first.memberId,
+      commander.memberId,
+    ]);
 
     await t.run((ctx) =>
       ctx.db.patch('reviewForms', submittedFormId, {

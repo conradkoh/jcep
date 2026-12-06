@@ -2,6 +2,7 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { describe, expect, test } from 'vitest';
 
 import { loginAs } from '../test-utils/auth';
+import { insertLegacyReviewForm } from '../test-utils/reviewForms';
 import { t } from '../test.setup';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
@@ -36,10 +37,8 @@ describe('rotations year overview', () => {
       rotationYear: year,
       rotationNumber: 1,
       buddyUserId: userId,
-      buddyName: 'Buddy',
       buddyContactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Year Overview JC',
       ageGroup: 'RK',
       evaluationDate,
       rotationId,
@@ -63,14 +62,13 @@ describe('rotations year overview', () => {
   test('unmatched forms exclude linked forms', async () => {
     const year = 2031;
     const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
-    await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: year,
       rotationNumber: 2,
-      buddyUserId: userId,
       buddyName: 'Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Unmatched JC',
+      buddyUserId: userId,
       ageGroup: 'DR',
       evaluationDate,
       // no rotationParticipantId
@@ -98,23 +96,19 @@ describe('rotations year overview', () => {
       rotationYear: year,
       rotationNumber: 2,
       buddyUserId: null,
-      buddyName: 'Overview Linked Buddy',
       buddyContactId: buddy.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Overview Linked JC',
       juniorCommanderContactId: juniorCommander.contactId,
       ageGroup: 'RK',
       evaluationDate,
     });
-    await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: year,
       rotationNumber: 3,
-      buddyUserId: userId,
       buddyName: 'Legacy Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Legacy JC',
-      ageGroup: 'RK',
+      buddyUserId: userId,
       evaluationDate,
     });
 
@@ -142,15 +136,13 @@ describe('rotations year overview', () => {
   test('linkReviewFormToParticipant rejects duplicate participant form', async () => {
     const year = 2032;
     const { sessionId, userId, participantId, formId } = await seedRotationWithLinkedForm(year);
-    const { formId: secondFormId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const secondFormId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: year,
       rotationNumber: 1,
-      buddyUserId: userId,
       buddyName: 'Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Another JC',
-      ageGroup: 'RK',
+      buddyUserId: userId,
       evaluationDate,
     });
     await expect(
@@ -237,10 +229,8 @@ describe('roster integrity and form links', () => {
       rotationYear: input.year,
       rotationNumber: input.slot,
       buddyUserId: userId,
-      buddyName: 'Buddy',
       buddyContactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: input.name,
       ageGroup: 'RK',
       evaluationDate,
       rotationId: input.rotationId,
@@ -281,14 +271,13 @@ describe('roster integrity and form links', () => {
       participantId,
       name: 'Remove Live',
     });
-    const unrelatedFormId = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const unrelatedFormId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: year,
       rotationNumber: 1,
-      buddyUserId: userId,
       buddyName: 'Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Unrelated',
+      buddyUserId: userId,
       ageGroup: 'RK',
       evaluationDate,
     });
@@ -297,7 +286,7 @@ describe('roster integrity and form links', () => {
 
     const live = await storedForm(liveFormId);
     const archived = await storedForm(archivedFormId);
-    const unrelated = await storedForm(unrelatedFormId.formId);
+    const unrelated = await storedForm(unrelatedFormId);
     expect(live).not.toBeNull();
     expect(live?.rotationParticipantId).toBeUndefined();
     expect(live?.rotationId).toBe(rotationId);
@@ -445,14 +434,13 @@ describe('roster integrity and form links', () => {
       rotationQuarter: 3,
       evaluationDate,
     });
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: year,
       rotationNumber: 3,
-      buddyUserId: userId,
       buddyName: 'Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Rotation Only',
+      buddyUserId: userId,
       ageGroup: 'RK',
       evaluationDate,
       rotationId,
@@ -506,22 +494,19 @@ describe('roster integrity and form links', () => {
 
   test('deleting a rotation succeeds after its only form is deleted', async () => {
     const year = 2049;
-    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
     const { rotationId } = await t.mutation(api.rotations.createRotation, {
       sessionId,
       rotationYear: year,
       rotationQuarter: 2,
       evaluationDate,
     });
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: year,
       rotationNumber: 2,
-      buddyUserId: null,
       buddyName: 'Delete Guard Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Delete Guard Junior',
-      ageGroup: 'RK',
       evaluationDate,
       rotationId,
     });
@@ -994,10 +979,8 @@ describe('rotation contact placement', () => {
       rotationYear: 2072,
       rotationNumber: 1,
       buddyUserId: userId,
-      buddyName: 'Roster Buddy',
       buddyContactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Application Placement',
       ageGroup: 'RK',
       evaluationDate,
       rotationId,
@@ -1106,10 +1089,8 @@ describe('rotation contact placement', () => {
       rotationYear: 2063,
       rotationNumber: 1,
       buddyUserId: userId,
-      buddyName: 'Buddy',
       buddyContactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Remove Contact',
       ageGroup: 'RK',
       evaluationDate,
       rotationId,
@@ -1388,7 +1369,7 @@ describe('review form to participant link', () => {
 
   test('links the participant contact as the junior commander and leaves the queue', async () => {
     const year = 2098;
-    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
     const applicationId = await submitApplicant('Link Junior');
     const { rotationId } = await t.mutation(api.rotations.createRotation, {
       sessionId,
@@ -1407,16 +1388,13 @@ describe('review form to participant link', () => {
     const participantContactId = participant.contactId;
     const buddyContactId = await createCommander(sessionId, 'Link Buddy');
 
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: year,
       rotationNumber: 3,
-      buddyUserId: null,
       buddyName: 'Link Buddy',
-      buddyContactId,
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Link Junior',
-      ageGroup: 'RK',
+      buddyContactId,
       evaluationDate,
     });
     expect((await storedForm(formId))?.juniorCommanderContactId).toBeUndefined();

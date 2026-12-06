@@ -146,10 +146,8 @@ describe('reviews:manage — createReviewForm', () => {
         rotationYear: year,
         rotationNumber: 1,
         buddyUserId: null,
-        buddyName: 'Permission Buddy',
         buddyContactId,
         juniorCommanderUserId: null,
-        juniorCommanderName: 'Permission Junior',
         ageGroup: 'RK',
         evaluationDate,
         rotationParticipantId: participantId,
@@ -166,10 +164,8 @@ describe('reviews:manage — createReviewForm', () => {
       rotationYear: year,
       rotationNumber: 1,
       buddyUserId: null,
-      buddyName: 'Permission Buddy',
       buddyContactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Permission Junior',
       ageGroup: 'RK',
       evaluationDate,
       rotationParticipantId: participantId,
@@ -177,18 +173,56 @@ describe('reviews:manage — createReviewForm', () => {
     expect(result.formId).toBeTruthy();
   });
 
-  test('still allows a plain user to create a form with no participant', async () => {
+  test('denies a plain user on the self-service path', async () => {
+    const year = 2096;
+    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const buddy = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession,
+      displayName: 'Self Service Buddy',
+      asCommander: true,
+    });
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession,
+      displayName: 'Self Service Junior',
+    });
     const { sessionId } = await loginAs({});
+    await expect(
+      t.mutation(api.reviewForms.createReviewForm, {
+        sessionId,
+        rotationYear: year,
+        rotationNumber: 2,
+        buddyUserId: null,
+        buddyContactId: buddy.contactId,
+        juniorCommanderUserId: null,
+        juniorCommanderContactId: juniorCommander.contactId,
+        ageGroup: 'RK',
+        evaluationDate: Date.UTC(year, 0, 1),
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+  });
+
+  test('allows jcep_admin on the self-service path', async () => {
+    const year = 2097;
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const buddy = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Self Service Buddy',
+      asCommander: true,
+    });
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Self Service Junior',
+    });
     const result = await t.mutation(api.reviewForms.createReviewForm, {
       sessionId,
-      rotationYear: 2094,
+      rotationYear: year,
       rotationNumber: 2,
       buddyUserId: null,
-      buddyName: 'Self Service Buddy',
+      buddyContactId: buddy.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Self Service Junior',
+      juniorCommanderContactId: juniorCommander.contactId,
       ageGroup: 'RK',
-      evaluationDate: Date.UTC(2094, 0, 1),
+      evaluationDate: Date.UTC(year, 0, 1),
     });
     expect(result.formId).toBeTruthy();
   });

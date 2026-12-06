@@ -759,16 +759,14 @@ type CreateFormFields = Pick<
   | 'rotationYear'
   | 'rotationNumber'
   | 'buddyUserId'
-  | 'buddyName'
   | 'juniorCommanderUserId'
-  | 'juniorCommanderName'
   | 'ageGroup'
   | 'evaluationDate'
   | 'rotationId'
   | 'rotationParticipantId'
 > & {
   juniorCommanderContactId?: Id<'contacts'>;
-  buddyContactId?: Id<'contacts'>;
+  buddyContactId: Id<'contacts'>;
 };
 
 /**
@@ -797,11 +795,10 @@ async function generateUniqueAccessTokens(
 }
 
 /**
- * Resolve the contact links a new form stores.
- *
- * A rotation participant supplies the Junior Commander contact and requires a commander buddy.
- * A self-service form may link either side. The buddy display name becomes the contact snapshot.
- * This is the only place that writes the link rules for creation.
+ * Resolve the two person links for a new form and snapshot their directory names.
+ * A rotation participant supplies the Junior Commander contact. Every form needs a commander
+ * buddy contact. This is the only place that writes the creation link rules, so no creation
+ * path can record a typed name as the person link.
  */
 // fallow-ignore-next-line complexity
 async function resolveFormContacts(
@@ -809,12 +806,12 @@ async function resolveFormContacts(
   fields: CreateFormFields,
   createdBy: Id<'users'>
 ): Promise<{
-  juniorCommanderContactId?: Id<'contacts'>;
-  buddyContactId?: Id<'contacts'>;
+  juniorCommanderContactId: Id<'contacts'>;
+  buddyContactId: Id<'contacts'>;
   buddyName: string;
+  juniorCommanderName: string;
 }> {
   let juniorCommanderContactId: Id<'contacts'> | undefined;
-  let buddyName = fields.buddyName;
 
   if (fields.rotationParticipantId) {
     const participant = await ctx.db.get('rotationParticipants', fields.rotationParticipantId);
@@ -842,10 +839,10 @@ async function resolveFormContacts(
     ) {
       throw invalidReferenceInput('Junior Commander contact does not match the participant');
     }
-    if (fields.buddyContactId === undefined) {
-      throw invalidReferenceInput('Buddy contact is required');
+  } else {
+    if (fields.juniorCommanderContactId === undefined) {
+      throw invalidReferenceInput('Junior Commander contact is required');
     }
-  } else if (fields.juniorCommanderContactId !== undefined) {
     const juniorCommander = await ctx.db.get('contacts', fields.juniorCommanderContactId);
     if (!juniorCommander || juniorCommander.status !== 'active') {
       throw invalidReferenceInput('Junior Commander contact is not active');
@@ -853,18 +850,21 @@ async function resolveFormContacts(
     juniorCommanderContactId = juniorCommander._id;
   }
 
-  if (fields.buddyContactId !== undefined) {
-    const buddy = await ctx.db.get('contacts', fields.buddyContactId);
-    if (!buddy || buddy.status !== 'active' || buddy.stage !== 'commander') {
-      throw invalidReferenceInput('Buddy must be a commander contact');
-    }
-    buddyName = buddy.displayName;
+  const juniorCommander = await ctx.db.get('contacts', juniorCommanderContactId);
+  if (!juniorCommander) {
+    throw invalidReferenceInput('Junior Commander contact not found');
+  }
+
+  const buddy = await ctx.db.get('contacts', fields.buddyContactId);
+  if (!buddy || buddy.status !== 'active' || buddy.stage !== 'commander') {
+    throw invalidReferenceInput('Buddy must be a commander contact');
   }
 
   return {
-    ...(juniorCommanderContactId === undefined ? {} : { juniorCommanderContactId }),
-    ...(fields.buddyContactId === undefined ? {} : { buddyContactId: fields.buddyContactId }),
-    buddyName,
+    juniorCommanderContactId,
+    buddyContactId: buddy._id,
+    buddyName: buddy.displayName,
+    juniorCommanderName: juniorCommander.displayName,
   };
 }
 
@@ -935,11 +935,9 @@ export async function insertReviewForm(
     buddyUserId: fields.buddyUserId,
     buddyName: contacts.buddyName,
     juniorCommanderUserId: fields.juniorCommanderUserId,
-    juniorCommanderName: fields.juniorCommanderName,
-    ...(contacts.juniorCommanderContactId === undefined
-      ? {}
-      : { juniorCommanderContactId: contacts.juniorCommanderContactId }),
-    ...(contacts.buddyContactId === undefined ? {} : { buddyContactId: contacts.buddyContactId }),
+    juniorCommanderName: contacts.juniorCommanderName,
+    juniorCommanderContactId: contacts.juniorCommanderContactId,
+    buddyContactId: contacts.buddyContactId,
     ageGroup: fields.ageGroup,
     evaluationDate: fields.evaluationDate,
     rotationId: resolvedRotationId,
@@ -964,10 +962,8 @@ export const createReviewForm = mutation({
     rotationYear: v.number(),
     rotationNumber: v.number(), // 1-4
     buddyUserId: v.union(v.id('users'), v.null()),
-    buddyName: v.optional(v.string()),
-    buddyContactId: v.optional(v.id('contacts')),
+    buddyContactId: v.id('contacts'),
     juniorCommanderUserId: v.union(v.id('users'), v.null()),
-    juniorCommanderName: v.string(),
     juniorCommanderContactId: v.optional(v.id('contacts')),
     ageGroup: ageGroupValidator,
     evaluationDate: v.number(),
@@ -980,42 +976,8 @@ export const createReviewForm = mutation({
     if (!user) {
       throw new Error('Not authenticated');
     }
-
-    // A participant-linked form writes roster rows, contacts and audit entries. Gate that path.
-    // A form with no participant stays the self-service path; its product question is still open
-    // in docs/application/review-form-link-access.md.
-    if (args.rotationParticipantId !== undefined) {
-      requireAuthenticatedPermission(user, REVIEWS_MANAGE_PERMISSION);
-    }
-
-    if (args.buddyName === undefined && args.buddyContactId === undefined) {
-      throw invalidReferenceInput('Buddy name or contact is required');
-    }
-
-    let juniorCommanderContactId = args.juniorCommanderContactId;
-    let buddyContactId = args.buddyContactId;
-    let buddyName = args.buddyName;
-
-    // Self-service forms link the caller's own contact when it fits the requested role.
-    if (args.rotationParticipantId === undefined) {
-      const own = await getContactForUser(ctx, user._id);
-      if (own?.status === 'active') {
-        if (juniorCommanderContactId === undefined && args.juniorCommanderUserId === user._id) {
-          juniorCommanderContactId = own._id;
-        }
-        if (
-          buddyContactId === undefined &&
-          args.buddyUserId === user._id &&
-          own.stage === 'commander'
-        ) {
-          buddyContactId = own._id;
-        }
-      }
-    }
-
-    if (buddyContactId === undefined && args.rotationParticipantId === undefined) {
-      buddyName = requireNonblankName(buddyName ?? '', 'Buddy name');
-    }
+    // Form creation is an admin task (R20). No path creates a form without reviews:manage.
+    requireAuthenticatedPermission(user, REVIEWS_MANAGE_PERMISSION);
 
     const formId = await insertReviewForm(
       ctx,
@@ -1023,11 +985,9 @@ export const createReviewForm = mutation({
         rotationYear: args.rotationYear,
         rotationNumber: args.rotationNumber,
         buddyUserId: args.buddyUserId,
-        buddyName: buddyName ?? '',
+        buddyContactId: args.buddyContactId,
         juniorCommanderUserId: args.juniorCommanderUserId,
-        juniorCommanderName: args.juniorCommanderName,
-        juniorCommanderContactId,
-        buddyContactId,
+        juniorCommanderContactId: args.juniorCommanderContactId,
         ageGroup: args.ageGroup,
         evaluationDate: args.evaluationDate,
         rotationId: args.rotationId,
@@ -1956,10 +1916,8 @@ export const createForOperator = mutation({
         rotationYear: rotation.rotationYear,
         rotationNumber: rotation.rotationQuarter,
         buddyUserId: null,
-        buddyName: buddy.displayName,
         buddyContactId: buddy._id,
         juniorCommanderUserId: null,
-        juniorCommanderName: participant.fullName,
         ageGroup: participant.ageGroup,
         evaluationDate: rotation.evaluationDate,
         rotationId: rotation._id,

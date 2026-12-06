@@ -2,6 +2,7 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { loginAs } from '../test-utils/auth';
+import { insertLegacyReviewForm } from '../test-utils/reviewForms';
 import { t } from '../test.setup';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
@@ -152,10 +153,8 @@ describe('review form contact links', () => {
       rotationYear: 2080,
       rotationNumber: 1,
       buddyUserId: null,
-      buddyName: 'Typed Buddy',
       buddyContactId: commander.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Rotation Junior',
       ageGroup: 'RK',
       evaluationDate,
       rotationId,
@@ -168,7 +167,7 @@ describe('review form contact links', () => {
     expect(form?.buddyName).toBe('Commander Snapshot');
   });
 
-  test('participant form with a free-text buddy and no buddy contact is INVALID_INPUT', async () => {
+  test('participant form without a buddy contact is INVALID_INPUT', async () => {
     const evaluationDate = Date.UTC(2081, 0, 1);
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
     const { rotationId, participantId } = await seedParticipant(sessionId, {
@@ -178,6 +177,10 @@ describe('review form contact links', () => {
       ageGroup: 'RK',
       evaluationDate,
     });
+    const nonCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Free Text Buddy',
+    });
 
     await expect(
       t.mutation(api.reviewForms.createReviewForm, {
@@ -185,9 +188,8 @@ describe('review form contact links', () => {
         rotationYear: 2081,
         rotationNumber: 1,
         buddyUserId: null,
-        buddyName: 'Free Text Buddy',
+        buddyContactId: nonCommander.contactId,
         juniorCommanderUserId: null,
-        juniorCommanderName: 'Free Text Junior',
         ageGroup: 'RK',
         evaluationDate,
         rotationId,
@@ -217,10 +219,8 @@ describe('review form contact links', () => {
         rotationYear: 2082,
         rotationNumber: 1,
         buddyUserId: null,
-        buddyName: 'Plain Contact',
         buddyContactId: nonCommander.contactId,
         juniorCommanderUserId: null,
-        juniorCommanderName: 'Not Commander Junior',
         ageGroup: 'RK',
         evaluationDate,
         rotationId,
@@ -256,10 +256,8 @@ describe('review form contact links', () => {
       rotationYear: 2083,
       rotationNumber: 1,
       buddyUserId: null,
-      buddyName: 'Linked JC Buddy',
       buddyContactId: commander.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Linked Junior',
       ageGroup: 'RK',
       evaluationDate,
       rotationId,
@@ -307,6 +305,10 @@ describe('review form contact links', () => {
   test('linked buddy account sees the form in getReviewFormsByBuddy and can edit buddy section', async () => {
     const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
     const commander = await createCommander(adminSession, 'Linked Buddy');
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId: adminSession,
+      displayName: 'Junior List Junior',
+    });
     const { sessionId: buddySession, userId: buddyUserId } = await loginAs({});
     await t.run((ctx) => ctx.db.patch('contacts', commander.contactId, { userId: buddyUserId }));
 
@@ -315,10 +317,9 @@ describe('review form contact links', () => {
       rotationYear: 2084,
       rotationNumber: 2,
       buddyUserId: null,
-      buddyName: 'Typed Name Is Ignored',
       buddyContactId: commander.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Buddy List Junior',
+      juniorCommanderContactId: juniorCommander.contactId,
       ageGroup: 'DR',
       evaluationDate: Date.UTC(2084, 0, 1),
     });
@@ -338,14 +339,12 @@ describe('review form contact links', () => {
   });
 
   test('signed-in user with no contact link and no user-ID match is refused', async () => {
-    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId: adminSession,
+    const { userId: adminUserId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: adminUserId,
       rotationYear: 2085,
       rotationNumber: 1,
-      buddyUserId: null,
       buddyName: 'Unlinked Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Unlinked Junior',
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2085, 0, 1),
@@ -369,14 +368,19 @@ describe('review form contact links', () => {
 
   test('token read keeps its shape', async () => {
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const buddy = await createCommander(sessionId, 'Token Buddy');
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Token Junior',
+    });
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
       sessionId,
       rotationYear: 2086,
       rotationNumber: 3,
       buddyUserId: null,
-      buddyName: 'Token Buddy',
+      buddyContactId: buddy.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Token Junior',
+      juniorCommanderContactId: juniorCommander.contactId,
       ageGroup: 'AR',
       evaluationDate: Date.UTC(2086, 0, 1),
     });
@@ -386,8 +390,11 @@ describe('review form contact links', () => {
     const result = await t.query(api.reviewForms.getReviewFormByToken, {
       accessToken: stored.buddyAccessToken,
     });
+    const expectedForm = { ...stored, jcReflection: null, jcFeedback: null };
+    delete expectedForm.buddyContactId;
+    delete expectedForm.juniorCommanderContactId;
     expect(result).toEqual({
-      form: { ...stored, jcReflection: null, jcFeedback: null },
+      form: expectedForm,
       accessLevel: 'buddy',
     });
     expect(Object.keys(result ?? {}).sort()).toEqual(['accessLevel', 'form']);
@@ -410,10 +417,8 @@ describe('review form contact links', () => {
       rotationYear: 2093,
       rotationNumber: 1,
       buddyUserId: null,
-      buddyName: 'Token Shape Buddy',
       buddyContactId: buddy.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Token Shape Junior',
       ageGroup: 'RK',
       evaluationDate,
       rotationParticipantId: participantId,
@@ -463,14 +468,12 @@ describe('review form contact links', () => {
   });
 
   test('queue lists unlinked forms with exact-name suggestions and writes nothing', async () => {
-    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: 2087,
       rotationNumber: 1,
-      buddyUserId: null,
       buddyName: 'Queue Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Queue Junior',
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2087, 0, 1),
@@ -513,7 +516,7 @@ describe('review form contact links', () => {
   });
 
   test('queue items carry the member IDs of both linked roles', async () => {
-    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
     const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
       sessionId,
       displayName: 'Member Queue JC',
@@ -521,28 +524,22 @@ describe('review form contact links', () => {
     const buddy = await createCommander(sessionId, 'Member Queue Buddy');
 
     // The queue holds forms missing at least one link, so each projection gets its own item.
-    const { formId: jcFormId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const jcFormId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: 2091,
       rotationNumber: 1,
-      buddyUserId: null,
-      buddyName: 'Recorded Member Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Recorded Member JC',
+      buddyName: 'Recorded Member Buddy',
       juniorCommanderContactId: juniorCommander.contactId,
-      ageGroup: 'RK',
       evaluationDate: Date.UTC(2091, 0, 1),
     });
-    const { formId: buddyFormId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const buddyFormId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: 2091,
       rotationNumber: 2,
-      buddyUserId: null,
+      juniorCommanderName: 'Another Member JC',
       buddyName: 'Member Queue Buddy',
       buddyContactId: buddy.contactId,
-      juniorCommanderUserId: null,
-      juniorCommanderName: 'Another Member JC',
-      ageGroup: 'RK',
       evaluationDate: Date.UTC(2091, 0, 2),
     });
 
@@ -588,10 +585,8 @@ describe('review form contact links', () => {
       rotationYear: 2092,
       rotationNumber: 1,
       buddyUserId: null,
-      buddyName: 'Rotation List Buddy',
       buddyContactId: buddy.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Rotation List JC',
       juniorCommanderContactId: juniorCommander.contactId,
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2092, 0, 1),
@@ -611,14 +606,12 @@ describe('review form contact links', () => {
   });
 
   test('linkReviewFormContact links, audits, and refuses a stale expectedContactId with CONFLICT', async () => {
-    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: 2088,
       rotationNumber: 2,
-      buddyUserId: null,
       buddyName: 'Link Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Link Junior',
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2088, 0, 1),
@@ -658,14 +651,12 @@ describe('review form contact links', () => {
   });
 
   test('buddy link refuses a non-commander', async () => {
-    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
       rotationYear: 2089,
       rotationNumber: 3,
-      buddyUserId: null,
       buddyName: 'Role Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Role Junior',
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2089, 0, 1),
@@ -687,14 +678,12 @@ describe('review form contact links', () => {
   });
 
   test('non-directory manager is FORBIDDEN on the queue and link', async () => {
-    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId: adminSession,
+    const { userId: adminUserId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: adminUserId,
       rotationYear: 2090,
       rotationNumber: 1,
-      buddyUserId: null,
       buddyName: 'Denied Queue Buddy',
-      juniorCommanderUserId: null,
       juniorCommanderName: 'Denied Queue Junior',
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2090, 0, 1),
@@ -717,7 +706,9 @@ describe('review form contact links', () => {
 
   test('list rows carry junior and buddy member IDs', async () => {
     const evaluationDate = Date.UTC(2091, 0, 1);
-    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { sessionId: adminSession, userId: adminUserId } = await loginAs({
+      roleNames: ['jcep_admin'],
+    });
     const { rotationId, participantId } = await seedParticipant(adminSession, {
       year: 2091,
       slot: 1,
@@ -736,10 +727,8 @@ describe('review form contact links', () => {
       rotationYear: 2091,
       rotationNumber: 1,
       buddyUserId: null,
-      buddyName: 'Member ID Buddy',
       buddyContactId: commander.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderName: 'Member ID Junior',
       ageGroup: 'RK',
       evaluationDate,
       rotationId,
@@ -777,15 +766,13 @@ describe('review form contact links', () => {
     expect(userRow?.buddyMemberId).toBe(commander.memberId);
 
     const { sessionId: legacySession, userId: legacyUserId } = await loginAs({});
-    const { formId: legacyFormId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId: adminSession,
+    const legacyFormId = await insertLegacyReviewForm({
+      createdBy: adminUserId,
       rotationYear: 2091,
       rotationNumber: 2,
-      buddyUserId: null,
       buddyName: 'Typed Legacy Buddy',
       juniorCommanderUserId: legacyUserId,
       juniorCommanderName: 'Typed Legacy Junior',
-      ageGroup: 'RK',
       evaluationDate,
     });
     const legacy = await t.query(api.reviewForms.getReviewFormsByUser, {
@@ -796,5 +783,54 @@ describe('review form contact links', () => {
     expect(legacyRow).toBeDefined();
     expect(legacyRow?.juniorCommanderMemberId).toBeNull();
     expect(legacyRow?.buddyMemberId).toBeNull();
+  });
+
+  test('self-service form without a buddy contact is INVALID_INPUT', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'No Buddy Junior',
+    });
+
+    await expect(
+      t.mutation(api.reviewForms.createReviewForm, {
+        sessionId,
+        rotationYear: 2088,
+        rotationNumber: 1,
+        buddyUserId: null,
+        buddyContactId: juniorCommander.contactId,
+        juniorCommanderUserId: null,
+        juniorCommanderContactId: juniorCommander.contactId,
+        ageGroup: 'RK',
+        evaluationDate: Date.UTC(2088, 0, 1),
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
+  test('self-service form stores both contact links and snapshots the directory names', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const buddy = await createCommander(sessionId, 'Snapshot Buddy');
+    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Snapshot Junior',
+    });
+
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2088,
+      rotationNumber: 2,
+      buddyUserId: null,
+      buddyContactId: buddy.contactId,
+      juniorCommanderUserId: null,
+      juniorCommanderContactId: juniorCommander.contactId,
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2088, 0, 2),
+    });
+
+    const form = await storedForm(formId);
+    expect(form?.buddyContactId).toBe(buddy.contactId);
+    expect(form?.juniorCommanderContactId).toBe(juniorCommander.contactId);
+    expect(form?.buddyName).toBe('Snapshot Buddy');
+    expect(form?.juniorCommanderName).toBe('Snapshot Junior');
   });
 });

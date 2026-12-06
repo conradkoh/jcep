@@ -37,14 +37,24 @@ test.describe('Age-group labels come from the reference table', () => {
       const juniorCommanderName = `E2E Label JC ${stamp}`;
       const buddyName = `E2E Label Buddy ${stamp}`;
 
+      const juniorCommander = await client.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: juniorCommanderName,
+      });
+      const buddy = await client.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: buddyName,
+        asCommander: true,
+      });
+
       const { formId } = await client.mutation(api.reviewForms.createReviewForm, {
         sessionId,
         rotationYear: new Date().getFullYear(),
         rotationNumber: 1,
         buddyUserId: null,
-        buddyName,
+        buddyContactId: buddy.contactId,
         juniorCommanderUserId: null,
-        juniorCommanderName,
+        juniorCommanderContactId: juniorCommander.contactId,
         ageGroup: 'RK',
         evaluationDate: Date.now(),
       });
