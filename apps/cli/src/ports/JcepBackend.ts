@@ -92,7 +92,7 @@ export type ReviewFormStatus = 'not_started' | 'in_progress' | 'complete' | 'sub
 /** One roster row of a rotation. Application and participant ids are plain strings. */
 export interface RotationParticipantRow {
   id: string;
-  applicationId: string;
+  applicationId: string | null;
   fullName: string;
   ageGroup: AgeGroup;
 }

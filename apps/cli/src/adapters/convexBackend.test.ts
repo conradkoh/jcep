@@ -560,6 +560,15 @@ describe('createConvexBackend: operator roster and review forms', () => {
     ]);
   });
 
+  it('listRotationParticipants keeps a contact-only row application id null', async () => {
+    const { backend } = recording(() =>
+      success([{ id: 'part-2', applicationId: null, fullName: 'Bo Tan', ageGroup: 'DR' }])
+    );
+    expect(await backend.listRotationParticipants('sess', 'rot-1')).toEqual([
+      { id: 'part-2', applicationId: null, fullName: 'Bo Tan', ageGroup: 'DR' },
+    ]);
+  });
+
   it.each([
     [
       'addRotationParticipant',

@@ -255,7 +255,12 @@ function rosterLines(rows: readonly RotationParticipantRow[]): string[] {
   return tableLines(
     ROSTER_HEADINGS,
     ROSTER_WIDTHS,
-    rows.map((row) => [sanitizeInline(row.fullName), row.ageGroup, row.id, row.applicationId])
+    rows.map((row) => [
+      sanitizeInline(row.fullName),
+      row.ageGroup,
+      row.id,
+      row.applicationId ?? '-',
+    ])
   );
 }
 

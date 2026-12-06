@@ -615,16 +615,31 @@ describe('roster integrity and form links', () => {
       id: rotationId,
     });
 
+    const alphaContact = await t.run(async (ctx) => {
+      const application = await ctx.db.get('jcepApplications', applicationA);
+      return application?.contactId ? await ctx.db.get('contacts', application.contactId) : null;
+    });
+    const betaContact = await t.run(async (ctx) => {
+      const application = await ctx.db.get('jcepApplications', applicationB);
+      return application?.contactId ? await ctx.db.get('contacts', application.contactId) : null;
+    });
+    expect(alphaContact).not.toBeNull();
+    expect(betaContact).not.toBeNull();
+
     expect(rows).toEqual([
       {
         id: alpha.participantId,
         applicationId: applicationA,
+        contactId: alphaContact?._id,
+        memberId: alphaContact?.memberId,
         fullName: 'Roster Alpha',
         ageGroup: 'AR',
       },
       {
         id: beta.participantId,
         applicationId: applicationB,
+        contactId: betaContact?._id,
+        memberId: betaContact?.memberId,
         fullName: 'Roster Beta',
         ageGroup: 'DR',
       },
@@ -638,5 +653,419 @@ describe('roster integrity and form links', () => {
       id: 'not-a-rotation-id',
     });
     expect(rows).toBeNull();
+  });
+});
+
+describe('rotation contact placement', () => {
+  // Continuous applications are created at `Date.now()`, so the roster cutoff must include them.
+  const evaluationDate = Date.now();
+
+  /** Read every history row for one contact. Fixture reads only. */
+  async function historyFor(contactId: Id<'contacts'>) {
+    return t.run((ctx) =>
+      ctx.db
+        .query('contactRotationHistory')
+        .withIndex('by_contact_started', (q) => q.eq('contactId', contactId))
+        .take(20)
+    );
+  }
+
+  /** The contact created for an application placement. Fixture read only. */
+  async function contactForApplication(applicationId: Id<'jcepApplications'>) {
+    return t.run(async (ctx) => {
+      const application = await ctx.db.get('jcepApplications', applicationId);
+      if (!application?.contactId) throw new Error('application has no contact');
+      const contact = await ctx.db.get('contacts', application.contactId);
+      if (!contact) throw new Error('contact missing');
+      return contact;
+    });
+  }
+
+  async function makeRotation(sessionId: SessionId, year: number, quarter: number) {
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: year,
+      rotationQuarter: quarter,
+      evaluationDate,
+    });
+    return rotationId;
+  }
+
+  async function addContact(
+    sessionId: SessionId,
+    rotationId: Id<'rotations'>,
+    contact: string,
+    ageGroup: 'RK' | 'DR' | 'AR' | 'ER' = 'RK'
+  ) {
+    return await t.mutation(api.rotations.addContactToRotation, {
+      sessionId,
+      rotationId,
+      contact,
+      ageGroup,
+    });
+  }
+
+  test('places a contact with no application on a rotation', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2060, 1);
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Contact Only One',
+    });
+
+    const { participantId } = await addContact(sessionId, rotationId, contact.memberId, 'DR');
+
+    const roster = await t.query(api.rotations.getRotationRoster, { sessionId, rotationId });
+    expect(roster?.contactOnlyParticipants).toEqual([
+      {
+        participantId,
+        contactId: contact.contactId,
+        memberId: contact.memberId,
+        fullName: 'Contact Only One',
+        ageGroup: 'DR',
+      },
+    ]);
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(record?.stage).toBe('junior_commander');
+    expect(
+      record?.roles.some((role) => role.role === 'junior_commander' && role.endedAt === null)
+    ).toBe(true);
+
+    const history = await historyFor(contact.contactId);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      participantId,
+      rotationId,
+      rotationYear: 2060,
+      rotationSlot: 1,
+      ageGroup: 'DR',
+    });
+    expect(history[0].endedAt).toBeUndefined();
+  });
+
+  test('raises a candidate to junior_commander and keeps a commander', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const candidate = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Candidate Rise',
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert('contactRoles', {
+        contactId: candidate.contactId,
+        role: 'candidate',
+        startedAt: 1,
+        source: 'application',
+      });
+      await ctx.db.patch('contacts', candidate.contactId, { stage: 'candidate' });
+    });
+    const candidateRotation = await makeRotation(sessionId, 2061, 1);
+    await addContact(sessionId, candidateRotation, candidate.memberId);
+    const candidateRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: candidate.memberId,
+    });
+    expect(candidateRecord?.stage).toBe('junior_commander');
+
+    const commander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Commander Stays',
+      asCommander: true,
+    });
+    const commanderRotation = await makeRotation(sessionId, 2061, 2);
+    await addContact(sessionId, commanderRotation, commander.memberId);
+    const commanderRecord = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: commander.memberId,
+    });
+    expect(commanderRecord?.stage).toBe('commander');
+  });
+
+  test('refuses duplicate, archived, wrong-application and unknown-rotation placements', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2062, 1);
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Conflict Contact',
+    });
+    await addContact(sessionId, rotationId, contact.memberId);
+
+    await expect(addContact(sessionId, rotationId, contact.memberId)).rejects.toMatchObject({
+      data: { code: 'CONFLICT' },
+    });
+
+    const archived = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Archived Contact',
+    });
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: archived.memberId,
+    });
+    await expect(addContact(sessionId, rotationId, archived.memberId)).rejects.toMatchObject({
+      data: { code: 'INVALID_INPUT' },
+    });
+
+    const outsider = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Wrong App Contact',
+    });
+    const applicationId = await submitApplicant('Belongs Elsewhere');
+    await expect(
+      t.mutation(api.rotations.addContactToRotation, {
+        sessionId,
+        rotationId,
+        contact: outsider.memberId,
+        ageGroup: 'RK',
+        applicationId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+
+    const gone = await makeRotation(sessionId, 2062, 2);
+    await t.run((ctx) => ctx.db.delete('rotations', gone));
+    await expect(addContact(sessionId, gone, contact.memberId)).rejects.toMatchObject({
+      data: { code: 'NOT_FOUND' },
+    });
+  });
+
+  test('removal keeps history and clears the form participant link', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2063, 1);
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Remove Contact',
+    });
+    const { participantId } = await addContact(sessionId, rotationId, contact.memberId);
+    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2063,
+      rotationNumber: 1,
+      buddyUserId: userId,
+      buddyName: 'Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Remove Contact',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationId,
+      rotationParticipantId: participantId,
+    });
+
+    await t.mutation(api.rotations.removeParticipant, { sessionId, participantId });
+
+    const roster = await t.query(api.rotations.getRotationRoster, { sessionId, rotationId });
+    expect(roster?.contactOnlyParticipants).toEqual([]);
+
+    const history = await historyFor(contact.contactId);
+    expect(history).toHaveLength(1);
+    expect(history[0].endedAt).toBeGreaterThan(0);
+    expect(history[0].endReason).toBe('removed');
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(record?.rotations).toHaveLength(1);
+    expect(record?.rotations[0].endedAt).not.toBeNull();
+    expect(record?.rotations[0].rotationExists).toBe(true);
+
+    const form = await storedForm(formId);
+    expect(form).not.toBeNull();
+    expect(form?.rotationParticipantId).toBeUndefined();
+  });
+
+  test('moving an applicant ends the old history row and opens a new one', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const from = await makeRotation(sessionId, 2064, 1);
+    const to = await makeRotation(sessionId, 2064, 2);
+    const applicationId = await submitApplicant('Move History');
+    await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId: from,
+      applicationId,
+      ageGroup: 'RK',
+    });
+    const contact = await contactForApplication(applicationId);
+
+    await t.mutation(api.rotations.setApplicantAssignment, {
+      sessionId,
+      applicationId,
+      rotationId: to,
+    });
+
+    const history = await historyFor(contact._id);
+    expect(history).toHaveLength(2);
+    const old = history.find((row) => row.rotationId === from);
+    const fresh = history.find((row) => row.rotationId === to);
+    expect(old?.endReason).toBe('moved');
+    expect(old?.endedAt).toBeGreaterThan(0);
+    expect(fresh?.endedAt).toBeUndefined();
+  });
+
+  test('an age group change updates the open history row', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2065, 1);
+    const applicationId = await submitApplicant('Age History');
+    await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId,
+      applicationId,
+      ageGroup: 'RK',
+    });
+    const contact = await contactForApplication(applicationId);
+
+    await t.mutation(api.rotations.setRotationParticipantAgeGroup, {
+      sessionId,
+      rotationId,
+      applicationId,
+      ageGroup: 'AR',
+    });
+
+    const history = await historyFor(contact._id);
+    expect(history).toHaveLength(1);
+    expect(history[0].ageGroup).toBe('AR');
+  });
+
+  test('roster and overview rows carry contact id and member id', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2066, 1);
+    const applicationId = await submitApplicant('Projected Person');
+    const { participantId } = await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId,
+      applicationId,
+      ageGroup: 'RK',
+    });
+    const contact = await contactForApplication(applicationId);
+
+    const roster = await t.query(api.rotations.getRotationRoster, { sessionId, rotationId });
+    const rosterRow = roster?.applicants.find((row) => row.applicationId === applicationId);
+    expect(rosterRow?.contactId).toBe(contact._id);
+    expect(rosterRow?.memberId).toBe(contact.memberId);
+
+    const overview = await t.query(api.rotations.getRotationYearOverview, {
+      sessionId,
+      year: 2066,
+    });
+    const column = overview.rotations.find((entry) => entry.rotation._id === rotationId);
+    const overviewRow = column?.participants.find((row) => row.participantId === participantId);
+    expect(overviewRow?.contactId).toBe(contact._id);
+    expect(overviewRow?.memberId).toBe(contact.memberId);
+  });
+
+  test('operator rows mark a contact-only placement with a null application id', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2067, 1);
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Operator Contact Only',
+    });
+    const { participantId } = await addContact(sessionId, rotationId, contact.memberId);
+
+    const rows = await t.query(api.rotations.listParticipantsForOperator, {
+      sessionId,
+      id: rotationId,
+    });
+    expect(rows).toEqual([
+      {
+        id: participantId,
+        applicationId: null,
+        contactId: contact.contactId,
+        memberId: contact.memberId,
+        fullName: 'Operator Contact Only',
+        ageGroup: 'RK',
+      },
+    ]);
+  });
+
+  test('picker returns active contacts and hides placed and archived contacts', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2068, 1);
+    const active = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Picker Active',
+    });
+    const placed = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Picker Placed',
+    });
+    const archived = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Picker Archived',
+    });
+    await addContact(sessionId, rotationId, placed.memberId);
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: archived.memberId,
+    });
+
+    const byName = await t.query(api.directory.contacts.searchContactsForRotation, {
+      sessionId,
+      rotationId,
+      search: 'Picker',
+    });
+    const idsByName = byName.map((row) => row.contactId);
+    expect(idsByName).toContain(active.contactId);
+    expect(idsByName).not.toContain(placed.contactId);
+    expect(idsByName).not.toContain(archived.contactId);
+
+    const byMember = await t.query(api.directory.contacts.searchContactsForRotation, {
+      sessionId,
+      rotationId,
+      search: active.memberId,
+    });
+    expect(byMember.map((row) => row.contactId)).toContain(active.contactId);
+
+    const blank = await t.query(api.directory.contacts.searchContactsForRotation, {
+      sessionId,
+      rotationId,
+      search: '   ',
+    });
+    expect(blank).toEqual([]);
+  });
+
+  test('picker refuses a caller without rotations:manage', async () => {
+    const { sessionId: adminSession } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(adminSession, 2068, 2);
+    const { sessionId } = await loginAs();
+    await expect(
+      t.query(api.directory.contacts.searchContactsForRotation, {
+        sessionId,
+        rotationId,
+        search: 'Picker',
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+  });
+
+  test('end to end: place a contact, remove it, read the person record', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2069, 1);
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'End To End Person',
+    });
+
+    const { participantId } = await addContact(sessionId, rotationId, contact.memberId, 'ER');
+    const placed = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(placed?.rotations).toHaveLength(1);
+    expect(placed?.rotations[0].endedAt).toBeNull();
+
+    await t.mutation(api.rotations.removeParticipant, { sessionId, participantId });
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(record?.rotations).toHaveLength(1);
+    expect(record?.rotations[0].endedAt).not.toBeNull();
+    expect(record?.rotations[0].rotationExists).toBe(true);
+    expect(
+      record?.roles.some((role) => role.role === 'junior_commander' && role.endedAt === null)
+    ).toBe(true);
   });
 });

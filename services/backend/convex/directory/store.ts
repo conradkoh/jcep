@@ -720,11 +720,7 @@ export async function endRotationHistory(
   endedBy: Id<'users'>,
   reason: 'removed' | 'moved'
 ): Promise<boolean> {
-  const rows = await ctx.db
-    .query('contactRotationHistory')
-    .withIndex('by_participant', (q) => q.eq('participantId', participantId))
-    .take(5);
-  const open = rows.find((row) => row.endedAt === undefined);
+  const open = await findOpenHistoryRow(ctx, participantId);
   if (!open) return false;
   await ctx.db.patch('contactRotationHistory', open._id, {
     endedAt: Date.now(),
@@ -747,11 +743,19 @@ export async function updateOpenHistoryAgeGroup(
   participantId: Id<'rotationParticipants'>,
   ageGroup: Doc<'rotationParticipants'>['ageGroup']
 ): Promise<void> {
+  const open = await findOpenHistoryRow(ctx, participantId);
+  if (!open) return;
+  await ctx.db.patch('contactRotationHistory', open._id, { ageGroup });
+}
+
+/** The current open history row for a participant, if any. Bounded read. */
+async function findOpenHistoryRow(
+  ctx: MutationCtx,
+  participantId: Id<'rotationParticipants'>
+): Promise<Doc<'contactRotationHistory'> | null> {
   const rows = await ctx.db
     .query('contactRotationHistory')
     .withIndex('by_participant', (q) => q.eq('participantId', participantId))
     .take(5);
-  const open = rows.find((row) => row.endedAt === undefined);
-  if (!open) return;
-  await ctx.db.patch('contactRotationHistory', open._id, { ageGroup });
+  return rows.find((row) => row.endedAt === undefined) ?? null;
 }

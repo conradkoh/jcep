@@ -21,7 +21,8 @@ export type Rotation = {
 export type RotationParticipant = {
   _id: Id<'rotationParticipants'>;
   rotationId: Id<'rotations'>;
-  applicationId: Id<'jcepApplications'>;
+  /** Absent for a contact-only placement. */
+  applicationId?: Id<'jcepApplications'>;
   fullName: string;
   ageGroup: AgeGroup;
   addedAt: number;

@@ -736,7 +736,7 @@ function toApplicationRecord(record: ApplicationSource): ApplicationRecord {
 /** Explicit projection of a roster row. Contact details and any extra server fields are dropped. */
 function toRotationParticipantRow(row: {
   id: string;
-  applicationId: string;
+  applicationId: string | null;
   fullName: string;
   ageGroup: AgeGroup;
 }): RotationParticipantRow {

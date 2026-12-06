@@ -4,7 +4,16 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import type { Doc, Id } from './_generated/dataModel';
-import { type MutationCtx, mutation, query } from './_generated/server';
+import { type MutationCtx, type QueryCtx, mutation, query } from './_generated/server';
+import {
+  addRole,
+  appendAudit,
+  endRotationHistory,
+  ensureApplicationContact,
+  requireAssignableContact,
+  startRotationHistory,
+  updateOpenHistoryAgeGroup,
+} from './directory/store';
 import { resolveRotationLinkForCreate } from './reviewForms';
 import { ROTATIONS_MANAGE_PERMISSION, requireAuthenticatedPermission } from '../application/auth';
 import type { Page, RotationMetadata } from '../application/referenceOperatorContracts';
@@ -42,14 +51,26 @@ async function requireRotationsManage(
   return user;
 }
 
+/** Guard a rotation read. Returns null when the rotation is missing. */
+async function requireReadRotation(
+  ctx: QueryCtx,
+  args: { sessionId: SessionId; rotationId: Id<'rotations'> }
+) {
+  await requireRotationsManage(ctx, args);
+  return await ctx.db.get('rotations', args.rotationId);
+}
+
 /**
- * Delete one roster row and clear its link from review forms first, in the same mutation.
- * The forms stay. Archived forms are included. Only the participant link is cleared.
- * Both supported form link writers set `rotationId`, so the rotation index finds every linked form.
+ * Delete one roster row, clear its link from review forms, and end its open history row first,
+ * in the same mutation. The forms stay. Archived forms are included. Only the participant link
+ * is cleared. Both supported form link writers set `rotationId`, so the rotation index finds
+ * every linked form.
  */
 async function deleteParticipant(
   ctx: MutationCtx,
-  participant: Pick<Doc<'rotationParticipants'>, '_id' | 'rotationId'>
+  participant: Pick<Doc<'rotationParticipants'>, '_id' | 'rotationId'>,
+  endedBy: Id<'users'>,
+  reason: 'removed' | 'moved'
 ): Promise<void> {
   const linkedForms = await ctx.db
     .query('reviewForms')
@@ -59,7 +80,72 @@ async function deleteParticipant(
   for (const form of linkedForms) {
     await ctx.db.patch('reviewForms', form._id, { rotationParticipantId: undefined });
   }
+  await endRotationHistory(ctx, participant._id, endedBy, reason);
   await ctx.db.delete('rotationParticipants', participant._id);
+}
+
+/**
+ * Insert a roster row, open its history row, add the junior-commander role, and record the
+ * audit entry. The application name wins as the roster snapshot when an application is present.
+ */
+async function insertParticipant(
+  ctx: MutationCtx,
+  args: {
+    rotation: Doc<'rotations'>;
+    contact: Doc<'contacts'>;
+    application?: Doc<'jcepApplications'>;
+    ageGroup: Doc<'rotationParticipants'>['ageGroup'];
+    addedBy: Id<'users'>;
+  }
+): Promise<Id<'rotationParticipants'>> {
+  const { rotation, contact, application, ageGroup, addedBy } = args;
+  if (contact.status === 'archived') throw invalidReferenceInput('Contact is archived');
+  if (contact.status === 'merged') throw invalidReferenceInput('Contact was merged');
+
+  const existing = await ctx.db
+    .query('rotationParticipants')
+    .withIndex('by_rotation_and_contact', (q) =>
+      q.eq('rotationId', rotation._id).eq('contactId', contact._id)
+    )
+    .first();
+  if (existing) throw referenceConflict('Contact is already on this rotation');
+
+  const now = Date.now();
+  const participantId = await ctx.db.insert('rotationParticipants', {
+    rotationId: rotation._id,
+    contactId: contact._id,
+    applicationId: application?._id,
+    fullName: application ? application.fullName : contact.displayName,
+    ageGroup,
+    addedAt: now,
+    addedBy,
+  });
+
+  await startRotationHistory(ctx, {
+    participantId,
+    contactId: contact._id,
+    rotation,
+    ageGroup,
+    applicationId: application?._id,
+    startedAt: now,
+    startedBy: addedBy,
+  });
+
+  await addRole(ctx, contact._id, 'junior_commander', {
+    source: 'rotation',
+    sourceRef: String(participantId),
+    actor: { kind: 'user', userId: addedBy },
+  });
+
+  await appendAudit(ctx, {
+    contactId: contact._id,
+    action: 'link_participant',
+    actor: { kind: 'user', userId: addedBy },
+    changes: [{ field: 'rotationId', before: null, after: String(rotation._id) }],
+    relatedId: String(participantId),
+  });
+
+  return participantId;
 }
 
 /**
@@ -79,6 +165,9 @@ async function placeApplicantOnRotation(
   }
 ): Promise<Id<'rotationParticipants'>> {
   const { application, rotationId, ageGroup, addedBy } = args;
+  const rotation = await ctx.db.get('rotations', rotationId);
+  if (!rotation) throw referenceRowNotFound('Rotation not found');
+
   const onRotation = await ctx.db
     .query('rotationParticipants')
     .withIndex('by_rotation_and_application', (q) =>
@@ -88,33 +177,35 @@ async function placeApplicantOnRotation(
   if (onRotation) {
     if (onRotation.ageGroup !== ageGroup) {
       await ctx.db.patch('rotationParticipants', onRotation._id, { ageGroup });
+      await updateOpenHistoryAgeGroup(ctx, onRotation._id, ageGroup);
     }
     return onRotation._id;
   }
 
-  await clearSingleMembership(ctx, application._id);
-  return ctx.db.insert('rotationParticipants', {
-    rotationId,
-    applicationId: application._id,
-    fullName: application.fullName,
-    ageGroup,
-    addedAt: Date.now(),
-    addedBy,
+  const contact = await ensureApplicationContact(ctx, application, {
+    kind: 'user',
+    userId: addedBy,
   });
+  await clearSingleMembership(ctx, application._id, addedBy);
+  return insertParticipant(ctx, { rotation, contact, application, ageGroup, addedBy });
 }
 
 /**
  * Remove the one membership that a move starts from. Reads at most two rows, so the query stays
  * bounded. Two memberships are ambiguous, and the move is refused before any write.
  */
-async function clearSingleMembership(ctx: MutationCtx, applicationId: Id<'jcepApplications'>) {
+async function clearSingleMembership(
+  ctx: MutationCtx,
+  applicationId: Id<'jcepApplications'>,
+  endedBy: Id<'users'>
+) {
   const memberships = await ctx.db
     .query('rotationParticipants')
     .withIndex('by_application', (q) => q.eq('applicationId', applicationId))
     .take(2);
   if (memberships.length > 1) throw referenceConflict(MULTIPLE_MEMBERSHIPS_MESSAGE);
   for (const membership of memberships) {
-    await deleteParticipant(ctx, membership);
+    await deleteParticipant(ctx, membership, endedBy, 'moved');
   }
 }
 
@@ -190,8 +281,7 @@ export const getRotationWithParticipants = query({
     rotationId: v.id('rotations'),
   },
   handler: async (ctx, args) => {
-    await requireRotationsManage(ctx, args);
-    const rotation = await ctx.db.get('rotations', args.rotationId);
+    const rotation = await requireReadRotation(ctx, args);
     if (!rotation) return null;
     const participants = await ctx.db
       .query('rotationParticipants')
@@ -410,12 +500,15 @@ export const addParticipant = mutation({
     if (existing) {
       throw referenceConflict('Participant already exists on this rotation');
     }
-    const participantId = await ctx.db.insert('rotationParticipants', {
-      rotationId: args.rotationId,
-      applicationId: args.applicationId,
-      fullName: application.fullName,
+    const contact = await ensureApplicationContact(ctx, application, {
+      kind: 'user',
+      userId: user._id,
+    });
+    const participantId = await insertParticipant(ctx, {
+      rotation,
+      contact,
+      application,
       ageGroup: args.ageGroup ?? application.ageGroupChoice1,
-      addedAt: Date.now(),
       addedBy: user._id,
     });
     return { participantId };
@@ -428,12 +521,62 @@ export const removeParticipant = mutation({
     participantId: v.id('rotationParticipants'),
   },
   handler: async (ctx, args) => {
-    await requireRotationsManage(ctx, args);
+    const user = await requireRotationsManage(ctx, args);
     const participant = await ctx.db.get('rotationParticipants', args.participantId);
     if (!participant) throw referenceRowNotFound('Participant not found');
-    await deleteParticipant(ctx, participant);
+    await deleteParticipant(ctx, participant, user._id, 'removed');
   },
 });
+
+/** Place a contact that has no application on a rotation. Other memberships do not move. */
+export const addContactToRotation = mutation({
+  args: {
+    ...SessionIdArg,
+    rotationId: v.id('rotations'),
+    contact: v.string(),
+    ageGroup: ageGroupValidator,
+    applicationId: v.optional(v.id('jcepApplications')),
+  },
+  handler: async (ctx, args): Promise<{ participantId: Id<'rotationParticipants'> }> => {
+    const user = await requireRotationsManage(ctx, args);
+    const rotation = await ctx.db.get('rotations', args.rotationId);
+    if (!rotation) throw referenceRowNotFound('Rotation not found');
+
+    const contact = await requireAssignableContact(ctx, args.contact);
+    let application: Doc<'jcepApplications'> | undefined;
+    if (args.applicationId !== undefined) {
+      const row = await ctx.db.get('jcepApplications', args.applicationId);
+      if (!row) throw referenceRowNotFound('Application not found');
+      if (row.contactId !== contact._id) {
+        throw invalidReferenceInput('Application belongs to another contact');
+      }
+      application = row;
+    }
+
+    const participantId = await insertParticipant(ctx, {
+      rotation,
+      contact,
+      application,
+      ageGroup: args.ageGroup,
+      addedBy: user._id,
+    });
+    return { participantId };
+  },
+});
+
+/** Look up each distinct contact once. Missing legacy rows are absent from the map. */
+async function memberIdsByContact(
+  ctx: QueryCtx,
+  ids: (Id<'contacts'> | undefined)[]
+): Promise<Map<Id<'contacts'>, string>> {
+  const unique = [...new Set(ids.filter((id): id is Id<'contacts'> => id !== undefined))];
+  const memberIds = new Map<Id<'contacts'>, string>();
+  for (const id of unique) {
+    const contact = await ctx.db.get('contacts', id);
+    if (contact) memberIds.set(id, contact.memberId);
+  }
+  return memberIds;
+}
 
 /**
  * Operator roster read. Returns only the requested rotation's rows, ordered by name and then id.
@@ -454,11 +597,17 @@ export const listParticipantsForOperator = query({
       .query('rotationParticipants')
       .withIndex('by_rotation', (q) => q.eq('rotationId', rotationId))
       .collect();
+    const memberIds = await memberIdsByContact(
+      ctx,
+      rows.map((row) => row.contactId)
+    );
     return rows
       .sort((a, b) => a.fullName.localeCompare(b.fullName) || a._id.localeCompare(b._id))
       .map((row) => ({
         id: row._id,
-        applicationId: row.applicationId,
+        applicationId: row.applicationId ?? null,
+        contactId: row.contactId ?? null,
+        memberId: row.contactId ? (memberIds.get(row.contactId) ?? null) : null,
         fullName: row.fullName,
         ageGroup: row.ageGroup,
       }));
@@ -471,8 +620,7 @@ export const getRotationRoster = query({
     rotationId: v.id('rotations'),
   },
   handler: async (ctx, args) => {
-    await requireRotationsManage(ctx, args);
-    const rotation = await ctx.db.get('rotations', args.rotationId);
+    const rotation = await requireReadRotation(ctx, args);
     if (!rotation) return null;
 
     const cutoff = rotation.evaluationDate - ONE_YEAR_MS;
@@ -487,9 +635,17 @@ export const getRotationRoster = query({
       .query('rotationParticipants')
       .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
       .collect();
-    const participantByApplication = new Map(
-      participantsOnRotation.map((p) => [p.applicationId, p])
-    );
+    const participantByApplication = new Map<Id<'jcepApplications'>, Doc<'rotationParticipants'>>();
+    for (const participant of participantsOnRotation) {
+      if (participant.applicationId) {
+        participantByApplication.set(participant.applicationId, participant);
+      }
+    }
+
+    const memberIds = await memberIdsByContact(ctx, [
+      ...eligible.map((app) => app.contactId),
+      ...participantsOnRotation.map((participant) => participant.contactId),
+    ]);
 
     const applicants = eligible
       .sort((a, b) => a.fullName.localeCompare(b.fullName))
@@ -497,6 +653,8 @@ export const getRotationRoster = query({
         const participant = participantByApplication.get(app._id);
         return {
           applicationId: app._id,
+          contactId: app.contactId ?? null,
+          memberId: app.contactId ? (memberIds.get(app.contactId) ?? null) : null,
           fullName: app.fullName,
           contactNumber: app.contactNumber,
           ageGroupChoice1: app.ageGroupChoice1,
@@ -507,7 +665,21 @@ export const getRotationRoster = query({
         };
       });
 
-    return { rotation, applicants };
+    const contactOnlyParticipants = participantsOnRotation
+      .filter((participant) => participant.applicationId === undefined)
+      .map((participant) => ({
+        participantId: participant._id,
+        contactId: participant.contactId ?? null,
+        memberId: participant.contactId ? (memberIds.get(participant.contactId) ?? null) : null,
+        fullName: participant.fullName,
+        ageGroup: participant.ageGroup,
+      }))
+      .sort(
+        (a, b) =>
+          a.fullName.localeCompare(b.fullName) || a.participantId.localeCompare(b.participantId)
+      );
+
+    return { rotation, applicants, contactOnlyParticipants };
   },
 });
 
@@ -533,7 +705,7 @@ export const setApplicantAssignment = mutation({
         .withIndex('by_application', (q) => q.eq('applicationId', args.applicationId))
         .first();
       if (existing) {
-        await deleteParticipant(ctx, existing);
+        await deleteParticipant(ctx, existing, user._id, 'removed');
       }
       return { participantId: null };
     }
@@ -578,7 +750,7 @@ export const setRotationParticipantAgeGroup = mutation({
         )
         .first();
       if (existingOnRotation) {
-        await deleteParticipant(ctx, existingOnRotation);
+        await deleteParticipant(ctx, existingOnRotation, user._id, 'removed');
       }
       return { participantId: null };
     }
@@ -628,6 +800,10 @@ export const getRotationYearOverview = query({
         const sortedParticipants = participants.sort((a, b) =>
           a.fullName.localeCompare(b.fullName)
         );
+        const memberIds = await memberIdsByContact(
+          ctx,
+          sortedParticipants.map((participant) => participant.contactId)
+        );
 
         const rows = sortedParticipants.map((participant) => {
           const linkedForm = activeForms.find(
@@ -635,6 +811,8 @@ export const getRotationYearOverview = query({
           );
           return {
             participantId: participant._id,
+            contactId: participant.contactId ?? null,
+            memberId: participant.contactId ? (memberIds.get(participant.contactId) ?? null) : null,
             fullName: participant.fullName,
             ageGroup: participant.ageGroup,
             nextRotationPreference: linkedForm?.nextRotationPreference ?? null,
