@@ -948,6 +948,13 @@ export const createReviewForm = mutation({
       throw new Error('Not authenticated');
     }
 
+    // A participant-linked form writes roster rows, contacts and audit entries. Gate that path.
+    // A form with no participant stays the self-service path; its product question is still open
+    // in docs/application/review-form-link-access.md.
+    if (args.rotationParticipantId !== undefined) {
+      requireAuthenticatedPermission(user, REVIEWS_MANAGE_PERMISSION);
+    }
+
     if (args.buddyName === undefined && args.buddyContactId === undefined) {
       throw invalidReferenceInput('Buddy name or contact is required');
     }

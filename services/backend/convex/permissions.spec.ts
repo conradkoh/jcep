@@ -103,3 +103,93 @@ describe('directory:manage — listContacts', () => {
     expect(result).toBeDefined();
   });
 });
+
+describe('reviews:manage — createReviewForm', () => {
+  /** One rotation with one participant, plus a commander contact for the buddy. */
+  async function seedParticipantFormInputs(year: number) {
+    const evaluationDate = Date.UTC(year, 0, 1);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const { applicationId } = await t.mutation(api.jcepApplications.submitApplication, {
+      fullName: 'Permission Junior',
+      contactNumber: `8700 ${year}`,
+      ageGroupChoice1: 'RK',
+      reasonForChoice1: 'Test',
+      acknowledgedMottoAndPledge: true,
+    });
+    const { rotationId } = await t.mutation(api.rotations.createRotation, {
+      sessionId,
+      rotationYear: year,
+      rotationQuarter: 1,
+      evaluationDate,
+    });
+    const { participantId } = await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId,
+      applicationId,
+      ageGroup: 'RK',
+    });
+    const { contactId: buddyContactId } = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Permission Buddy',
+      asCommander: true,
+    });
+    return { rotationId, participantId, buddyContactId, evaluationDate };
+  }
+
+  test('denies a plain user on the participant path', async () => {
+    const year = 2094;
+    const { participantId, buddyContactId, evaluationDate } = await seedParticipantFormInputs(year);
+    const { sessionId } = await loginAs({});
+    await expect(
+      t.mutation(api.reviewForms.createReviewForm, {
+        sessionId,
+        rotationYear: year,
+        rotationNumber: 1,
+        buddyUserId: null,
+        buddyName: 'Permission Buddy',
+        buddyContactId,
+        juniorCommanderUserId: null,
+        juniorCommanderName: 'Permission Junior',
+        ageGroup: 'RK',
+        evaluationDate,
+        rotationParticipantId: participantId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+  });
+
+  test('allows jcep_admin on the participant path', async () => {
+    const year = 2095;
+    const { participantId, buddyContactId, evaluationDate } = await seedParticipantFormInputs(year);
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const result = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: year,
+      rotationNumber: 1,
+      buddyUserId: null,
+      buddyName: 'Permission Buddy',
+      buddyContactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Permission Junior',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationParticipantId: participantId,
+    });
+    expect(result.formId).toBeTruthy();
+  });
+
+  test('still allows a plain user to create a form with no participant', async () => {
+    const { sessionId } = await loginAs({});
+    const result = await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2094,
+      rotationNumber: 2,
+      buddyUserId: null,
+      buddyName: 'Self Service Buddy',
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Self Service Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2094, 0, 1),
+    });
+    expect(result.formId).toBeTruthy();
+  });
+});
