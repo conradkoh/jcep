@@ -236,6 +236,7 @@ describe('read-only modules register no write commands', () => {
       'delete',
       'participants list',
       'participants add',
+      'participants add-contact',
       'participants remove',
       'participants assign',
       'participants set-age-group',

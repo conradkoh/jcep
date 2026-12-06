@@ -207,6 +207,29 @@ describe('nested rotation roster commands', () => {
     expect(envelope(result.stdout).data).toEqual({ participantId: 'participant-fake-default' });
   });
 
+  it('places a contact with no application on the rotation', async () => {
+    const harness = createHarness();
+    const result = await harness.run([
+      'rotations',
+      'participants',
+      'add-contact',
+      ROTATION_ID,
+      '--contact',
+      'M00042',
+      '--age-group',
+      'RK',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.backendCalls.find((c) => c.method === 'addContactToRotation')?.args).toEqual([
+      SESSION_ID,
+      { rotationId: ROTATION_ID, contact: 'M00042', ageGroup: 'RK' },
+    ]);
+    expect(envelope(result.stdout).data).toEqual({ participantId: 'participant-fake-default' });
+  });
+
   it('maps the none age group to null before the port call', async () => {
     const harness = createHarness();
     const result = await harness.run([

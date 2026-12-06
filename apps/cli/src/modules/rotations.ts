@@ -9,6 +9,7 @@ import {
   operatorWrite,
   parseAgeGroup,
   parseOperatorDate,
+  readMemberId,
   readYearFlag,
   requiredAgeGroup,
   requireDocumentId,
@@ -52,6 +53,11 @@ const AGE_GROUP_FLAG: FlagSpec = {
   name: '--age-group',
   value: { placeholder: 'RK|DR|AR|ER' },
   summary: 'Age group for the participant.',
+};
+const CONTACT_FLAG: FlagSpec = {
+  name: '--contact',
+  value: { placeholder: 'member-id' },
+  summary: 'Contact member ID to place, for example M00001.',
 };
 
 /** Read commands (`list`, `show`) come from the shared reference factory, unchanged. */
@@ -322,6 +328,43 @@ const participantsAddCommand: CommandSpec = {
   },
 };
 
+const participantsAddContactCommand: CommandSpec = {
+  name: 'participants add-contact',
+  summary: 'Place a contact on one rotation.',
+  positional: { name: 'rotationId', label: 'rotation ID', usageName: 'rotationId' },
+  flags: [CONTACT_FLAG, AGE_GROUP_FLAG],
+  helpLines: [
+    'Use add-contact when the person has no application.',
+    'An archived contact is refused with INVALID_INPUT.',
+  ],
+  changesData: true,
+  run: async (ctx, input) => {
+    const rotationId = requireDocumentId(input.positional ?? '', 'rotation ID', MODULE);
+    const contact = readMemberId(
+      flagValue(ctx, input, '--contact', { required: true }),
+      '--contact',
+      MODULE
+    );
+    const ageGroup = requiredAgeGroup(ctx, input);
+    const result = await operatorWrite(
+      ctx,
+      ROTATIONS_MANAGE_PERMISSION,
+      `Place contact ${sanitizeInline(contact)} on rotation ${sanitizeInline(rotationId)}`,
+      (sessionId) => ctx.backend.addContactToRotation(sessionId, { rotationId, contact, ageGroup }),
+      {
+        recordId: contact,
+        notFound: MISSING_TARGET_COPY,
+        conflict: 'Error: That contact is already on this rotation.',
+      }
+    );
+    if (result === null) return cancelledOperatorWrite(ctx);
+    return {
+      data: result,
+      stdout: [`Added participant ${result.participantId} on ${ctx.targetLabel}.`],
+    };
+  },
+};
+
 const participantsRemoveCommand: CommandSpec = {
   name: 'participants remove',
   summary: 'Remove one participant from its rotation.',
@@ -454,6 +497,7 @@ export const rotationsModule: ModuleSpec = {
     deleteCommand,
     participantsListCommand,
     participantsAddCommand,
+    participantsAddContactCommand,
     participantsRemoveCommand,
     participantsAssignCommand,
     participantsSetAgeGroupCommand,
