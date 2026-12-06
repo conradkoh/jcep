@@ -12,6 +12,7 @@ import { v } from 'convex/values';
 import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
+import { listContactReviewForms } from './contactForms';
 import {
   addRole,
   appendAudit,
@@ -146,8 +147,18 @@ export interface ContactRecord {
     endReason: 'removed' | 'moved' | null;
     rotationExists: boolean;
   }[];
-  reviewForms: never[];
-  latestNextRotationPreference: null;
+  /** Every form where this contact is JC or buddy, newest first. Archived forms are included. */
+  reviewForms: {
+    formId: Id<'reviewForms'>;
+    rotationYear: number;
+    rotationNumber: number;
+    status: Doc<'reviewForms'>['status'];
+    role: 'jc' | 'buddy';
+    archived: boolean;
+    juniorCommanderName: string;
+    buddyName: string;
+  }[];
+  latestNextRotationPreference: Doc<'reviewForms'>['nextRotationPreference'];
   openDuplicates: { memberId: string; displayName: string; reasons: string[] }[];
   merges: never[];
 }
@@ -443,6 +454,16 @@ export const getContactRecord = query({
       });
     }
 
+    const formRows = await listContactReviewForms(ctx, contact._id);
+    let latestNextRotationPreference: Doc<'reviewForms'>['nextRotationPreference'] = null;
+    let latestEvaluationDate = Number.NEGATIVE_INFINITY;
+    for (const row of formRows) {
+      if (row.role !== 'jc' || row.nextRotationPreference === null) continue;
+      if (row.evaluationDate <= latestEvaluationDate) continue;
+      latestEvaluationDate = row.evaluationDate;
+      latestNextRotationPreference = row.nextRotationPreference;
+    }
+
     return {
       contactId: contact._id,
       memberId: contact.memberId,
@@ -477,8 +498,17 @@ export const getContactRecord = query({
         archived: row.archivedAt != null,
       })),
       rotations,
-      reviewForms: [],
-      latestNextRotationPreference: null,
+      reviewForms: formRows.map((row) => ({
+        formId: row.formId,
+        rotationYear: row.rotationYear,
+        rotationNumber: row.rotationNumber,
+        status: row.status,
+        role: row.role,
+        archived: row.archived,
+        juniorCommanderName: row.juniorCommanderName,
+        buddyName: row.buddyName,
+      })),
+      latestNextRotationPreference,
       openDuplicates,
       merges: [],
     };

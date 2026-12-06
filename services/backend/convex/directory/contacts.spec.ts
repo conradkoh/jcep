@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { loginAs } from '../../test-utils/auth';
 import { t } from '../../test.setup';
 import { api } from '../_generated/api';
+import type { Id } from '../_generated/dataModel';
 
 const admin = () => loginAs({ roleNames: ['jcep_admin'] });
 
@@ -649,5 +650,291 @@ describe('contact directory functions', () => {
     expect(ended?.rotations[0].endedAt).not.toBeNull();
     expect(ended?.rotations[0].endReason).toBe('removed');
     expect(ended?.rotations[0].rotationExists).toBe(true);
+  });
+});
+
+describe('review-form section of the person record', () => {
+  type ReviewStatus = 'not_started' | 'in_progress' | 'complete' | 'submitted';
+
+  interface FormSeed {
+    createdBy: Id<'users'>;
+    rotationYear: number;
+    rotationNumber: number;
+    status?: ReviewStatus;
+    evaluationDate?: number;
+    nextRotationPreference?: 'RK' | 'DR' | 'AR' | 'ER' | null;
+    juniorCommanderName?: string;
+    buddyName?: string;
+    jcContactId?: Id<'contacts'>;
+    buddyContactId?: Id<'contacts'>;
+    archivedAt?: number | null;
+  }
+
+  /** A complete valid form row, with the contact links under test. */
+  async function insertForm(seed: FormSeed): Promise<Id<'reviewForms'>> {
+    return await t.run((ctx) =>
+      ctx.db.insert('reviewForms', {
+        schemaVersion: 1,
+        buddyAccessToken: `buddy-${Math.random()}`,
+        jcAccessToken: `jc-${Math.random()}`,
+        tokenExpiresAt: null,
+        buddyResponsesVisibleToJC: false,
+        jcResponsesVisibleToBuddy: false,
+        visibilityChangedAt: null,
+        visibilityChangedBy: null,
+        rotationYear: seed.rotationYear,
+        rotationNumber: seed.rotationNumber,
+        buddyUserId: null,
+        buddyName: seed.buddyName ?? 'Buddy Name',
+        juniorCommanderUserId: null,
+        juniorCommanderName: seed.juniorCommanderName ?? 'JC Name',
+        juniorCommanderContactId: seed.jcContactId,
+        buddyContactId: seed.buddyContactId,
+        ageGroup: 'RK',
+        evaluationDate: seed.evaluationDate ?? 0,
+        nextRotationPreference: seed.nextRotationPreference ?? null,
+        buddyEvaluation: null,
+        jcReflection: null,
+        jcFeedback: null,
+        status: seed.status ?? 'not_started',
+        submittedAt: null,
+        submittedBy: null,
+        createdBy: seed.createdBy,
+        archivedAt: seed.archivedAt ?? null,
+      })
+    );
+  }
+
+  test('lists every form where the contact is JC or buddy with the role and recorded names', async () => {
+    const { sessionId, userId } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Record Owner',
+    });
+
+    const jcOne = await insertForm({
+      createdBy: userId,
+      rotationYear: 2026,
+      rotationNumber: 2,
+      status: 'in_progress',
+      jcContactId: contact.contactId,
+      juniorCommanderName: 'Record Owner',
+      buddyName: 'First Buddy',
+    });
+    const jcTwo = await insertForm({
+      createdBy: userId,
+      rotationYear: 2025,
+      rotationNumber: 1,
+      status: 'complete',
+      jcContactId: contact.contactId,
+      juniorCommanderName: 'Record Owner',
+      buddyName: 'Second Buddy',
+    });
+    const buddyOne = await insertForm({
+      createdBy: userId,
+      rotationYear: 2026,
+      rotationNumber: 1,
+      status: 'submitted',
+      buddyContactId: contact.contactId,
+      juniorCommanderName: 'Some JC',
+      buddyName: 'Record Owner',
+    });
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+
+    expect(record?.reviewForms).toHaveLength(3);
+    const byForm = new Map(record?.reviewForms.map((row) => [row.formId, row]));
+    expect(byForm.get(jcOne)).toMatchObject({
+      role: 'jc',
+      rotationYear: 2026,
+      rotationNumber: 2,
+      status: 'in_progress',
+      juniorCommanderName: 'Record Owner',
+      buddyName: 'First Buddy',
+      archived: false,
+    });
+    expect(byForm.get(jcTwo)).toMatchObject({
+      role: 'jc',
+      rotationYear: 2025,
+      rotationNumber: 1,
+      status: 'complete',
+      juniorCommanderName: 'Record Owner',
+      buddyName: 'Second Buddy',
+    });
+    expect(byForm.get(buddyOne)).toMatchObject({
+      role: 'buddy',
+      rotationYear: 2026,
+      rotationNumber: 1,
+      status: 'submitted',
+      juniorCommanderName: 'Some JC',
+      buddyName: 'Record Owner',
+    });
+  });
+
+  test('sorts review forms newest first by year then rotation number', async () => {
+    const { sessionId, userId } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Order Owner',
+    });
+    for (const [rotationYear, rotationNumber] of [
+      [2024, 4],
+      [2026, 1],
+      [2025, 3],
+      [2026, 3],
+    ] as const) {
+      await insertForm({
+        createdBy: userId,
+        rotationYear,
+        rotationNumber,
+        jcContactId: contact.contactId,
+      });
+    }
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+
+    expect(record?.reviewForms.map((row) => [row.rotationYear, row.rotationNumber])).toEqual([
+      [2026, 3],
+      [2026, 1],
+      [2025, 3],
+      [2024, 4],
+    ]);
+  });
+
+  test('picks the newest JC preference and ignores buddy forms and null values', async () => {
+    const { sessionId, userId } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Preference Owner',
+    });
+    await insertForm({
+      createdBy: userId,
+      rotationYear: 2024,
+      rotationNumber: 1,
+      evaluationDate: 100,
+      nextRotationPreference: 'RK',
+      jcContactId: contact.contactId,
+    });
+    await insertForm({
+      createdBy: userId,
+      rotationYear: 2025,
+      rotationNumber: 1,
+      evaluationDate: 300,
+      nextRotationPreference: 'DR',
+      jcContactId: contact.contactId,
+    });
+    await insertForm({
+      createdBy: userId,
+      rotationYear: 2026,
+      rotationNumber: 1,
+      evaluationDate: 500,
+      nextRotationPreference: null,
+      jcContactId: contact.contactId,
+    });
+    await insertForm({
+      createdBy: userId,
+      rotationYear: 2027,
+      rotationNumber: 1,
+      evaluationDate: 900,
+      nextRotationPreference: 'ER',
+      buddyContactId: contact.contactId,
+    });
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(record?.latestNextRotationPreference).toBe('DR');
+  });
+
+  test('returns a null latest preference when no JC form holds one', async () => {
+    const { sessionId, userId } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'No Preference Owner',
+    });
+    await insertForm({
+      createdBy: userId,
+      rotationYear: 2026,
+      rotationNumber: 1,
+      evaluationDate: 500,
+      nextRotationPreference: 'AR',
+      buddyContactId: contact.contactId,
+    });
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(record?.latestNextRotationPreference).toBeNull();
+  });
+
+  test('shows a form created after the first read on the next read', async () => {
+    const { sessionId, userId } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Late Form Owner',
+    });
+
+    const first = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(first?.reviewForms).toEqual([]);
+
+    const late = await insertForm({
+      createdBy: userId,
+      rotationYear: 2026,
+      rotationNumber: 4,
+      buddyContactId: contact.contactId,
+    });
+
+    const second = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(second?.reviewForms).toHaveLength(1);
+    expect(second?.reviewForms[0]).toMatchObject({ formId: late, role: 'buddy' });
+  });
+
+  test('review rows carry only the documented fields and the admin record keeps phone and email', async () => {
+    const { sessionId, userId } = await admin();
+    const contact = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Private Fields Owner',
+      phone: '+65 9123 4567',
+      email: 'private@example.com',
+    });
+    await insertForm({
+      createdBy: userId,
+      rotationYear: 2026,
+      rotationNumber: 1,
+      jcContactId: contact.contactId,
+    });
+
+    const record = await t.query(api.directory.contacts.getContactRecord, {
+      sessionId,
+      contact: contact.memberId,
+    });
+    expect(record?.phoneDisplay).toBe('+65 9123 4567');
+    expect(record?.email).toBe('private@example.com');
+    expect(Object.keys(record?.reviewForms[0] ?? {}).sort()).toEqual(
+      [
+        'archived',
+        'buddyName',
+        'formId',
+        'juniorCommanderName',
+        'role',
+        'rotationNumber',
+        'rotationYear',
+        'status',
+      ].sort()
+    );
   });
 });
