@@ -550,6 +550,33 @@ export default defineSchema({
     .index('by_pair', ['contactId', 'matchedContactId'])
     .index('by_status', ['status']),
 
+  /**
+   * Merge lineage. One row per merge, kept for ever so unmerge can reverse exactly
+   * the rows the merge moved. `moved` stores row ids, never a query.
+   */
+  contactMerges: defineTable({
+    sourceContactId: v.id('contacts'),
+    survivorContactId: v.id('contacts'),
+    status: v.union(v.literal('merged'), v.literal('undone')),
+    sourceStatusBefore: v.union(v.literal('active'), v.literal('archived')),
+    moved: v.object({
+      applicationIds: v.array(v.id('jcepApplications')),
+      participantIds: v.array(v.id('rotationParticipants')),
+      historyIds: v.array(v.id('contactRotationHistory')),
+      jcFormIds: v.array(v.id('reviewForms')),
+      buddyFormIds: v.array(v.id('reviewForms')),
+      candidateRowIds: v.array(v.id('programmeCandidates')),
+      roleIds: v.array(v.id('contactRoles')),
+      userId: v.optional(v.id('users')),
+    }),
+    mergedAt: v.number(),
+    mergedBy: v.id('users'),
+    undoneAt: v.optional(v.number()),
+    undoneBy: v.optional(v.id('users')),
+  })
+    .index('by_source', ['sourceContactId', 'mergedAt'])
+    .index('by_survivor', ['survivorContactId', 'mergedAt']),
+
   /** Insert-only audit log. Only `appendAudit` in `convex/directory/store.ts` writes here. */
   contactAuditEntries: defineTable({
     contactId: v.id('contacts'),

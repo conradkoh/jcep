@@ -49,6 +49,9 @@ export interface DuplicateMatch {
 /** Each duplicate lookup stops after this many rows, so a search stays bounded. */
 export const MAX_DUPLICATE_MATCHES_PER_KEY = 10;
 
+/** Role rows read per contact; a contact holds at most a handful. */
+export const ROLE_ROWS_LIMIT = 100;
+
 /** Issue the next member ID inside the caller's transaction. IDs never repeat. */
 export async function allocateMemberId(ctx: MutationCtx): Promise<string> {
   const counter = await ctx.db
@@ -350,6 +353,24 @@ export async function endRole(
     changes: [{ field: 'role', before: role, after: null }],
   });
   return true;
+}
+
+/**
+ * Recompute the stage projection from every role row, ended rows included.
+ *
+ * Ending a role never calls this, so removing a rotation or a role never lowers a stage (R6).
+ * Merge calls it once after it has unioned the role rows. Unmerge calls it after it has
+ * returned them, and that is the only path that may lower a stage.
+ */
+export async function recomputeStage(ctx: MutationCtx, contactId: Id<'contacts'>): Promise<void> {
+  const rows = await ctx.db
+    .query('contactRoles')
+    .withIndex('by_contact_role', (q) => q.eq('contactId', contactId))
+    .take(ROLE_ROWS_LIMIT);
+  const stage = stageFromRoles(rows.map((row) => row.role));
+  const contact = await ctx.db.get('contacts', contactId);
+  if (!contact || contact.stage === stage) return;
+  await ctx.db.patch('contacts', contactId, { stage, updatedAt: Date.now() });
 }
 
 /**

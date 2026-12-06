@@ -13,6 +13,7 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { listContactReviewForms } from './contactForms';
+import { listContactMergeRows, type ContactMergeRow } from './contactMerges';
 import {
   addRole,
   appendAudit,
@@ -50,10 +51,10 @@ import { invalidReferenceInput } from '../utils/referenceWrites';
 const SEARCH_LIMIT = 50;
 const SCOPE_LIMIT = 1000;
 
-type DirectoryCtx = Parameters<typeof getAuthUser>[0];
+export type DirectoryCtx = Parameters<typeof getAuthUser>[0];
 
 /** Every directory function starts here. */
-async function requireDirectoryUser(ctx: DirectoryCtx, args: { sessionId: SessionId }) {
+export async function requireDirectoryUser(ctx: DirectoryCtx, args: { sessionId: SessionId }) {
   const user = await getAuthUser(ctx, args);
   requireAuthenticatedPermission(user, DIRECTORY_MANAGE_PERMISSION);
   return user;
@@ -160,7 +161,7 @@ export interface ContactRecord {
   }[];
   latestNextRotationPreference: Doc<'reviewForms'>['nextRotationPreference'];
   openDuplicates: { memberId: string; displayName: string; reasons: string[] }[];
-  merges: never[];
+  merges: ContactMergeRow[];
 }
 
 export const createContact = mutation({
@@ -510,7 +511,7 @@ export const getContactRecord = query({
       })),
       latestNextRotationPreference,
       openDuplicates,
-      merges: [],
+      merges: await listContactMergeRows(ctx, contact._id),
     };
   },
 });
@@ -739,7 +740,10 @@ function compareContacts(a: Doc<'contacts'>, b: Doc<'contacts'>): number {
   return byName !== 0 ? byName : a.memberId.localeCompare(b.memberId);
 }
 
-async function toListRow(ctx: DirectoryCtx, contact: Doc<'contacts'>): Promise<ContactListRow> {
+export async function toListRow(
+  ctx: DirectoryCtx,
+  contact: Doc<'contacts'>
+): Promise<ContactListRow> {
   const duplicate = await ctx.db
     .query('contactDuplicateSuggestions')
     .withIndex('by_contact_status', (q) => q.eq('contactId', contact._id).eq('status', 'open'))
