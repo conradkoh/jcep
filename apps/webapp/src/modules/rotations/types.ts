@@ -29,6 +29,13 @@ export type RotationParticipant = {
   addedBy: Id<'users'>;
 };
 
+/** How a roster row's assignment came to exist. Only an `application` row changes age group here. */
+export type RosterPlacement = {
+  participantId: Id<'rotationParticipants'>;
+  ageGroup: AgeGroup;
+  source: 'application' | 'contact';
+};
+
 export type RosterApplicant = {
   applicationId: Id<'jcepApplications'>;
   contactId: Id<'contacts'> | null;
@@ -38,8 +45,8 @@ export type RosterApplicant = {
   ageGroupChoice1: AgeGroup;
   submissionYear: number;
   submittedAt: number;
-  ageGroupOnRotation: AgeGroup | null;
-  participantId: Id<'rotationParticipants'> | null;
+  /** Null when the person is not on this rotation. */
+  placement: RosterPlacement | null;
 };
 
 /** A participant placed from the directory with no application record. */
@@ -51,11 +58,24 @@ export type ContactOnlyParticipant = {
   ageGroup: AgeGroup;
 };
 
+/** The minimum a roster Remove action needs, for either row kind. */
+export type RemovalTarget = {
+  participantId: Id<'rotationParticipants'>;
+};
+
 export type RotationRoster = {
   rotation: Rotation;
   applicants: RosterApplicant[];
   contactOnlyParticipants: ContactOnlyParticipant[];
+  /** Forms linked to this rotation. A rotation with any form cannot be deleted. */
+  reviewFormCount: number;
 };
+
+/** The roster fields the participant count and the delete guard read. */
+export type RosterSummaryInput = Pick<
+  RotationRoster,
+  'applicants' | 'contactOnlyParticipants' | 'reviewFormCount'
+>;
 
 export type RotationYearParticipant = {
   participantId: Id<'rotationParticipants'>;

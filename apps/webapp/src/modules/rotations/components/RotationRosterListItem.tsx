@@ -1,6 +1,11 @@
 'use client';
 
-import { UNASSIGNED_AGE_GROUP, type ContactOnlyParticipant, type RosterApplicant } from '../types';
+import {
+  UNASSIGNED_AGE_GROUP,
+  type ContactOnlyParticipant,
+  type RemovalTarget,
+  type RosterApplicant,
+} from '../types';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,7 +33,7 @@ interface RotationRosterListItemProps {
   selectValue?: string;
   isUpdating?: boolean;
   onAgeGroupChange?: (applicant: RosterApplicant, value: string) => void;
-  onRemove?: (participant: ContactOnlyParticipant) => void;
+  onRemove?: (target: RemovalTarget) => void;
   ageGroupOptions: readonly AgeGroupOption[];
 }
 
@@ -43,8 +48,9 @@ export function RotationRosterListItem({
   ageGroupOptions,
 }: RotationRosterListItemProps) {
   const memberId = applicant?.memberId ?? contactOnly?.memberId ?? null;
-  const isAssigned =
-    applicant?.ageGroupOnRotation !== null && applicant?.ageGroupOnRotation !== undefined;
+  const isAssigned = applicant?.placement != null;
+  const placement = applicant?.placement ?? null;
+  const contactPlacement = placement !== null && placement.source === 'contact' ? placement : null;
 
   return (
     <DataListItem className={isAssigned ? 'bg-primary/5' : undefined}>
@@ -75,24 +81,41 @@ export function RotationRosterListItem({
             label="Assignment"
             className="flex-col items-stretch gap-2 sm:flex-row sm:items-center"
           >
-            <Select
-              value={selectValue ?? UNASSIGNED_AGE_GROUP}
-              onValueChange={(value) => value !== null && onAgeGroupChange?.(applicant, value)}
-              disabled={isUpdating}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Unassigned" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={UNASSIGNED_AGE_GROUP}>Unassigned</SelectItem>
-                {ageGroupOptions.map((option) => (
-                  <SelectItem key={option.code} value={option.code}>
-                    {option.reviewLabel}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {contactPlacement ? (
+              <Badge variant="outline">
+                {getAgeGroupLabel(ageGroupOptions, contactPlacement.ageGroup)}
+              </Badge>
+            ) : (
+              <Select
+                value={selectValue ?? UNASSIGNED_AGE_GROUP}
+                onValueChange={(value) => value !== null && onAgeGroupChange?.(applicant, value)}
+                disabled={isUpdating}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Unassigned" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={UNASSIGNED_AGE_GROUP}>Unassigned</SelectItem>
+                  {ageGroupOptions.map((option) => (
+                    <SelectItem key={option.code} value={option.code}>
+                      {option.reviewLabel}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </DataListField>
+          {contactPlacement && (
+            <DataListItemFooter>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onRemove?.({ participantId: contactPlacement.participantId })}
+              >
+                Remove
+              </Button>
+            </DataListItemFooter>
+          )}
         </>
       )}
       {contactOnly && (
@@ -104,7 +127,11 @@ export function RotationRosterListItem({
             </Badge>
           </DataListField>
           <DataListItemFooter>
-            <Button variant="ghost" size="sm" onClick={() => onRemove?.(contactOnly)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onRemove?.({ participantId: contactOnly.participantId })}
+            >
               Remove
             </Button>
           </DataListItemFooter>

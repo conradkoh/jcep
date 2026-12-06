@@ -17,7 +17,14 @@ vi.mock('convex/react', async (importOriginal) => {
     ...actual,
     useQuery: () => ({
       ready: true,
-      value: [{ code: 'RK', reviewLabel: 'Ranger Kids', applicationDescription: 'Rangers Kids' }],
+      value: [
+        { code: 'RK', reviewLabel: 'Ranger Kids', applicationDescription: 'Rangers Kids' },
+        {
+          code: 'DR',
+          reviewLabel: 'Discovery Rangers',
+          applicationDescription: 'Discovery Rangers',
+        },
+      ],
     }),
   };
 });
@@ -33,6 +40,11 @@ vi.mock('../hooks/useRotations', () => ({
 
 const AGE_GROUP_OPTIONS = [
   { code: 'RK' as const, reviewLabel: 'Ranger Kids', applicationDescription: 'Rangers Kids' },
+  {
+    code: 'DR' as const,
+    reviewLabel: 'Discovery Rangers',
+    applicationDescription: 'Discovery Rangers',
+  },
 ];
 
 const applicant: RosterApplicant = {
@@ -44,8 +56,7 @@ const applicant: RosterApplicant = {
   ageGroupChoice1: 'RK',
   submissionYear: 2026,
   submittedAt: 1000,
-  ageGroupOnRotation: null,
-  participantId: null,
+  placement: null,
 };
 
 const contactOnly: ContactOnlyParticipant = {
@@ -91,5 +102,34 @@ describe('RotationRosterTable', () => {
     expect(mocks.removeParticipant).toHaveBeenCalledWith({
       participantId: contactOnly.participantId,
     });
+  });
+
+  it('renders the age-group badge and Remove for a directory-placed applicant row', async () => {
+    const placed: RosterApplicant = {
+      ...applicant,
+      fullName: 'Bernard Lim',
+      placement: { participantId: 'p9' as never, ageGroup: 'DR', source: 'contact' },
+    };
+    renderTable({ applicants: [placed] });
+
+    // No age-group control: the backend has no age-group write for a directory placement.
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Discovery Rangers').length).toBeGreaterThan(0);
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
+    const dialog = screen.getByRole('alertdialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(mocks.removeParticipant).toHaveBeenCalledWith({ participantId: 'p9' });
+  });
+
+  it('keeps the assignment select for an application-placed applicant row', () => {
+    const placed: RosterApplicant = {
+      ...applicant,
+      placement: { participantId: 'p8' as never, ageGroup: 'RK', source: 'application' },
+    };
+    renderTable({ applicants: [placed] });
+
+    expect(screen.getAllByRole('combobox').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
   });
 });

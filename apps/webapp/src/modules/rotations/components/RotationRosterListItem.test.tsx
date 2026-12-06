@@ -61,8 +61,7 @@ const mockApplicant: RosterApplicant = {
   ageGroupChoice1: 'ER',
   submissionYear: 2025,
   submittedAt: 1000,
-  ageGroupOnRotation: null,
-  participantId: null,
+  placement: null,
 };
 
 describe('RotationRosterListItem', () => {
@@ -105,7 +104,10 @@ describe('RotationRosterListItem', () => {
   });
 
   it('highlights the list item with bg-primary/5 when assigned', () => {
-    const assignedApplicant: RosterApplicant = { ...mockApplicant, ageGroupOnRotation: 'RK' };
+    const assignedApplicant: RosterApplicant = {
+      ...mockApplicant,
+      placement: { participantId: 'p1' as never, ageGroup: 'RK', source: 'application' },
+    };
 
     render(
       <RotationRosterListItem
@@ -142,6 +144,26 @@ describe('RotationRosterListItem', () => {
     expect(screen.getByText('M00012')).toBeInTheDocument();
     expect(screen.getAllByText('—')).toHaveLength(2);
     expect(screen.queryByTestId('select-trigger')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+  });
+
+  it('renders a directory-placed applicant row with a badge and Remove, not a select', () => {
+    const placed: RosterApplicant = {
+      ...mockApplicant,
+      placement: { participantId: 'p2' as never, ageGroup: 'DR', source: 'contact' },
+    };
+    render(
+      <RotationRosterListItem
+        applicant={placed}
+        isUpdating={false}
+        onAgeGroupChange={vi.fn()}
+        onRemove={vi.fn()}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
+      />
+    );
+
+    expect(screen.queryByTestId('select-trigger')).not.toBeInTheDocument();
+    expect(screen.getByText('Discovery Rangers (catalogue)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
 });

@@ -575,6 +575,12 @@ export const listParticipantsForOperator = query({
   },
 });
 
+/**
+ * Rotation roster for the detail page. One row per person: a participant row shows on at most
+ * one applicant row, and an applicant row claims a directory placement of the same contact.
+ * Claimed rows are not repeated in `contactOnlyParticipants`. `reviewFormCount` feeds the
+ * delete guard, because deleting a rotation unlinks its forms.
+ */
 export const getRotationRoster = query({
   args: {
     ...SessionIdArg,
@@ -597,21 +603,48 @@ export const getRotationRoster = query({
       .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
       .collect();
     const participantByApplication = new Map<Id<'jcepApplications'>, Doc<'rotationParticipants'>>();
+    const participantByContact = new Map<Id<'contacts'>, Doc<'rotationParticipants'>>();
     for (const participant of participantsOnRotation) {
       if (participant.applicationId) {
         participantByApplication.set(participant.applicationId, participant);
       }
+      if (participant.contactId) {
+        participantByContact.set(participant.contactId, participant);
+      }
     }
+
+    const reviewFormsOnRotation = await ctx.db
+      .query('reviewForms')
+      .withIndex('by_rotation', (q) => q.eq('rotationId', args.rotationId))
+      .collect();
 
     const memberIds = await memberIdsByContact(ctx, [
       ...eligible.map((app) => app.contactId),
       ...participantsOnRotation.map((participant) => participant.contactId),
     ]);
 
+    // A participant row shows on exactly one applicant row, so the person is not listed twice.
+    const claimedParticipantIds = new Set<Id<'rotationParticipants'>>();
+    const claimPlacement = (application: Doc<'jcepApplications'>) => {
+      const byApplication = participantByApplication.get(application._id);
+      if (byApplication && !claimedParticipantIds.has(byApplication._id)) {
+        claimedParticipantIds.add(byApplication._id);
+        return { participant: byApplication, source: 'application' as const };
+      }
+      const byContact = application.contactId
+        ? participantByContact.get(application.contactId)
+        : undefined;
+      if (byContact && !claimedParticipantIds.has(byContact._id)) {
+        claimedParticipantIds.add(byContact._id);
+        return { participant: byContact, source: 'contact' as const };
+      }
+      return null;
+    };
+
     const applicants = eligible
       .sort((a, b) => a.fullName.localeCompare(b.fullName))
       .map((app) => {
-        const participant = participantByApplication.get(app._id);
+        const claimed = claimPlacement(app);
         return {
           applicationId: app._id,
           contactId: app.contactId ?? null,
@@ -621,13 +654,22 @@ export const getRotationRoster = query({
           ageGroupChoice1: app.ageGroupChoice1,
           submissionYear: app.submissionYear,
           submittedAt: app.submittedAt,
-          ageGroupOnRotation: participant?.ageGroup ?? null,
-          participantId: participant?._id ?? null,
+          placement:
+            claimed === null
+              ? null
+              : {
+                  participantId: claimed.participant._id,
+                  ageGroup: claimed.participant.ageGroup,
+                  source: claimed.source,
+                },
         };
       });
 
     const contactOnlyParticipants = participantsOnRotation
-      .filter((participant) => participant.applicationId === undefined)
+      .filter(
+        (participant) =>
+          participant.applicationId === undefined && !claimedParticipantIds.has(participant._id)
+      )
       .map((participant) => ({
         participantId: participant._id,
         contactId: participant.contactId ?? null,
@@ -640,7 +682,12 @@ export const getRotationRoster = query({
           a.fullName.localeCompare(b.fullName) || a.participantId.localeCompare(b.participantId)
       );
 
-    return { rotation, applicants, contactOnlyParticipants };
+    return {
+      rotation,
+      applicants,
+      contactOnlyParticipants,
+      reviewFormCount: reviewFormsOnRotation.length,
+    };
   },
 });
 

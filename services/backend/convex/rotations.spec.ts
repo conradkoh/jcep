@@ -797,6 +797,7 @@ describe('rotation contact placement', () => {
         ageGroup: 'DR',
       },
     ]);
+    expect(roster?.reviewFormCount).toBe(0);
 
     const record = await t.query(api.directory.contacts.getContactRecord, {
       sessionId,
@@ -817,6 +818,61 @@ describe('rotation contact placement', () => {
       ageGroup: 'DR',
     });
     expect(history[0].endedAt).toBeUndefined();
+  });
+
+  test('shows a contact that has an application once, on the applicant row', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2071, 1);
+    const applicationId = await submitApplicant('Placed Twice');
+    const contact = await contactForApplication(applicationId);
+
+    // The directory picker sends no application, so the participant has no `applicationId`.
+    const { participantId } = await addContact(sessionId, rotationId, contact.memberId, 'DR');
+
+    const roster = await t.query(api.rotations.getRotationRoster, { sessionId, rotationId });
+    expect(roster?.contactOnlyParticipants).toEqual([]);
+    const row = roster?.applicants.find((applicant) => applicant.applicationId === applicationId);
+    expect(row).toMatchObject({
+      memberId: contact.memberId,
+      fullName: 'Placed Twice',
+      placement: { participantId, ageGroup: 'DR', source: 'contact' },
+    });
+    expect(roster?.applicants.filter((applicant) => applicant.placement !== null)).toHaveLength(1);
+  });
+
+  test('projects the application placement source and counts linked forms', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const rotationId = await makeRotation(sessionId, 2072, 1);
+    const applicationId = await submitApplicant('Application Placement');
+    const { participantId } = await t.mutation(api.rotations.addParticipant, {
+      sessionId,
+      rotationId,
+      applicationId,
+    });
+
+    const beforeForm = await t.query(api.rotations.getRotationRoster, { sessionId, rotationId });
+    expect(beforeForm?.reviewFormCount).toBe(0);
+    const row = beforeForm?.applicants.find((a) => a.applicationId === applicationId);
+    expect(row?.placement).toEqual({ participantId, ageGroup: 'RK', source: 'application' });
+
+    const buddyContactId = await createCommander(sessionId, 'Roster Buddy');
+    await t.mutation(api.reviewForms.createReviewForm, {
+      sessionId,
+      rotationYear: 2072,
+      rotationNumber: 1,
+      buddyUserId: userId,
+      buddyName: 'Roster Buddy',
+      buddyContactId,
+      juniorCommanderUserId: null,
+      juniorCommanderName: 'Application Placement',
+      ageGroup: 'RK',
+      evaluationDate,
+      rotationId,
+      rotationParticipantId: participantId,
+    });
+
+    const afterForm = await t.query(api.rotations.getRotationRoster, { sessionId, rotationId });
+    expect(afterForm?.reviewFormCount).toBe(1);
   });
 
   test('raises a candidate to junior_commander and keeps a commander', async () => {

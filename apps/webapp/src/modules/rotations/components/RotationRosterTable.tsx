@@ -10,6 +10,7 @@ import {
   UNASSIGNED_AGE_GROUP,
   type AgeGroup,
   type ContactOnlyParticipant,
+  type RemovalTarget,
   type RosterApplicant,
 } from '../types';
 import { AddContactToRotationDialog } from './AddContactToRotationDialog';
@@ -67,7 +68,7 @@ export function RotationRosterTable({
   const [filterTerm, setFilterTerm] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [removeTarget, setRemoveTarget] = useState<ContactOnlyParticipant | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<RemovalTarget | null>(null);
   const setParticipantAgeGroup = useSetRotationParticipantAgeGroup();
   const removeParticipant = useRemoveParticipant();
 
@@ -165,9 +166,11 @@ export function RotationRosterTable({
             </TableHeader>
             <TableBody>
               {filteredApplicants.map((applicant) => {
-                const isAssigned = applicant.ageGroupOnRotation !== null;
+                const placement = applicant.placement;
+                const contactPlacement =
+                  placement !== null && placement.source === 'contact' ? placement : null;
+                const isAssigned = placement !== null;
                 const isUpdating = updatingId === applicant.applicationId;
-                const selectValue = applicant.ageGroupOnRotation ?? UNASSIGNED_AGE_GROUP;
 
                 return (
                   <TableRow
@@ -187,21 +190,38 @@ export function RotationRosterTable({
                       </Badge>
                     </TableCell>
                     <TableCell className="w-[220px]">
-                      <Select
-                        value={selectValue}
-                        onValueChange={(value) =>
-                          value !== null && handleAgeGroupChange(applicant, value)
-                        }
-                        disabled={isUpdating}
-                      >
-                        <SelectTrigger className="w-[200px]">
-                          <SelectValue placeholder="Unassigned" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={UNASSIGNED_AGE_GROUP}>Unassigned</SelectItem>
-                          {ageGroupItems}
-                        </SelectContent>
-                      </Select>
+                      {contactPlacement ? (
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline">
+                            {getAgeGroupLabel(ageGroupOptions, contactPlacement.ageGroup)}
+                          </Badge>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setRemoveTarget({ participantId: contactPlacement.participantId })
+                            }
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      ) : (
+                        <Select
+                          value={placement?.ageGroup ?? UNASSIGNED_AGE_GROUP}
+                          onValueChange={(value) =>
+                            value !== null && handleAgeGroupChange(applicant, value)
+                          }
+                          disabled={isUpdating}
+                        >
+                          <SelectTrigger className="w-[200px]">
+                            <SelectValue placeholder="Unassigned" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={UNASSIGNED_AGE_GROUP}>Unassigned</SelectItem>
+                            {ageGroupItems}
+                          </SelectContent>
+                        </Select>
+                      )}
                     </TableCell>
                   </TableRow>
                 );
@@ -232,7 +252,9 @@ export function RotationRosterTable({
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setRemoveTarget(participant)}
+                        onClick={() =>
+                          setRemoveTarget({ participantId: participant.participantId })
+                        }
                       >
                         Remove
                       </Button>
@@ -251,9 +273,10 @@ export function RotationRosterTable({
               <RotationRosterListItem
                 key={applicant.applicationId}
                 applicant={applicant}
-                selectValue={applicant.ageGroupOnRotation ?? UNASSIGNED_AGE_GROUP}
+                selectValue={applicant.placement?.ageGroup ?? UNASSIGNED_AGE_GROUP}
                 isUpdating={updatingId === applicant.applicationId}
                 onAgeGroupChange={handleAgeGroupChange}
+                onRemove={setRemoveTarget}
                 ageGroupOptions={ageGroupOptions}
               />
             ))}
