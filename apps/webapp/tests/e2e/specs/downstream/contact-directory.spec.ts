@@ -171,25 +171,93 @@ test.describe('Contact directory downstream flow', () => {
     }
   );
 
+  test(
+    'shows one roster row and blocks delete for a contact with an application',
+    { tag: [TAG_DOWNSTREAM, TAG_ADMIN] },
+    async ({ systemAdminPage: page }) => {
+      test.setTimeout(90_000);
+      const client = referenceClient();
+      const sessionId = await sessionIdFrom(page);
+      const stamp = Date.now();
+      const displayName = `E2E Roster Applicant ${stamp}`;
+      const { year, quarter } = await unusedPriorRotationSlot(client, sessionId);
+      let rotationId: Id<'rotations'> | undefined;
+      let participantId: Id<'rotationParticipants'> | undefined;
+
+      try {
+        const rotation = await client.mutation(api.rotations.createRotation, {
+          sessionId,
+          rotationYear: year,
+          rotationQuarter: quarter,
+          evaluationDate: Date.now(),
+          label: `E2E Roster Rotation ${stamp}`,
+        });
+        rotationId = rotation.rotationId;
+
+        const submitted = await client.mutation(api.jcepApplications.submitApplication, {
+          fullName: displayName,
+          contactNumber: '91234573',
+          ageGroupChoice1: 'RK',
+          reasonForChoice1: 'Ranger Kids first.',
+          acknowledgedMottoAndPledge: true,
+        });
+
+        await page.goto(`/app/rotations/${rotationId}`);
+        await page.getByRole('button', { name: 'Add contact' }).first().click();
+        const addDialog = page.getByRole('dialog');
+        await addDialog.getByRole('combobox', { name: 'Age group' }).click();
+        await page
+          .getByRole('option', { name: /Ranger Kids/ })
+          .first()
+          .click();
+        await addDialog
+          .getByPlaceholder('Search by name, member ID, phone or email')
+          .fill(submitted.memberId);
+        await addDialog.getByRole('button', { name: new RegExp(displayName) }).click();
+        await addDialog.getByRole('button', { name: 'Add to rotation' }).click();
+        await expect(addDialog).toBeHidden();
+
+        const rosterRow = page.getByRole('row').filter({ hasText: displayName });
+        await expect(rosterRow).toHaveCount(1);
+        await expect(rosterRow.first()).toContainText(submitted.memberId);
+        await expect(rosterRow.first()).not.toContainText('NO APPLICATION');
+        await expect(rosterRow.first().getByRole('button', { name: 'Remove' })).toBeVisible();
+
+        await expect(page.locator('p', { hasText: 'participant assigned of' })).toHaveText(
+          /^1 participant assigned of \d+ eligible$/
+        );
+        await expect(page.getByRole('button', { name: 'Delete Rotation' })).toBeDisabled();
+
+        const placed = await client.query(api.rotations.listParticipantsForOperator, {
+          sessionId,
+          id: rotationId,
+        });
+        participantId = placed?.find((row) => row.memberId === submitted.memberId)?.id;
+      } finally {
+        if (participantId) {
+          await client.mutation(api.rotations.removeParticipant, { sessionId, participantId });
+        }
+        if (rotationId) {
+          await client.mutation(api.rotations.deleteRotation, { sessionId, rotationId });
+        }
+      }
+    }
+  );
+
   test.fixme(
     'links an account to the contact and shows the self record',
     { tag: [TAG_DOWNSTREAM, TAG_ADMIN] },
-    async ({ systemAdminPage: page }) => {
-      // Blocked on this deployment: the e2e fixture session is an anonymous account and the
-      // directory refuses it with `INVALID_INPUT Only full accounts can be linked`
-      // (services/backend/convex/directory/accounts.ts, resolveLinkTarget).
-      // No `full` account exists on the e2e deployment and no seeding mutation creates one.
-      // Unblock with a dev-gated seeding mutation for a full account, then continue here:
-      //   open the person record > Account card > Link account > search the account email
-      //   > Link account > sign in as that account > /app/my-record
-      // Command: cd apps/webapp && pnpm exec playwright test --config=tests/e2e/playwright.config.ts specs/downstream/contact-directory.spec.ts
-      // Observed error with the anonymous session: INVALID_INPUT Only full accounts can be linked
-      await page.goto('/app/my-record');
-      await expect(
-        page.getByText(
-          'Your account is not linked to a JCEP contact yet. Ask a programme administrator to link it.'
-        )
-      ).toBeVisible();
+    // Blocked on this deployment: the e2e fixture session is an anonymous account and the
+    // directory refuses it with `INVALID_INPUT Only full accounts can be linked`
+    // (services/backend/convex/directory/accounts.ts, resolveLinkTarget).
+    // No `full` account exists on the e2e deployment and no seeding mutation creates one.
+    // Unblock with a dev-gated seeding mutation for a full account, then continue here:
+    //   open the person record > Account card > Link account > search the account email
+    //   > Link account > sign in as that account > /app/my-record
+    // Command: cd apps/webapp && pnpm exec playwright test --config=tests/e2e/playwright.config.ts specs/downstream/contact-directory.spec.ts
+    // Observed error with the anonymous session: INVALID_INPUT Only full accounts can be linked
+    () => {
+      // Intentional no-op: the assertions live in the next test until the seeding gap closes.
     }
   );
 
