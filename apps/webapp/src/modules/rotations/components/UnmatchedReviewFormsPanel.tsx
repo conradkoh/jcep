@@ -27,7 +27,7 @@ interface LinkState {
 }
 
 /** The overview row is shaped like a queue item so the one link dialog can serve both surfaces. */
-function queueItemFor(form: UnmatchedReviewForm, _role: 'jc' | 'buddy'): ReviewFormQueueItem {
+function queueItemFor(form: UnmatchedReviewForm): ReviewFormQueueItem {
   return {
     formId: form.formId,
     year: form.rotationYear,
@@ -177,7 +177,7 @@ export function UnmatchedReviewFormsPanel({
         <ReviewFormLinkDialog
           open
           onOpenChange={(open) => !open && setLinkState(null)}
-          item={queueItemFor(linkState.form, linkState.role)}
+          item={queueItemFor(linkState.form)}
           role={linkState.role}
           onLinked={() => setLinkState(null)}
         />

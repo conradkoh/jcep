@@ -79,7 +79,7 @@ function FilterSelect({ id, label, placeholder, value, options, onChange }: Filt
 export const STAGE_OPTIONS: FilterOption[] = Object.entries(CONTACT_STAGE_OPTION_LABELS).map(
   ([value, label]) => ({ value, label })
 );
-export const ROLE_OPTIONS: FilterOption[] = Object.entries(CONTACT_ROLE_OPTION_LABELS).map(
+const ROLE_OPTIONS: FilterOption[] = Object.entries(CONTACT_ROLE_OPTION_LABELS).map(
   ([value, label]) => ({ value, label })
 );
 const STATUS_OPTIONS: FilterOption[] = [
