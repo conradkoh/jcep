@@ -338,6 +338,50 @@ export const getReviewFormByToken = query({
   },
 });
 
+/** Person-facing list rows carry both contact member IDs; an unlinked side is null. */
+export type ReviewFormWithMemberIds = Doc<'reviewForms'> & {
+  juniorCommanderMemberId: string | null;
+  buddyMemberId: string | null;
+};
+
+/** Add the member IDs the person-facing lists show. Never returns a name or a phone. */
+async function withMemberIds(
+  ctx: QueryCtx,
+  forms: Doc<'reviewForms'>[]
+): Promise<ReviewFormWithMemberIds[]> {
+  const memberIds = await loadContactMemberIds(ctx, forms);
+  return forms.map((form) => ({
+    ...form,
+    juniorCommanderMemberId: form.juniorCommanderContactId
+      ? (memberIds.get(form.juniorCommanderContactId) ?? null)
+      : null,
+    buddyMemberId: form.buddyContactId ? (memberIds.get(form.buddyContactId) ?? null) : null,
+  }));
+}
+
+/** One lookup per distinct contact across both roles. */
+async function loadContactMemberIds(
+  ctx: QueryCtx,
+  forms: Doc<'reviewForms'>[]
+): Promise<Map<Id<'contacts'>, string>> {
+  const memberIds = new Map<Id<'contacts'>, string>();
+  for (const form of forms) {
+    await addLinkedMemberId(ctx, memberIds, form.juniorCommanderContactId);
+    await addLinkedMemberId(ctx, memberIds, form.buddyContactId);
+  }
+  return memberIds;
+}
+
+async function addLinkedMemberId(
+  ctx: QueryCtx,
+  memberIds: Map<Id<'contacts'>, string>,
+  contactId: Id<'contacts'> | undefined
+): Promise<void> {
+  if (contactId === undefined || memberIds.has(contactId)) return;
+  const contact = await ctx.db.get('contacts', contactId);
+  if (contact) memberIds.set(contactId, contact.memberId);
+}
+
 /**
  * Get review forms by year for the current user
  * Returns forms where the user is either the buddy or junior commander
@@ -449,7 +493,10 @@ export const getReviewFormsByYear = query({
     const allForms = [...buddyForms, ...jcForms];
     const uniqueForms = Array.from(new Map(allForms.map((form) => [form._id, form])).values());
 
-    return uniqueForms.sort((a, b) => b._creationTime - a._creationTime);
+    return await withMemberIds(
+      ctx,
+      uniqueForms.sort((a, b) => b._creationTime - a._creationTime)
+    );
   },
 });
 
@@ -504,7 +551,10 @@ export const getReviewFormsByUser = query({
     // Combine and deduplicate
     const uniqueForms = Array.from(new Map(allForms.map((form) => [form._id, form])).values());
 
-    return uniqueForms.sort((a, b) => b._creationTime - a._creationTime);
+    return await withMemberIds(
+      ctx,
+      uniqueForms.sort((a, b) => b._creationTime - a._creationTime)
+    );
   },
 });
 
@@ -546,7 +596,10 @@ export const getReviewFormsByBuddy = query({
       ? forms.filter((form) => form.rotationYear === args.year)
       : forms;
 
-    return filteredForms.sort((a, b) => b._creationTime - a._creationTime);
+    return await withMemberIds(
+      ctx,
+      filteredForms.sort((a, b) => b._creationTime - a._creationTime)
+    );
   },
 });
 
