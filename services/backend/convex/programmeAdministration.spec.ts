@@ -245,11 +245,17 @@ describe('membership moves', () => {
     );
 
     const before = await membershipsOf(seeded, created.id);
-    await seeded.mutation(api.programmeAdministration.updateCandidate, {
+    const moved = await seeded.mutation(api.programmeAdministration.updateCandidate, {
       sessionId,
       id: created.id,
       expectedRevision: 2,
       birthYear: 2009,
+    });
+    expect(moved).toMatchObject({
+      id: created.id,
+      birthYear: 2009,
+      batchYears: [2028],
+      revision: 3,
     });
     expect(await membershipsOf(seeded, created.id)).toEqual(before);
     expect(

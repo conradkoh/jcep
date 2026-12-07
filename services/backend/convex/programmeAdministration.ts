@@ -158,7 +158,7 @@ export const listCandidates = query({
         .order('desc');
       const page = await paginateReferencePage(rows, args.paginationOpts);
       return {
-        items: await Promise.all(page.page.map((doc) => toCandidateRow(ctx, doc))),
+        items: await Promise.all(page.page.map((doc) => toCandidate(ctx, doc))),
         nextCursor: page.isDone ? null : page.continueCursor,
       };
     }
@@ -183,7 +183,7 @@ export const listCandidates = query({
     const eligible = rows.filter((row) => afterCursor(row, cursor));
     const page = eligible.slice(0, numItems);
     return {
-      items: await Promise.all(page.map((doc) => toCandidateRow(ctx, doc))),
+      items: await Promise.all(page.map((doc) => toCandidate(ctx, doc))),
       nextCursor:
         eligible.length > numItems && page.length > 0
           ? formatBatchCursor(page[page.length - 1])
@@ -199,7 +199,7 @@ export const getCandidate = query({
     const doc = await resolveCandidate(ctx, args.id, { includeDeleted: false });
     if (doc === null) return null;
     return {
-      ...(await toCandidateRow(ctx, doc)),
+      ...(await toCandidate(ctx, doc)),
       endedBatches: await readEndedMemberships(ctx, doc._id),
     };
   },
@@ -295,8 +295,8 @@ export const updateCandidate = mutation({
       );
     }
     const revision = existing.revision + 1;
-    const refreshed = await ctx.db.get('programmeCandidates', existing._id);
-    return await toCandidate(ctx, refreshed ?? { ...existing, fullName, birthYear, revision });
+    // The patch above writes exactly these three fields, so the stored row has this shape.
+    return await toCandidate(ctx, { ...existing, fullName, birthYear, revision });
   },
 });
 
@@ -364,6 +364,7 @@ function afterCursor(row: Doc<'programmeCandidates'>, cursor: BatchCursor | null
   return row.candidateId < cursor.candidateId;
 }
 
+/** The one row projection. List rows carry no history; only `getCandidate` adds `endedBatches`. */
 async function toCandidate(
   ctx: QueryCtx | MutationCtx,
   doc: Doc<'programmeCandidates'>
@@ -380,13 +381,6 @@ async function toCandidate(
 }
 
 /** List rows carry no history. Only `getCandidate` adds `endedBatches`. */
-async function toCandidateRow(
-  ctx: QueryCtx | MutationCtx,
-  doc: Doc<'programmeCandidates'>
-): Promise<CandidateRow> {
-  return await toCandidate(ctx, doc);
-}
-
 function validateFullName(value: string): string {
   const fullName = value.trim();
   if (fullName === '' || Array.from(fullName).length > MAX_FULL_NAME_LENGTH) {
