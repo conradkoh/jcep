@@ -674,8 +674,9 @@ export default defineSchema({
     .index('by_rotation', ['rotationId']),
 
   /**
-   * Programme candidate directory.
-   * Read by the operator `programme-candidates` CLI commands and the legacy candidate queries.
+   * Programme candidate directory. One row per candidate, keyed by the server-issued `candidateId`.
+   * `contactId` links the candidate to its contact; identity and name live on the row.
+   * Batch assignment lives in `programmeCandidateMemberships`, never in a birth year here.
    * Active rows are ordered by birth year descending, then candidate id descending.
    */
   programmeCandidates: defineTable({
@@ -690,14 +691,42 @@ export default defineSchema({
     .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId'])
     .index('by_contact', ['contactId']),
 
+  /** One row per deployment; allocates candidate ids inside the writing transaction. */
+  programmeCandidateIdCounter: defineTable({
+    key: v.literal('candidate'),
+    lastIssued: v.number(),
+  }).index('by_key', ['key']),
+
   /**
-   * Active candidate count per birth year — the projection the directory keeps transactionally.
-   * Read by the candidate write path; ordered by birth year.
+   * The batch catalogue: one row per known JCEP batch year. It holds no counts.
+   * Phase A keeps the two legacy fields optional; a later package narrows them.
+   * `birthYear` and `activeCount` are the pre-membership projection. Only the one-time
+   * conversion migration reads them.
    */
   programmeCandidateBatches: defineTable({
-    birthYear: v.number(),
-    activeCount: v.number(),
-  }).index('by_birth_year', ['birthYear']),
+    batchYear: v.optional(v.number()),
+    /** @deprecated legacy projection; read only by `convertCandidateBatches`. */
+    birthYear: v.optional(v.number()),
+    /** @deprecated legacy projection; read only by `convertCandidateBatches`. */
+    activeCount: v.optional(v.number()),
+  })
+    .index('by_batch_year', ['batchYear'])
+    .index('by_birth_year', ['birthYear']),
+
+  /**
+   * One row per candidate and batch year. An open row has no `endedAt`.
+   * Membership is explicit, so a birth-year edit never moves a candidate.
+   */
+  programmeCandidateMemberships: defineTable({
+    candidateRowId: v.id('programmeCandidates'),
+    batchYear: v.number(),
+    startedAt: v.number(),
+    startedBy: v.optional(v.id('users')),
+    endedAt: v.optional(v.number()),
+    endedBy: v.optional(v.id('users')),
+  })
+    .index('by_candidate_active', ['candidateRowId', 'endedAt', 'batchYear'])
+    .index('by_batch_active', ['batchYear', 'endedAt', 'candidateRowId']),
 
   /**
    * Age-group display catalogue — one row per protocol code (design A4/A5, C1).

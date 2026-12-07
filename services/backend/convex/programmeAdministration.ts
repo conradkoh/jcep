@@ -49,7 +49,7 @@ export const listCandidateBatches = query({
     await requireApplicationsManage(ctx, args);
     const cohorts = await ctx.db.query('programmeCandidateBatches').take(MAX_ACTIVE_COHORTS);
     return cohorts
-      .map((cohort) => birthYearToJcepBatchYear(cohort.birthYear))
+      .map((cohort) => birthYearToJcepBatchYear(cohort.birthYear ?? 0))
       .sort((a, b) => b - a);
   },
 });
@@ -352,7 +352,7 @@ async function adjustActiveCount(
     if (delta === 0) return;
     throw invalidInput('Candidate count would go negative');
   }
-  const next = existing.activeCount + delta;
+  const next = (existing.activeCount ?? 0) + delta;
   if (next === 0) {
     await ctx.db.delete('programmeCandidateBatches', existing._id);
     return;
