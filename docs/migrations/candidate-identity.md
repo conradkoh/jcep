@@ -13,7 +13,7 @@ This runbook converts the frozen candidate snapshot into server-issued ids and e
 ## Order
 
 1. Push the code with the Phase A schema.
-2. Run the runner with `dryRun` to inspect the work.
+2. Run the runner with `{"dryRun":true}` to inspect the work. The dry run exits non-zero by design.
 3. Run the runner.
 4. Run the runner again to confirm idempotency.
 
@@ -23,6 +23,10 @@ This runbook converts the frozen candidate snapshot into server-issued ids and e
 npx convex run candidates/backfill:runCandidateIdentityMigration '{"dryRun":true}'
 npx convex run candidates/backfill:runCandidateIdentityMigration
 ```
+
+## Dry run
+
+The dry run runs one batch and then rolls it back. It prints `Error: Dry run attempted to update state - rolling back transaction.` and exits with a non-zero code by design. Read the status line in that message. Do not read the exit code as a failed migration, and do not add a retry.
 
 ## Migration window
 
