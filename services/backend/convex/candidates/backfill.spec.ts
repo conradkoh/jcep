@@ -1,5 +1,5 @@
 import { runToCompletion } from '@convex-dev/migrations';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { createReferenceTestConvex, loginAsAdmin } from '../../test-utils/referenceData';
 import { api, components, internal } from '../_generated/api';
@@ -12,21 +12,21 @@ afterEach(() => {
   delete process.env[WRITES_ENV];
 });
 
-/** The runner's steps in order, each drained before the next one sees its rows. */
-const STEPS = [
-  internal.migrations.seedCandidates,
-  internal.candidates.backfill.seedCandidateIdCounter,
-  internal.directory.backfill.backfillCandidateContacts,
-  internal.candidates.backfill.backfillCandidateMemberships,
-  internal.candidates.backfill.convertCandidateBatches,
-] as const;
-
-async function runIdentity(t: TestConvex, cursor: string | null | undefined): Promise<void> {
-  await t.run(async (ctx) => {
-    for (const step of STEPS) {
-      await runToCompletion(ctx, components.migrations, step, { cursor });
-    }
-  });
+/**
+ * The production path: one call starts the ordered series and the migrations component schedules
+ * the remaining batches. Drain those scheduled batches so every step finishes.
+ */
+async function runIdentityMigration(t: TestConvex, reset = false): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    await t.mutation(
+      internal.candidates.backfill.runCandidateIdentityMigration,
+      reset ? { reset: true } : {}
+    );
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 /** A legacy deployment: frozen rows, four birth-year rows, one deleted row, one linked row. */
@@ -96,12 +96,12 @@ async function snapshot(t: TestConvex) {
 }
 
 describe('candidate identity migration', () => {
-  test('converts the legacy snapshot once and is idempotent on rerun and reset', async () => {
+  test('the ordered runner converts the legacy snapshot once and is idempotent on rerun and reset', async () => {
     const t = createReferenceTestConvex();
     await seedLegacyFixture(t);
     const { sessionId } = await loginAsAdmin(t);
 
-    await runIdentity(t, undefined);
+    await runIdentityMigration(t);
     const first = await snapshot(t);
 
     const active = await t.run(async (ctx) => {
@@ -134,10 +134,10 @@ describe('candidate identity migration', () => {
     expect(first.counter).toHaveLength(1);
     expect(first.counter[0]?.lastIssued).toBe(39);
 
-    await runIdentity(t, undefined);
+    await runIdentityMigration(t);
     expect(await snapshot(t)).toEqual(first);
 
-    await runIdentity(t, null);
+    await runIdentityMigration(t, true);
     expect(await snapshot(t)).toEqual(first);
 
     process.env[WRITES_ENV] = 'true';
