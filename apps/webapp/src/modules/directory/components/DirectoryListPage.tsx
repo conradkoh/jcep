@@ -1,7 +1,8 @@
 'use client';
 
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
-import { Plus, Search, SearchX, SlidersHorizontal } from 'lucide-react';
+import { FileSearch, MoreVertical, Plus, Search, SearchX, SlidersHorizontal } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -34,7 +35,7 @@ import {
 import { useHasPermission, ROTATIONS_MANAGE_PERMISSION } from '@/application/auth';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DataList } from '@/components/ui/data-list';
 import {
@@ -44,6 +45,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import {
@@ -205,9 +212,28 @@ export function DirectoryListPage() {
 
   return (
     <div className="container mx-auto max-w-7xl space-y-6 px-4 py-6 lg:p-6">
-      <header className="space-y-1">
-        <h1 className="text-2xl font-bold text-foreground md:text-3xl">Contacts</h1>
-        <p className="text-sm text-muted-foreground">Search and manage every JCEP person</p>
+      <header className="flex items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold text-foreground md:text-3xl">Contacts</h1>
+          <p className="text-sm text-muted-foreground">Search and manage every JCEP person</p>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className={buttonVariants({ variant: 'outline', size: 'icon' })}
+            aria-label="Directory actions"
+          >
+            <MoreVertical className="size-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              render={<Link href="/app/admin/contacts/backfill" />}
+              className="cursor-pointer"
+            >
+              <FileSearch className="size-4" />
+              Backfill report
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </header>
 
       <Card className="p-3">

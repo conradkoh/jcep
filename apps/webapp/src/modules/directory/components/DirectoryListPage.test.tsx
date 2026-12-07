@@ -198,4 +198,25 @@ describe('DirectoryListPage', () => {
       });
     });
   });
+
+  it('opens the Backfill report entry from the directory list header', async () => {
+    fake.page = page([row(12)]);
+    render(<DirectoryListPage />);
+    const header = document.querySelector('header') as HTMLElement;
+    const trigger = within(header).getByRole('button', { name: 'Directory actions' });
+    await userEvent.click(trigger);
+    const entry = await screen.findByRole('menuitem', { name: 'Backfill report' });
+    expect(entry).toHaveAttribute('href', '/app/admin/contacts/backfill');
+  });
+
+  it('opens the Backfill report entry with the keyboard', async () => {
+    fake.page = page([row(12)]);
+    render(<DirectoryListPage />);
+    const header = document.querySelector('header') as HTMLElement;
+    const trigger = within(header).getByRole('button', { name: 'Directory actions' });
+    trigger.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    const entry = await screen.findByRole('menuitem', { name: 'Backfill report' });
+    expect(entry).toHaveAttribute('href', '/app/admin/contacts/backfill');
+  });
 });
