@@ -7,6 +7,11 @@ on:
     paths:
       - 'services/backend/**'
 
+# One deploy at a time. Two overlapping runs would start the same migration series twice.
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -33,6 +38,7 @@ jobs:
         run: pnpm --filter @workspace/backend run deploy
 
       - name: Run migrations
+        timeout-minutes: 15
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PROD }}
         run: pnpm --filter @workspace/backend run migrate
