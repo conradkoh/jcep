@@ -380,7 +380,6 @@ async function toCandidate(
   };
 }
 
-/** List rows carry no history. Only `getCandidate` adds `endedBatches`. */
 function validateFullName(value: string): string {
   const fullName = value.trim();
   if (fullName === '' || Array.from(fullName).length > MAX_FULL_NAME_LENGTH) {
