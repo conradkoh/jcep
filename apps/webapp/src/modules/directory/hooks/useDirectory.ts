@@ -116,16 +116,16 @@ export function useContactRecord(memberId: string | null) {
   return { record, isLoading: memberId !== null && record === undefined };
 }
 
-/** The audit trail, 20 entries per page. */
-export function useContactAudit(memberId: string) {
+/** The audit trail, 20 entries per page. `null` member ID skips the query. */
+export function useContactAudit(memberId: string | null) {
   const result = useSessionPaginatedQuery(
     api.directory.contacts.listContactAudit,
-    { contact: memberId },
+    memberId === null ? 'skip' : { contact: memberId },
     { initialNumItems: AUDIT_PAGE_SIZE }
   );
   return {
     entries: (result?.results ?? []) as AuditEntryView[],
-    isLoading: result === undefined || result.status === 'LoadingFirstPage',
+    isLoading: memberId !== null && (result === undefined || result.status === 'LoadingFirstPage'),
     isLoadingMore: result?.status === 'LoadingMore',
     isDone: result?.status === 'Exhausted',
     loadMore: () => result?.loadMore(AUDIT_PAGE_SIZE),

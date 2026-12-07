@@ -267,4 +267,16 @@ test.describe('Contact directory downstream flow', () => {
       ).toBeVisible();
     }
   );
+
+  test(
+    'shows the not-found card for an unknown member ID in the person record route',
+    { tag: [TAG_DOWNSTREAM, TAG_ADMIN] },
+    async ({ systemAdminPage: page }) => {
+      test.setTimeout(60_000);
+      await page.goto('/app/contacts/backfill');
+      await expect(page.getByText('Contact not found', { exact: true })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Back to Contacts' })).toBeVisible();
+      await expect(page.getByText('Could not load the directory')).toHaveCount(0);
+    }
+  );
 });

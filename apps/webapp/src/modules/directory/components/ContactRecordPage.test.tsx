@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContactRecord } from '../types';
 import { ContactRecordPage } from './ContactRecordPage';
+import { DirectoryErrorBoundary } from './DirectoryErrorBoundary';
 
 const AGE_GROUPS = vi.hoisted(() => [
   { code: 'ER', reviewLabel: 'Expedition Rangers', applicationDescription: 'Expedition Rangers' },
@@ -41,7 +42,23 @@ vi.mock('convex-helpers/react/sessions', () => ({
     fake.mutations[name] = fake.mutations[name] ?? vi.fn();
     return fake.mutations[name];
   },
-  useSessionPaginatedQuery: () => fake.audit,
+  // The real `listContactAudit` calls `requireContact`, which throws NOT_FOUND for a ref that
+  // does not resolve to a contact. A fake that answers every ref cannot catch a page that
+  // starts the audit before it checks the record.
+  useSessionPaginatedQuery: (
+    fn: Parameters<typeof getFunctionName>[0],
+    args: { contact?: string } | 'skip'
+  ) => {
+    if (args === 'skip') return { results: [], status: 'Exhausted', loadMore: vi.fn() };
+    if (getFunctionName(fn) === 'directory/contacts:listContactAudit') {
+      if (fake.record === null || args.contact !== fake.record.memberId) {
+        throw new Error(
+          '[CONVEX Q(directory/contacts:listContactAudit)] {"code":"NOT_FOUND","message":"Contact not found"}'
+        );
+      }
+    }
+    return fake.audit;
+  },
   useSessionAction: () => vi.fn(),
 }));
 
@@ -166,9 +183,41 @@ describe('ContactRecordPage', () => {
 
   it('renders not found for a missing record', () => {
     fake.record = null;
-    render(<ContactRecordPage memberId="M00099" />);
+    render(
+      <DirectoryErrorBoundary>
+        <ContactRecordPage memberId="M00099" />
+      </DirectoryErrorBoundary>
+    );
     expect(screen.getByText('Contact not found')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Contacts' })).toBeInTheDocument();
+    expect(screen.queryByText('Could not load the directory')).not.toBeInTheDocument();
+  });
+
+  it('renders not found instead of the error boundary for the reported URL', () => {
+    fake.record = null;
+    render(
+      <DirectoryErrorBoundary>
+        <ContactRecordPage memberId="backfill" />
+      </DirectoryErrorBoundary>
+    );
+    expect(screen.getByText('Contact not found')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to Contacts' })).toBeInTheDocument();
+    expect(screen.queryByText('Could not load the directory')).not.toBeInTheDocument();
+  });
+
+  it('loads the audit trail for a real contact', () => {
+    fake.audit.results = [
+      {
+        action: 'update',
+        actorKind: 'system',
+        actorUserId: null,
+        at: 1,
+        changes: [],
+        relatedId: null,
+      },
+    ];
+    render(<ContactRecordPage memberId="M00012" />);
+    expect(screen.getAllByText('Contact updated').length).toBeGreaterThan(0);
   });
 
   it('renders the four tabs at 390', () => {

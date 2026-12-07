@@ -49,7 +49,15 @@ export function ContactRecordPage({ memberId, mergeMemberId = null }: ContactRec
   const searchParams = useSearchParams();
   const { record, isLoading } = useContactRecord(memberId);
   const ageGroups = useAgeGroupOptions();
-  const { entries, isLoading: isAuditLoading, isDone, loadMore } = useContactAudit(memberId);
+  // `listContactAudit` throws NOT_FOUND for an unknown ref, so it must not start before
+  // `getContactRecord` finds the contact. `record` is `undefined` while loading and `null`
+  // when the ref is unknown; both skip the audit, and the guard below renders not-found.
+  const {
+    entries,
+    isLoading: isAuditLoading,
+    isDone,
+    loadMore,
+  } = useContactAudit(record ? memberId : null);
   const { archiveContact, unarchiveContact, promoteContact } = useContactWrites();
   const { unlinkAccount } = useAccountLink();
   const dismiss = useDismissDuplicateSuggestion();
