@@ -10,7 +10,6 @@ import {
   reseedAuditedData,
   runSeedSeries,
   seedAuditedData,
-  seedCandidateIdentity,
   seedCandidatesWithIdentity,
 } from '../test-utils/referenceData';
 import { SEED_GROUPS } from './migrationData/auditedDataV1';
@@ -502,8 +501,7 @@ describe('reference data: release rehearsal', () => {
     expect(afterRetry).toHaveLength(32);
     expect(afterRetry.find((row) => row.candidateId === 'cand-012')?.fullName).toBe('Ranen Seow');
 
-    // Run the identity steps, then check the membership counts.
-    await seedCandidateIdentity(t);
+    // The series ran the identity steps: check the membership counts.
     expect(await countsByBatchYear(t)).toEqual({ 2024: 13, 2025: 5, 2026: 6, 2027: 8 });
 
     // An operator edit made after seeding survives a re-run of the series.

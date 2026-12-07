@@ -1,7 +1,7 @@
 /**
  * One-time candidate identity migrations: ratchet the id counter, create contacts, open memberships
- * and convert the legacy birth-year catalogue to batch years. The runner is deliberately separate
- * from `migrations.runAll` until production approval. Every step is idempotent.
+ * and convert the legacy birth-year catalogue to batch years. The deploy runs these steps through
+ * `migrations.runAll`. This runner stays for a dry run and a reset rerun. Every step is idempotent.
  */
 import { internal } from '../_generated/api';
 import { migrations } from '../migrations';
@@ -75,9 +75,9 @@ export const convertCandidateBatches = migrations.define({
 });
 
 /**
- * The identity migration. Run it once per deployment, directly after the code push.
- * A rerun writes no membership and issues no id. It is deliberately outside `runAll`
- * until production approval, like the contact backfill.
+ * The identity series. The deploy runs these same steps inside `migrations.runAll`; use this runner
+ * to rehearse with `dryRun` or to restart the series with `reset`.
+ * A rerun writes no membership and issues no id.
  * Usage: `npx convex run candidates/backfill:runCandidateIdentityMigration '{"dryRun":true}'`.
  */
 export const runCandidateIdentityMigration = migrations.runner([

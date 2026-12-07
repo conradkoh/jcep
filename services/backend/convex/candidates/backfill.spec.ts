@@ -1,4 +1,5 @@
 import { runToCompletion } from '@convex-dev/migrations';
+import { getFunctionName } from 'convex/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { createReferenceTestConvex, loginAsAdmin } from '../../test-utils/referenceData';
@@ -153,5 +154,23 @@ describe('candidate identity migration', () => {
       batchYears: [2027],
     });
     expect(created.id).toBe('cand-040');
+  });
+
+  test('every identity step is part of the deploy series', async () => {
+    // The deploy runs these steps through `migrations.runAll`. This guard fails when a step
+    // leaves the deploy series and the standalone runner keeps it.
+    const deploySteps = new Set(
+      (await createReferenceTestConvex().query(internal.migrations.getRunAllStatus, {})).pending
+    );
+    const identitySteps = [
+      internal.migrations.seedCandidates,
+      internal.candidates.backfill.seedCandidateIdCounter,
+      internal.directory.backfill.backfillCandidateContacts,
+      internal.candidates.backfill.backfillCandidateMemberships,
+      internal.candidates.backfill.convertCandidateBatches,
+    ];
+    for (const step of identitySteps) {
+      expect(deploySteps.has(getFunctionName(step))).toBe(true);
+    }
   });
 });

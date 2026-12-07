@@ -81,8 +81,9 @@ export async function seedAllAuditedData(
 }
 
 /**
- * The production seed path: one `runAll` runner over every group, then drain the batches the
- * component schedules. A group that throws records a `failed` runner status and stops the series —
+ * The production seed path: one `runAll` runner over every step of the deploy series, then drain
+ * the batches the component schedules. The series covers the seed groups, the identity steps and
+ * the contact backfill. A step that throws records a `failed` runner status and stops the series —
  * exactly what a failed production run leaves behind.
  */
 export async function runSeedSeries(

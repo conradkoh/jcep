@@ -2,8 +2,8 @@
  * One-time contact backfill for candidates, applications, rotation participants, review forms
  * and duplicate hints.
  *
- * The runner is deliberately separate from `migrations.runAll` until production approval.
- * Each migration is idempotent: a rerun with a reset cursor writes no new contact, changes no
+ * The deploy runs these steps through `migrations.runAll`. `runContactBackfill` below stays for a
+ * dry run and for a reset rerun. Each step is idempotent: a rerun writes no new contact, changes no
  * member ID, adds no rotation-history row and adds no duplicate suggestion pair.
  *
  * The report is read-only. It pages every table in bounded batches of 200 rows and never writes.
@@ -218,7 +218,8 @@ export const backfillDuplicateSuggestions = migrations.define({
 
 /**
  * Run candidates, then applications, then participants, then review forms, then duplicates.
- * Later steps must see every contact the earlier steps create.
+ * The deploy runs these same steps inside `migrations.runAll`; use this runner to rehearse with
+ * `dryRun` or to restart the series with `reset`.
  * Usage: `npx convex run directory/backfill:runContactBackfill`.
  */
 export const runContactBackfill = migrations.runner([

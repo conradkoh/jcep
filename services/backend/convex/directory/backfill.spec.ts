@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-
 import { runToCompletion } from '@convex-dev/migrations';
+import { getFunctionName } from 'convex/server';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { createReferenceTestConvex } from '../../test-utils/referenceData';
@@ -718,9 +717,20 @@ describe('directory backfill', () => {
     expect(report.pendingParticipants).toBe(0);
   });
 
-  test('the contact backfill runner stays out of runAll', () => {
-    // The runner is deliberately separate until production approval.
-    const source = readFileSync(new URL('../migrations.ts', import.meta.url), 'utf8');
-    expect(source).not.toContain('runContactBackfill');
+  test('every contact backfill step is part of the deploy series', async () => {
+    // The deploy runs these steps through `migrations.runAll`. This guard fails when a step
+    // leaves the deploy series and the standalone runner keeps it.
+    const status = await t.query(internal.migrations.getRunAllStatus, {});
+    const deploySteps = new Set(status.pending);
+    const contactSteps = [
+      internal.directory.backfill.backfillCandidateContacts,
+      internal.directory.backfill.backfillApplicationContacts,
+      internal.directory.backfill.backfillParticipantContacts,
+      internal.directory.backfill.backfillReviewFormContacts,
+      internal.directory.backfill.backfillDuplicateSuggestions,
+    ];
+    for (const step of contactSteps) {
+      expect(deploySteps.has(getFunctionName(step))).toBe(true);
+    }
   });
 });
