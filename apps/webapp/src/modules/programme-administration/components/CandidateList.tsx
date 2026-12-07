@@ -25,8 +25,9 @@ export function CandidateList({ candidates }: CandidateListProps) {
         <Table className="table-fixed w-full">
           <TableHeader className="sticky top-0 bg-card z-10">
             <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Year born</TableHead>
+              <TableHead className="w-[70%] md:w-[45%]">Name</TableHead>
+              <TableHead className="w-[30%] md:w-[20%]">Year born</TableHead>
+              <TableHead className="hidden md:table-cell md:w-[35%]">Batch years</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
