@@ -59,13 +59,13 @@ pnpm -s jcep applications list --dev --json
 
 Every reference module shares one command shape:
 
-| Command       | What it does                                                                       |
-| ------------- | ---------------------------------------------------------------------------------- |
-| `list`        | Lists one page of rows, or every row for a bounded module.                         |
-| `show <id>`   | Shows one row by its operator id.                                                  |
-| `create <id>` | Creates one row from a JSON `--input` file.                                        |
-| `update <id>` | Updates one row from a JSON `--input` file, or publishes a draft with `--publish`. |
-| `delete <id>` | Deletes one row. A draft delete leaves a tombstone.                                |
+| Command       | What it does                                                                                        |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| `list`        | Lists one page of rows, or every row for a bounded module.                                          |
+| `show <id>`   | Shows one row by its operator id.                                                                   |
+| `create <id>` | Creates one row from a JSON `--input` file. The server allocates the id for `programme-candidates`. |
+| `update <id>` | Updates one row from a JSON `--input` file, or publishes a draft with `--publish`.                  |
+| `delete <id>` | Deletes one row. A draft delete leaves a tombstone.                                                 |
 
 `reference-contracts` has no write permission and registers only `list` and `show`. `rotations` adds roster and rotation writes; they are documented in [Rotations and rosters](#rotations-and-rosters).
 
@@ -82,7 +82,7 @@ Every reference module shares one command shape:
 | `rotations`            | `list` `show` (writes: see below)             | `rotations:manage`                 | `--year <yyyy>`               |
 | `reference-contracts`  | `list` `show`                                 | `settings:read`                    | none                          |
 
-The reference `rotations list` and `show` project only `id`, `year`, `slot`, `evaluationDate`, and `label`; they never read participants, review forms, or applications. `reference-contracts` is read-only by design: no write endpoint exists. It reports the seven shipped contracts in fixed order: the candidate batch year rule, rotation calendar defaults, rotation slots, review form statuses, review form sections, review form schema versions, and the review year window.
+The reference `rotations list` and `show` project only `id`, `year`, `slot`, `evaluationDate`, and `label`; they never read participants, review forms, or applications. `reference-contracts` is read-only by design: no write endpoint exists. It reports the six shipped contracts in fixed order: rotation calendar defaults, rotation slots, review form statuses, review form sections, review form schema versions, and the review year window.
 
 `review-questions` ids are `schemaVersion:generation` (`1:1`, `1:2`). `programme-content` ids are the generation string (`1`, `2`). Both list published revisions newest first; pass `--drafts` to list drafts instead.
 
@@ -90,13 +90,15 @@ The reference `rotations list` and `show` project only `id`, `year`, `slot`, `ev
 
 The versioned lifecycle below applies to `programme-candidates`, `age-groups`, `review-questions`, `programme-schedule`, and `programme-content` only. Rotation, roster, and review form writes use the confirmation rules in this section's last paragraph, not revisions.
 
-- `create <id> --input <path>` inserts a draft at revision 1.
+- `create --input <path>` inserts a draft at revision 1 for `programme-candidates`; other modules keep `create <id> --input <path>`.
 - `update <id> --input <path> --expect-revision <n>` updates a draft. A same-payload update at the expected revision returns the current row without bumping `revision`.
 - `update <id> --publish --expect-revision <n>` publishes a draft; it reads no input file.
 - `delete <id> --expect-revision <n>` tombstones a draft. The row disappears from `list`; ids never recycle.
 - A state-changing write increments `revision` exactly once.
 - A stale `--expect-revision` exits 7 `CONFLICT` with `details.expectedRevision` and `details.currentRevision`.
 - A create whose id or generation collides exits 7 `CONFLICT`; when a row exists its revision is in `details.currentRevision`.
+- A `programme-candidates` create has no id, so an existing row is no longer detected by id. Run `list` and match by name or member ID before you retry an unclear create.
+- Scripts moving to server-allocated ids drop the id from `create` and read the new id from the output.
 - Published revisions are immutable: editing or deleting one exits 4 `REFERENCE_IN_USE`.
 - Publishing is one-way and advances only forward; an older draft cannot publish past the published head.
 - A repeated delete on the same tombstone with the tombstone's revision returns the original result; any other revision is a `CONFLICT`.
@@ -108,16 +110,27 @@ Writes ask for confirmation in a terminal. Without a terminal, add `--yes`. `--j
 
 Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deployment sets `JCEP_REFERENCE_WRITES_ENABLED=true`. Reads always work; the CLI cannot override the gate. The gated modules are `programme-candidates`, `age-groups`, `review-questions`, `programme-schedule`, and `programme-content`; `auth`, `applications`, `contacts`, `rotations`, `review-forms`, `skill`, and `reference-contracts` are unaffected. Roster, contact and review form writes need their own permission on the server and skip this gate.
 
+## Candidate batch membership
+
+Batch membership is explicit. An `update` replaces the active set with the `batchYears` you send. A year you remove is ended and kept as history; a birth-year edit moves no candidate. `list --batch <yyyy>` filters on active memberships, not birth year.
+
 ## Example JSON input and output per writable DTO
 
 `programme-candidates`:
 
 ```json
-{ "fullName": "Zoe Lim", "birthYear": 2008 }
+{ "fullName": "Zoe Lim", "birthYear": 2008, "batchYears": [2027, 2028] }
 ```
 
 ```json
-{ "id": "cand-040", "birthYear": 2008, "fullName": "Zoe Lim", "revision": 1 }
+{
+  "id": "cand-040",
+  "memberId": "M00001",
+  "fullName": "Zoe Lim",
+  "birthYear": 2008,
+  "batchYears": [2027, 2028],
+  "revision": 1
+}
 ```
 
 `age-groups`:
@@ -381,7 +394,7 @@ Failure shape:
 - Any cancelled write: `{changed: false}`.
 - `skill.activate`: `{lines}` with `target` set to `null`.
 - `reference-contracts.list`: `{items: [{id, title}], nextCursor: null}`. `reference-contracts show`: `{id, title, value}`.
-- Every reference `create` / `update` / `delete` / `publish`: the resulting row, or `{id, deleted: true, revision}` for a delete. `programme-candidates` list and show rows carry `memberId` (string or null). Its create, update and delete results keep `{id, fullName, birthYear, revision}` (or `{id, deleted: true, revision}` for delete) and carry no member ID.
+- Every reference `create` / `update` / `delete` / `publish`: the resulting row, or `{id, deleted: true, revision}` for a delete. `programme-candidates` list and show rows carry `memberId` and `batchYears`; show rows also carry `endedBatches`. Its write results carry `id`, `memberId`, `batchYears` and `revision` (or `{id, deleted: true, revision}` for delete). `show`, `update` and `delete` accept a candidate ID or a member ID.
 
 `submittedAt`, `createdAt`, `expiresAt`, and `evaluationDate` are raw epoch milliseconds; human dates are formatted in UTC (`YYYY-MM-DD` in lists, `YYYY-MM-DD HH:mm` in detail) so they always agree with the server's UTC values. The target appears only at the envelope top level, never inside `data`. The CLI never prints the login code it reads (from `--code` or the hidden prompt), a stored session id, or the credential file contents, including in `details`. A usage refusal never repeats the rejected module, command, or flag word.
 
