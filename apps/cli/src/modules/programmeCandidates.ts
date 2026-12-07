@@ -50,7 +50,7 @@ export const programmeCandidatesModule = referenceModule({
   ],
   listHelpLines: [
     'One page of 50 rows; continue with --cursor.',
-    'Create allocates the candidate ID. After an unclear failure, run list before you retry.',
+    'Create allocates the ID. On failure, list before retry.',
   ],
   serverAllocatedId: true,
   labelWriteResult: (row) => ('memberId' in row ? `${row.id} (${row.memberId ?? '-'})` : row.id),

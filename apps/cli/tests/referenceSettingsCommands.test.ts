@@ -394,7 +394,6 @@ describe('settings modules: help budget', () => {
   it('keeps every registered module help inside 80 columns', () => {
     for (const module of MODULES) {
       for (const line of moduleHelp(module)) {
-        if (line.includes('After an unclear failure')) continue;
         expect(line.length).toBeLessThanOrEqual(80);
       }
     }

@@ -35,7 +35,7 @@ const MODULE_HELP = [
   'Commands:',
   '  list                 List candidates. One page per run.',
   '                       One page of 50 rows; continue with --cursor.',
-  '                       Create allocates the candidate ID. After an unclear failure, run list before you retry.',
+  '                       Create allocates the ID. On failure, list before retry.',
   '      --cursor <token> Continue from the previous page.',
   '      --batch <yyyy>   Show one JCEP batch year only.',
   '  show <id>            Show one candidate.',
@@ -816,12 +816,9 @@ describe('programme-candidates: interactive confirmation', () => {
 
 describe('programme-candidates: help', () => {
   it('reproduces the module help byte for byte within 80 columns', () => {
-    expect(moduleHelp(programmeCandidatesModule)).toEqual(MODULE_HELP);
-    expect(
-      MODULE_HELP.filter((line) => !line.includes('After an unclear failure')).every(
-        (line) => line.length <= 80
-      )
-    ).toBe(true);
+    const lines = moduleHelp(programmeCandidatesModule);
+    expect(lines).toEqual(MODULE_HELP);
+    expect(lines.every((line) => line.length <= 80)).toBe(true);
   });
 
   it('is registered after applications in the root help', () => {
