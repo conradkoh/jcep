@@ -1,6 +1,6 @@
 # Candidate identity migration
 
-This runbook converts the frozen candidate snapshot into server-issued ids and explicit batch memberships. Run it once per deployment, directly after the code push.
+This runbook converts the frozen candidate snapshot into server-issued ids and explicit batch memberships. The deploy runs it. You do not run a command after the merge.
 
 ## What it changes
 
@@ -12,16 +12,18 @@ This runbook converts the frozen candidate snapshot into server-issued ids and e
 
 ## Order
 
-1. Push the code with the Phase A schema.
-2. Run the runner with `{"dryRun":true}` to inspect the work. The dry run exits non-zero by design.
-3. Run the runner.
-4. Run the runner again to confirm idempotency.
+1. Merge to `master`. The deploy pushes the Phase A schema and then runs `pnpm migrate`.
+2. `pnpm migrate` runs `migrations:runAll`, which includes the five identity steps.
+3. The migrate job waits until every step is done. Read `docs/migrations/deploy-migrations.md` for the wait and failure rules.
 
 ## Commands
 
 ```bash
+# Dry run: one batch, rolled back. Exits non-zero by design.
 npx convex run candidates/backfill:runCandidateIdentityMigration '{"dryRun":true}'
-npx convex run candidates/backfill:runCandidateIdentityMigration
+
+# Rerun or resume by hand. Only needed when the deploy job failed.
+npx convex run migrations:runAll --prod
 ```
 
 ## Dry run
@@ -30,7 +32,7 @@ The dry run runs one batch and then rolls it back. It prints `Error: Dry run att
 
 ## Migration window
 
-Until the runner finishes, `listCandidateBatches` returns nothing and batch filters return nothing. The batch reads follow membership rows, and the runner creates those rows. Run the runner directly after the push to keep the window short.
+Until the membership step finishes, `listCandidateBatches` returns nothing and batch filters return nothing. The batch reads follow membership rows. The window closes when the deploy job finishes, or earlier when the last batch of the membership step commits.
 
 ## Idempotency proof
 

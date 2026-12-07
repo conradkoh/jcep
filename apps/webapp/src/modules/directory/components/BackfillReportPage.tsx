@@ -73,9 +73,10 @@ export function BackfillReportPage() {
       </header>
 
       <Alert>
-        <AlertTitle>Run the backfill on the dev deployment first.</AlertTitle>
+        <AlertTitle>The deploy runs the backfill automatically.</AlertTitle>
         <AlertDescription>
-          Member IDs cannot be deleted.{' '}
+          Member IDs cannot be deleted. A merge runs the backfill once; rerun it by hand only when
+          the deploy job reported a failure.{' '}
           <code>npx convex run directory/backfill:runContactBackfill</code>
         </AlertDescription>
       </Alert>
