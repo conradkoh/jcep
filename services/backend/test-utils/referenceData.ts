@@ -28,6 +28,34 @@ export async function seedAuditedData(
   });
 }
 
+const IDENTITY_STEPS = [
+  internal.candidates.backfill.seedCandidateIdCounter,
+  internal.candidates.backfill.backfillCandidateMemberships,
+  internal.candidates.backfill.convertCandidateBatches,
+] as const;
+
+/**
+ * The identity steps that follow the frozen candidate seed: the id counter, the memberships and
+ * the catalogue conversion. The contact backfill stays out, so contact counts stay unchanged.
+ */
+export async function seedCandidateIdentity(
+  t: ReturnType<typeof createReferenceTestConvex>
+): Promise<void> {
+  for (const step of IDENTITY_STEPS) {
+    await t.run(async (ctx) => {
+      await runToCompletion(ctx, components.migrations, step);
+    });
+  }
+}
+
+/** The seeded candidate read model: frozen rows, the id counter and the memberships. */
+export async function seedCandidatesWithIdentity(
+  t: ReturnType<typeof createReferenceTestConvex>
+): Promise<void> {
+  await seedAuditedData(t);
+  await seedCandidateIdentity(t);
+}
+
 /** Re-run the candidate group from the beginning, as `reset: true` would. */
 export async function reseedAuditedData(
   t: ReturnType<typeof createReferenceTestConvex>

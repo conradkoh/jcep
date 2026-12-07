@@ -35,7 +35,6 @@ function rotation(id: string, year: number, slot: number): FakeRotation {
 }
 
 const CONTRACTS: FakeContract[] = [
-  { id: 'candidate-batch', title: 'Candidate batch year rule', value: { offset: 19 } },
   { id: 'rotation-calendar', title: 'Rotation calendar defaults', value: { monthDefaults: [] } },
   { id: 'rotation-slots', title: 'Rotation slots', value: { options: [] } },
   { id: 'review-statuses', title: 'Review form statuses', value: { statuses: [] } },
@@ -190,7 +189,7 @@ describe('reference-contracts: list and show', () => {
     const shown = await harness.run([
       'reference-contracts',
       'show',
-      'candidate-batch',
+      'rotation-calendar',
       '--dev',
       '--json',
     ]);

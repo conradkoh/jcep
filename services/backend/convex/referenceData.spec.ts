@@ -10,6 +10,8 @@ import {
   reseedAuditedData,
   runSeedSeries,
   seedAuditedData,
+  seedCandidateIdentity,
+  seedCandidatesWithIdentity,
 } from '../test-utils/referenceData';
 import { SEED_GROUPS } from './migrationData/auditedDataV1';
 
@@ -37,10 +39,16 @@ async function readAnchor(t: TestConvex): Promise<Doc<'referenceDataBootstrap'> 
   return await t.run(async (ctx) => (await ctx.db.query('referenceDataBootstrap').collect())[0]);
 }
 
-function countsByBirthYear(
-  rows: readonly Doc<'programmeCandidateBatches'>[]
-): Record<number, number> {
-  return Object.fromEntries(rows.map((row) => [row.birthYear, row.activeCount]));
+/** Open membership count per batch year. */
+async function countsByBatchYear(t: TestConvex): Promise<Record<number, number>> {
+  return await t.run(async (ctx) => {
+    const rows = await ctx.db.query('programmeCandidateMemberships').collect();
+    const counts: Record<number, number> = {};
+    for (const row of rows) {
+      if (row.endedAt === undefined) counts[row.batchYear] = (counts[row.batchYear] ?? 0) + 1;
+    }
+    return counts;
+  });
 }
 
 async function listPage(
@@ -84,9 +92,9 @@ describe('reference data: anchor', () => {
 });
 
 describe('reference data: candidate seed', () => {
-  test('seeds 32 candidates, four count rows and the completion marker', async () => {
+  test('seeds 32 candidates, four batch years and the completion marker', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
 
     const candidates = await collectCandidates(t);
     expect(candidates).toHaveLength(32);
@@ -94,18 +102,16 @@ describe('reference data: candidate seed', () => {
     expect(candidates.every((row) => row.revision === 1 && !row.deleted)).toBe(true);
     expect(candidates.find((row) => row.candidateId === 'cand-034')?.fullName).toBe("Ch'i Hui Tan");
 
-    expect(countsByBirthYear(await collectBatches(t))).toEqual({
-      2005: 13,
-      2006: 5,
-      2007: 6,
-      2008: 8,
-    });
+    expect(
+      (await collectBatches(t)).map((row) => row.batchYear).sort((a, b) => (a ?? 0) - (b ?? 0))
+    ).toEqual([2024, 2025, 2026, 2027]);
+    expect(await countsByBatchYear(t)).toEqual({ 2024: 13, 2025: 5, 2026: 6, 2027: 8 });
     expect((await readAnchor(t))?.completed).toEqual(['candidates']);
   });
 
   test('matches the legacy candidate projections batch for batch', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
     const { sessionId } = await loginAsAdmin(t);
 
     const batches = await t.query(api.programmeAdministration.listCandidateBatches, { sessionId });
@@ -131,19 +137,19 @@ describe('reference data: candidate seed', () => {
 
   test('a rerun and a reset keep an operator edit and deletion', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
     const { sessionId } = await loginAsAdmin(t);
     process.env[WRITES_ENV] = 'true';
 
     await t.mutation(api.programmeAdministration.updateCandidate, {
       sessionId,
-      candidateId: 'cand-008',
+      id: 'cand-008',
       expectedRevision: 1,
       fullName: 'Grace Chan Edited',
     });
     await t.mutation(api.programmeAdministration.deleteCandidate, {
       sessionId,
-      candidateId: 'cand-009',
+      id: 'cand-009',
       expectedRevision: 1,
     });
 
@@ -189,29 +195,23 @@ describe('reference data: candidate seed', () => {
 describe('reference data: write gate', () => {
   test('refuses every write while the gate is unset and allows it when set', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
     const { sessionId } = await loginAsAdmin(t);
+    const input = { sessionId, fullName: 'Zoe Lim', birthYear: 2008, batchYears: [2027] };
 
     delete process.env[WRITES_ENV];
     await expect(
-      t.mutation(api.programmeAdministration.createCandidate, {
-        sessionId,
-        candidateId: 'cand-040',
-        fullName: 'Zoe Lim',
-        birthYear: 2008,
-      })
+      t.mutation(api.programmeAdministration.createCandidate, input)
     ).rejects.toMatchObject({ data: { code: 'WRITE_DISABLED' } });
     expect(await collectCandidates(t)).toHaveLength(32);
 
     process.env[WRITES_ENV] = 'true';
-    expect(
-      await t.mutation(api.programmeAdministration.createCandidate, {
-        sessionId,
-        candidateId: 'cand-040',
-        fullName: 'Zoe Lim',
-        birthYear: 2008,
-      })
-    ).toEqual({ id: 'cand-040', fullName: 'Zoe Lim', birthYear: 2008, revision: 1 });
+    expect(await t.mutation(api.programmeAdministration.createCandidate, input)).toMatchObject({
+      id: 'cand-040',
+      memberId: 'M00001',
+      batchYears: [2027],
+      revision: 1,
+    });
 
     await reseedAuditedData(t);
     const candidates = await collectCandidates(t);
@@ -220,50 +220,48 @@ describe('reference data: write gate', () => {
   });
 });
 
-describe('reference data: lifecycle and projections', () => {
-  test('renames, moves and deletes keep the birth-year projection consistent', async () => {
+describe('reference data: lifecycle and memberships', () => {
+  test('renames, membership moves and deletes keep the membership counts consistent', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
     const { sessionId } = await loginAsAdmin(t);
     process.env[WRITES_ENV] = 'true';
 
     await t.mutation(api.programmeAdministration.updateCandidate, {
       sessionId,
-      candidateId: 'cand-008',
+      id: 'cand-008',
       expectedRevision: 1,
       fullName: 'Grace C.',
     });
-    expect(countsByBirthYear(await collectBatches(t))).toEqual({
-      2005: 13,
-      2006: 5,
-      2007: 6,
-      2008: 8,
-    });
+    expect(await countsByBatchYear(t)).toEqual({ 2024: 13, 2025: 5, 2026: 6, 2027: 8 });
 
     await t.mutation(api.programmeAdministration.updateCandidate, {
       sessionId,
-      candidateId: 'cand-008',
+      id: 'cand-008',
       expectedRevision: 2,
+      batchYears: [2025],
+    });
+    expect(await countsByBatchYear(t)).toEqual({ 2024: 12, 2025: 6, 2026: 6, 2027: 8 });
+
+    await t.mutation(api.programmeAdministration.updateCandidate, {
+      sessionId,
+      id: 'cand-008',
+      expectedRevision: 3,
       birthYear: 2006,
     });
-    expect(countsByBirthYear(await collectBatches(t))).toEqual({
-      2005: 12,
-      2006: 6,
-      2007: 6,
-      2008: 8,
+    expect(await countsByBatchYear(t)).toEqual({ 2024: 12, 2025: 6, 2026: 6, 2027: 8 });
+    expect(
+      await t.query(api.programmeAdministration.getCandidate, { sessionId, id: 'cand-008' })
+    ).toMatchObject({
+      batchYears: [2025],
     });
 
     await t.mutation(api.programmeAdministration.deleteCandidate, {
       sessionId,
-      candidateId: 'cand-010',
+      id: 'cand-010',
       expectedRevision: 1,
     });
-    expect(countsByBirthYear(await collectBatches(t))).toEqual({
-      2005: 11,
-      2006: 6,
-      2007: 6,
-      2008: 8,
-    });
+    expect(await countsByBatchYear(t)).toEqual({ 2024: 11, 2025: 6, 2026: 6, 2027: 8 });
     expect(
       await t.query(api.programmeAdministration.getCandidate, { sessionId, id: 'cand-010' })
     ).toBeNull();
@@ -272,43 +270,46 @@ describe('reference data: lifecycle and projections', () => {
 
     await t.mutation(api.programmeAdministration.createCandidate, {
       sessionId,
-      candidateId: 'cand-040',
       fullName: 'Zoe Lim',
       birthYear: 2009,
+      batchYears: [2030],
     });
-    expect((await collectBatches(t)).map((row) => row.birthYear)).toContain(2009);
+    expect((await collectBatches(t)).map((row) => row.batchYear)).toContain(2030);
+    expect(
+      await t.query(api.programmeAdministration.listCandidateBatches, { sessionId })
+    ).toContain(2030);
     await t.mutation(api.programmeAdministration.deleteCandidate, {
       sessionId,
-      candidateId: 'cand-040',
+      id: 'cand-040',
       expectedRevision: 1,
     });
-    expect((await collectBatches(t)).map((row) => row.birthYear)).not.toContain(2009);
+    expect((await collectBatches(t)).map((row) => row.batchYear)).toContain(2030);
+    expect(
+      await t.query(api.programmeAdministration.listCandidateBatches, { sessionId })
+    ).not.toContain(2030);
   });
 });
 
 describe('reference data: CAS and idempotency', () => {
-  test('repeats are stable and stale revisions are CONFLICT', async () => {
+  test('identical updates are stable and stale revisions are CONFLICT', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
     const { sessionId } = await loginAsAdmin(t);
     process.env[WRITES_ENV] = 'true';
 
-    const createInput = {
+    const created = await t.mutation(api.programmeAdministration.createCandidate, {
       sessionId,
-      candidateId: 'cand-040',
       fullName: 'Zoe Lim',
       birthYear: 2008,
-    };
-    const first = await t.mutation(api.programmeAdministration.createCandidate, createInput);
-    expect(await t.mutation(api.programmeAdministration.createCandidate, createInput)).toEqual(
-      first
-    );
-    const created = await collectCandidates(t);
-    expect(created.filter((row) => row.candidateId === 'cand-040')).toHaveLength(1);
+      batchYears: [2027],
+    });
+    expect(
+      (await collectCandidates(t)).filter((row) => row.candidateId === created.id)
+    ).toHaveLength(1);
 
     const samePayload = await t.mutation(api.programmeAdministration.updateCandidate, {
       sessionId,
-      candidateId: 'cand-040',
+      id: created.id,
       expectedRevision: 1,
       fullName: 'Zoe Lim',
     });
@@ -317,7 +318,7 @@ describe('reference data: CAS and idempotency', () => {
     await expect(
       t.mutation(api.programmeAdministration.updateCandidate, {
         sessionId,
-        candidateId: 'cand-040',
+        id: created.id,
         expectedRevision: 99,
         fullName: 'Other',
       })
@@ -327,7 +328,7 @@ describe('reference data: CAS and idempotency', () => {
 
     const updated = await t.mutation(api.programmeAdministration.updateCandidate, {
       sessionId,
-      candidateId: 'cand-040',
+      id: created.id,
       expectedRevision: 1,
       fullName: 'Zoe Lim Updated',
     });
@@ -335,14 +336,14 @@ describe('reference data: CAS and idempotency', () => {
 
     const deleted = await t.mutation(api.programmeAdministration.deleteCandidate, {
       sessionId,
-      candidateId: 'cand-040',
+      id: created.id,
       expectedRevision: 2,
     });
-    expect(deleted).toEqual({ id: 'cand-040', deleted: true, revision: 3 });
+    expect(deleted).toEqual({ id: created.id, deleted: true, revision: 3 });
     expect(
       await t.mutation(api.programmeAdministration.deleteCandidate, {
         sessionId,
-        candidateId: 'cand-040',
+        id: created.id,
         expectedRevision: 3,
       })
     ).toEqual(deleted);
@@ -350,7 +351,7 @@ describe('reference data: CAS and idempotency', () => {
     await expect(
       t.mutation(api.programmeAdministration.deleteCandidate, {
         sessionId,
-        candidateId: 'cand-040',
+        id: created.id,
         expectedRevision: 2,
       })
     ).rejects.toMatchObject({
@@ -359,45 +360,10 @@ describe('reference data: CAS and idempotency', () => {
   });
 });
 
-describe('reference data: candidate ids', () => {
-  test('accepts canonical new ids and rejects aliases and reserved ids', async () => {
-    const t = createReferenceTestConvex();
-    await seedAuditedData(t);
-    const { sessionId } = await loginAsAdmin(t);
-    process.env[WRITES_ENV] = 'true';
-
-    for (const candidateId of ['cand-040', 'cand-1000']) {
-      await t.mutation(api.programmeAdministration.createCandidate, {
-        sessionId,
-        candidateId,
-        fullName: `New ${candidateId}`,
-        birthYear: 2008,
-      });
-    }
-    for (const candidateId of ['cand-40', 'cand-0040', 'cand-008', 'cand-039', 'cand-abc']) {
-      await expect(
-        t.mutation(api.programmeAdministration.createCandidate, {
-          sessionId,
-          candidateId,
-          fullName: 'Rejected',
-          birthYear: 2008,
-        })
-      ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
-    }
-
-    const ids = (await collectCandidates(t)).map((row) => row.candidateId);
-    expect(ids).toContain('cand-040');
-    expect(ids).toContain('cand-1000');
-    expect(ids).not.toContain('cand-40');
-    expect(ids).not.toContain('cand-0040');
-    expect(ids).not.toContain('cand-abc');
-  });
-});
-
 describe('reference data: permissions', () => {
   test('refuses listing and writes without applications:manage', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
     const sessionId = await plainSessionId(t);
 
     await expect(
@@ -411,9 +377,9 @@ describe('reference data: permissions', () => {
     await expect(
       t.mutation(api.programmeAdministration.createCandidate, {
         sessionId,
-        candidateId: 'cand-040',
         fullName: 'Zoe Lim',
         birthYear: 2008,
+        batchYears: [2027],
       })
     ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
 
@@ -421,7 +387,7 @@ describe('reference data: permissions', () => {
     await expect(
       t.mutation(api.programmeAdministration.updateCandidate, {
         sessionId,
-        candidateId: 'cand-008',
+        id: 'cand-008',
         expectedRevision: 1,
         fullName: 'Nope',
       })
@@ -432,7 +398,7 @@ describe('reference data: permissions', () => {
 describe('reference data: pagination and limits', () => {
   test('paginates every active candidate once and rejects bad page sizes and cursors', async () => {
     const t = createReferenceTestConvex();
-    await seedAuditedData(t);
+    await seedCandidatesWithIdentity(t);
     const { sessionId } = await loginAsAdmin(t);
 
     const seen = new Set<string>();
@@ -486,11 +452,11 @@ describe('reference data: release rehearsal', () => {
     // The release run. The candidates group throws, so the series stops there.
     await runSeedSeries(t);
 
-    // The running application is unaffected: the legacy queries still resolve. Before any group
-    // completes, the table-backed directory is empty rather than falling back to hardcoded rows.
+    // Before any group completes, the catalogue is empty rather than falling back to a rule.
     expect(await t.query(api.programmeAdministration.listCandidateBatches, { sessionId })).toEqual(
       []
     );
+    expect(await collectBatches(t)).toEqual([]);
     const legacyBatch = await t.query(api.programmeAdministration.listCandidatesByBatch, {
       sessionId,
       jcepBatchYears: [2024],
@@ -535,21 +501,18 @@ describe('reference data: release rehearsal', () => {
     const afterRetry = await collectCandidates(t);
     expect(afterRetry).toHaveLength(32);
     expect(afterRetry.find((row) => row.candidateId === 'cand-012')?.fullName).toBe('Ranen Seow');
-    expect(countsByBirthYear(await collectBatches(t))).toEqual({
-      2005: 13,
-      2006: 5,
-      2007: 6,
-      2008: 8,
-    });
 
-    // An operator edit made after seeding survives a re-run of the series: the marker makes the
-    // candidates group an early return, so the row and the cohort projection both stay consistent.
+    // Run the identity steps, then check the membership counts.
+    await seedCandidateIdentity(t);
+    expect(await countsByBatchYear(t)).toEqual({ 2024: 13, 2025: 5, 2026: 6, 2027: 8 });
+
+    // An operator edit made after seeding survives a re-run of the series.
     process.env[WRITES_ENV] = 'true';
     await t.mutation(api.programmeAdministration.createCandidate, {
       sessionId,
-      candidateId: 'cand-040',
       fullName: 'Zoe Lim',
       birthYear: 2008,
+      batchYears: [2027],
     });
     delete process.env[WRITES_ENV];
 
@@ -560,11 +523,6 @@ describe('reference data: release rehearsal', () => {
     expect(afterOperatorEdit.find((row) => row.candidateId === 'cand-040')?.fullName).toBe(
       'Zoe Lim'
     );
-    expect(countsByBirthYear(await collectBatches(t))).toEqual({
-      2005: 13,
-      2006: 5,
-      2007: 6,
-      2008: 9,
-    });
+    expect(await countsByBatchYear(t)).toEqual({ 2024: 13, 2025: 5, 2026: 6, 2027: 9 });
   });
 });

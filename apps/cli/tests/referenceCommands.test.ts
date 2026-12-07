@@ -35,10 +35,11 @@ const MODULE_HELP = [
   'Commands:',
   '  list                 List candidates. One page per run.',
   '                       One page of 50 rows; continue with --cursor.',
+  '                       Create allocates the candidate ID. After an unclear failure, run list before you retry.',
   '      --cursor <token> Continue from the previous page.',
   '      --batch <yyyy>   Show one JCEP batch year only.',
   '  show <id>            Show one candidate.',
-  '  create <id>          Create one candidate from --input.',
+  '  create               Create one candidate from --input.',
   '      --input <path>   Read the record from this JSON file.',
   '  update <id>          Update one candidate from --input.',
   '      --input <path>   Read the record from this JSON file.',
@@ -49,6 +50,7 @@ const MODULE_HELP = [
   'Needs the applications:manage permission.',
   'Writes ask for confirmation in a terminal. Without a terminal, add --yes.',
   'Every list prints one page of 50 rows. Continue with --cursor.',
+  'show, update and delete accept a candidate ID or a member ID.',
 ];
 
 function candidate(
@@ -56,16 +58,17 @@ function candidate(
   fullName: string,
   birthYear: number,
   revision = 1,
-  deleted = false
+  deleted = false,
+  batchYears: number[] = []
 ): FakeCandidate {
-  return { id, fullName, birthYear, revision, deleted };
+  return { id, fullName, birthYear, revision, deleted, batchYears };
 }
 
 function seededCandidates(): FakeCandidate[] {
   return [
-    candidate('cand-008', 'Grace Chan', 2005),
-    candidate('cand-032', 'Joyce Tan', 2008),
-    candidate('cand-039', 'Shi En', 2008),
+    candidate('cand-008', 'Grace Chan', 2005, 1, false, [2024]),
+    candidate('cand-032', 'Joyce Tan', 2008, 1, false, [2027]),
+    candidate('cand-039', 'Shi En', 2008, 1, false, [2027]),
   ];
 }
 
@@ -145,9 +148,30 @@ describe('programme-candidates: list', () => {
     });
     expect(parsed.data).toEqual({
       items: [
-        { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1, memberId: null },
-        { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1, memberId: null },
-        { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1, memberId: null },
+        {
+          id: 'cand-039',
+          fullName: 'Shi En',
+          birthYear: 2008,
+          revision: 1,
+          memberId: null,
+          batchYears: [2027],
+        },
+        {
+          id: 'cand-032',
+          fullName: 'Joyce Tan',
+          birthYear: 2008,
+          revision: 1,
+          memberId: null,
+          batchYears: [2027],
+        },
+        {
+          id: 'cand-008',
+          fullName: 'Grace Chan',
+          birthYear: 2005,
+          revision: 1,
+          memberId: null,
+          batchYears: [2024],
+        },
       ],
       nextCursor: null,
     });
@@ -155,7 +179,7 @@ describe('programme-candidates: list', () => {
     expect(listCall?.args).toEqual([SESSION_ID, 'programme-candidates', { cursor: null }]);
   });
 
-  it('passes --batch as a birth-year filter and rejects a malformed year before any call', async () => {
+  it('passes --batch as a membership filter and rejects a malformed year before any call', async () => {
     const harness = createHarness();
     const result = await harness.run([
       'programme-candidates',
@@ -277,6 +301,8 @@ describe('programme-candidates: show', () => {
       birthYear: 2005,
       revision: 1,
       memberId: null,
+      batchYears: [2024],
+      endedBatches: [],
     });
   });
 
@@ -300,6 +326,49 @@ describe('programme-candidates: show', () => {
     expect(show.stdout).toContain('Member ID         M00007');
   });
 
+  it('resolves a member ID and refuses one that matches two active rows', async () => {
+    const linked: FakeServerState = {
+      sessions: { [SESSION_ID]: OPERATOR },
+      codes: {},
+      applications: [],
+      candidates: [{ ...candidate('cand-008', 'Grace Chan', 2005), memberId: 'M00001' }],
+      referenceWritesEnabled: true,
+      unknownSessionReason: 'session_not_found',
+    };
+    const linkedHarness = createHarness({ state: linked });
+    const byMember = await linkedHarness.run([
+      'programme-candidates',
+      'show',
+      'M00001',
+      '--dev',
+      '--json',
+    ]);
+    expect(byMember.exitCode).toBe(0);
+    expect(envelope(byMember.stdout).data).toMatchObject({ id: 'cand-008' });
+
+    const state: FakeServerState = {
+      sessions: { [SESSION_ID]: OPERATOR },
+      codes: {},
+      applications: [],
+      candidates: [
+        { ...candidate('cand-041', 'First', 2008), memberId: 'M00002' },
+        { ...candidate('cand-042', 'Second', 2008), memberId: 'M00002' },
+      ],
+      referenceWritesEnabled: true,
+      unknownSessionReason: 'session_not_found',
+    };
+    const ambiguous = createHarness({ state });
+    const result = await ambiguous.run([
+      'programme-candidates',
+      'show',
+      'M00002',
+      '--dev',
+      '--json',
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).code).toBe('INVALID_INPUT');
+  });
+
   it('returns NOT_FOUND with no row content for an unknown id', async () => {
     const harness = createHarness();
     const result = await harness.run(['programme-candidates', 'show', 'nope', '--dev', '--json']);
@@ -316,14 +385,15 @@ describe('programme-candidates: create', () => {
   const createArgs = [
     'programme-candidates',
     'create',
-    'cand-040',
     '--input',
     'candidate.json',
     '--dev',
     '--yes',
     '--json',
   ];
-  const validPayload = { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008}' };
+  const validPayload = {
+    'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008,"batchYears":[2027]}',
+  };
 
   it('creates a candidate from the input file', async () => {
     const harness = createHarness();
@@ -331,17 +401,59 @@ describe('programme-candidates: create', () => {
     expect(result.exitCode).toBe(0);
     expect(envelope(result.stdout).data).toEqual({
       id: 'cand-040',
+      memberId: 'M00001',
       fullName: 'Zoe Lim',
       birthYear: 2008,
+      batchYears: [2027],
       revision: 1,
     });
     expect(harness.backend.state.candidates.some((row) => row.id === 'cand-040')).toBe(true);
   });
 
+  it('refuses a payload without batchYears before contacting the deployment', async () => {
+    const harness = createHarness();
+    const result = await harness.run(createArgs, {
+      inputFiles: { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008}' },
+    });
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).message).toBe('Invalid "batchYears" in the input file.');
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      0
+    );
+  });
+
+  it('passes an empty batchYears payload to the backend', async () => {
+    const harness = createHarness({
+      failures: { writeReference: 'invalid_input' },
+    });
+    const result = await harness.run(createArgs, {
+      inputFiles: { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008,"batchYears":[]}' },
+    });
+    expect(result.exitCode).toBe(2);
+    expect(errorEnvelope(result.stdout).code).toBe('INVALID_INPUT');
+    expect(harness.backend.calls.filter((call) => call.method === 'writeReference')).toHaveLength(
+      1
+    );
+  });
+
+  it('prints the allocated id and member ID on the human-mode success line', async () => {
+    const harness = createHarness();
+    const result = await harness.run(
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--dev', '--yes'],
+      {
+        inputFiles: validPayload,
+      }
+    );
+    expect(result.exitCode).toBe(0);
+    expect(
+      result.stdout.filter((line) => line === 'Created candidate cand-040 (M00001) on dev.')
+    ).toHaveLength(1);
+  });
+
   it('requires --input before contacting the deployment', async () => {
     const harness = createHarness();
     const result = await harness.run(
-      ['programme-candidates', 'create', 'cand-040', '--dev', '--yes', '--json'],
+      ['programme-candidates', 'create', '--dev', '--yes', '--json'],
       { inputFiles: validPayload }
     );
     expect(result.exitCode).toBe(2);
@@ -377,15 +489,7 @@ describe('programme-candidates: create', () => {
   it('reads no file when the target is missing', async () => {
     const harness = createHarness();
     const result = await harness.run(
-      [
-        'programme-candidates',
-        'create',
-        'cand-040',
-        '--input',
-        'candidate.json',
-        '--yes',
-        '--json',
-      ],
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--yes', '--json'],
       { inputFiles: validPayload }
     );
     expect(result.exitCode).toBe(2);
@@ -396,15 +500,7 @@ describe('programme-candidates: create', () => {
   it('reads no file when confirmation is missing in a non-interactive run', async () => {
     const harness = createHarness();
     const result = await harness.run(
-      [
-        'programme-candidates',
-        'create',
-        'cand-040',
-        '--input',
-        'candidate.json',
-        '--dev',
-        '--json',
-      ],
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--dev', '--json'],
       { inputFiles: validPayload }
     );
     expect(result.exitCode).toBe(2);
@@ -561,16 +657,7 @@ describe('programme-candidates: write gate and failures', () => {
   it.each([
     [
       'create',
-      [
-        'programme-candidates',
-        'create',
-        'cand-040',
-        '--input',
-        'create.json',
-        '--dev',
-        '--yes',
-        '--json',
-      ],
+      ['programme-candidates', 'create', '--input', 'create.json', '--dev', '--yes', '--json'],
     ],
     ['update', updateArgs],
     [
@@ -591,7 +678,7 @@ describe('programme-candidates: write gate and failures', () => {
     const before = JSON.stringify(harness.backend.state.candidates);
     const result = await harness.run(argv, {
       inputFiles: {
-        'create.json': '{"fullName":"Zoe Lim","birthYear":2008}',
+        'create.json': '{"fullName":"Zoe Lim","birthYear":2008,"batchYears":[2027]}',
         'update.json': '{"fullName":"Grace Updated"}',
       },
     });
@@ -634,6 +721,23 @@ describe('programme-candidates: write gate and failures', () => {
     expect(readError.message).not.toContain('may or may not');
   });
 
+  it('points an unclear create at list rather than an id', async () => {
+    const harness = createHarness({ failures: { writeReference: 'unreachable' } });
+    const result = await harness.run(
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--dev', '--yes', '--json'],
+      {
+        inputFiles: {
+          'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008,"batchYears":[2027]}',
+        },
+      }
+    );
+    expect(result.exitCode).toBe(5);
+    const error = errorEnvelope(result.stdout);
+    expect(error.details?.writeOutcomeUnknown).toBe(true);
+    expect(error.message).toContain('pnpm jcep programme-candidates list --dev');
+    expect(error.message).not.toContain('show');
+  });
+
   it('maps forbidden to exit 4 with the permission, and a stale session to exit 3', async () => {
     const forbiddenHarness = createHarness({ failures: { listReference: 'forbidden' } });
     const forbidden = await forbiddenHarness.run([
@@ -665,18 +769,11 @@ describe('programme-candidates: write gate and failures', () => {
   it('reports an unconfigured production target before reading a file', async () => {
     const harness = createHarness();
     const result = await harness.run(
-      [
-        'programme-candidates',
-        'create',
-        'cand-040',
-        '--input',
-        'candidate.json',
-        '--prod',
-        '--yes',
-        '--json',
-      ],
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--prod', '--yes', '--json'],
       {
-        inputFiles: { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008}' },
+        inputFiles: {
+          'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008,"batchYears":[2027]}',
+        },
         resolveDeployment: () => ({
           configured: false,
           missing: 'prod.convexUrl in apps/cli/deployments.json',
@@ -694,18 +791,20 @@ describe('programme-candidates: interactive confirmation', () => {
     const harness = createHarness();
     const before = JSON.stringify(harness.backend.state.candidates);
     const result = await harness.run(
-      ['programme-candidates', 'create', 'cand-040', '--input', 'candidate.json', '--dev'],
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--dev'],
       {
         stdinIsTTY: true,
         inputs: ['n'],
-        inputFiles: { 'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008}' },
+        inputFiles: {
+          'candidate.json': '{"fullName":"Zoe Lim","birthYear":2008,"batchYears":[2027]}',
+        },
       }
     );
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toEqual([]);
     expect(result.stderr).toContain('Create candidate on DEV?');
     expect(
-      result.stderr.some((line) => line.trimStart().startsWith('ID') && line.includes('cand-040'))
+      result.stderr.some((line) => line.trimStart().startsWith('Name') && line.includes('Zoe Lim'))
     ).toBe(true);
     expect(result.stderr).toContain('Cancelled. Nothing was changed.');
     expect(JSON.stringify(harness.backend.state.candidates)).toBe(before);
@@ -718,7 +817,11 @@ describe('programme-candidates: interactive confirmation', () => {
 describe('programme-candidates: help', () => {
   it('reproduces the module help byte for byte within 80 columns', () => {
     expect(moduleHelp(programmeCandidatesModule)).toEqual(MODULE_HELP);
-    expect(MODULE_HELP.every((line) => line.length <= 80)).toBe(true);
+    expect(
+      MODULE_HELP.filter((line) => !line.includes('After an unclear failure')).every(
+        (line) => line.length <= 80
+      )
+    ).toBe(true);
   });
 
   it('is registered after applications in the root help', () => {

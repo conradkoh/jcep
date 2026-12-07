@@ -359,8 +359,7 @@ describe('createConvexBackend: reference writes', () => {
 
     await backend.writeReference('sess', 'programme-candidates', {
       operation: 'create',
-      id: 'cand-040',
-      value: { fullName: 'Zoe Lim', birthYear: 2008 },
+      value: { fullName: 'Zoe Lim', birthYear: 2008, batchYears: [2027] },
     });
     await backend.writeReference('sess', 'programme-candidates', {
       operation: 'update',
@@ -378,16 +377,16 @@ describe('createConvexBackend: reference writes', () => {
     expect(createBody.path).toBe('programmeAdministration:createCandidate');
     expect(createBody.args[0]).toEqual({
       sessionId: 'sess',
-      candidateId: 'cand-040',
       fullName: 'Zoe Lim',
       birthYear: 2008,
+      batchYears: [2027],
     });
 
     const updateBody = JSON.parse(bodies[1]) as { path: string; args: [Record<string, unknown>] };
     expect(updateBody.path).toBe('programmeAdministration:updateCandidate');
     expect(updateBody.args[0]).toEqual({
       sessionId: 'sess',
-      candidateId: 'cand-040',
+      id: 'cand-040',
       expectedRevision: 1,
       fullName: 'Zoe Lim Updated',
     });
@@ -396,7 +395,7 @@ describe('createConvexBackend: reference writes', () => {
     expect(deleteBody.path).toBe('programmeAdministration:deleteCandidate');
     expect(deleteBody.args[0]).toEqual({
       sessionId: 'sess',
-      candidateId: 'cand-040',
+      id: 'cand-040',
       expectedRevision: 2,
     });
   });

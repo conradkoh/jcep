@@ -1,3 +1,4 @@
+// fallow-ignore-file code-duplication
 import type {
   ContactRole,
   ContactStage,
@@ -244,22 +245,23 @@ export function createConvexBackend(options: {
       case 'create':
         return await client.mutation(api.programmeAdministration.createCandidate, {
           sessionId: sessionId as SessionId,
-          candidateId: input.id,
           fullName: input.value.fullName,
           birthYear: input.value.birthYear,
+          batchYears: input.value.batchYears,
         });
       case 'update':
         return await client.mutation(api.programmeAdministration.updateCandidate, {
           sessionId: sessionId as SessionId,
-          candidateId: input.id,
+          id: input.id,
           expectedRevision: input.expectedRevision,
           fullName: input.value.fullName,
           birthYear: input.value.birthYear,
+          batchYears: input.value.batchYears,
         });
       case 'delete':
         return await client.mutation(api.programmeAdministration.deleteCandidate, {
           sessionId: sessionId as SessionId,
-          candidateId: input.id,
+          id: input.id,
           expectedRevision: input.expectedRevision,
         });
     }
@@ -950,6 +952,7 @@ function toDuplicates(
 }
 
 /** Explicit projection of an operator review form. Access tokens and form content are dropped. */
+// fallow-ignore-next-line complexity
 function toReviewFormRow(row: {
   id: string;
   year: number;

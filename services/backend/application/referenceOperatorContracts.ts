@@ -1,3 +1,4 @@
+// fallow-ignore-file code-duplication
 /**
  * Browser-free typed projections shared by the Convex reference wrappers and the operator CLI.
  *
@@ -18,15 +19,25 @@ export interface Page<T> {
 
 export interface Candidate {
   id: string;
-  birthYear: number;
+  /** Member ID of the linked contact; null only for an active row not yet linked. */
+  memberId: string | null;
   fullName: string;
+  birthYear: number;
+  /** Active batch years, ascending. */
+  batchYears: number[];
   revision: RowRevision;
 }
 
-/** A candidate list or detail row: the write row plus the linked contact's member ID. */
+/** A candidate membership period that has ended. Show rows carry the history; list rows do not. */
+export interface CandidateMembershipPeriod {
+  batchYear: number;
+  startedAt: number;
+  endedAt: number;
+}
+
+/** A candidate read row: the write row plus the batch history. */
 export interface CandidateRow extends Candidate {
-  /** Member ID of the linked contact; null until the candidate is linked. */
-  memberId: string | null;
+  endedBatches?: CandidateMembershipPeriod[];
 }
 
 export interface AgeOption {
@@ -97,7 +108,6 @@ export interface RotationMetadata {
 }
 
 export interface ContractValueMap {
-  'candidate-batch': { offset: number };
   'rotation-calendar': { monthDefaults: number[] };
   'rotation-slots': { options: { value: number; label: string }[] };
   'review-statuses': { statuses: { code: ReviewStatus; label: string; filterLabel: string }[] };
@@ -129,7 +139,7 @@ export type Resource = keyof RowMap;
 export type WritableResource = Exclude<Resource, 'rotations' | 'reference-contracts'>;
 
 export interface CreateMap {
-  'programme-candidates': Pick<Candidate, 'fullName' | 'birthYear'>;
+  'programme-candidates': { fullName: string; birthYear: number; batchYears: number[] };
   'age-groups': Omit<AgeOption, 'id' | 'revision'>;
   'review-questions': Questions;
   'programme-schedule': Omit<Schedule, 'id' | 'revision'>;
@@ -165,8 +175,13 @@ type PublishVariant<K extends WritableResource> = K extends 'review-questions' |
   ? { operation: 'publish'; id: string; expectedRevision: number }
   : never;
 
+/** `programme-candidates` create carries no id: the server allocates it. */
+type CreateVariant<K extends WritableResource> = K extends 'programme-candidates'
+  ? { operation: 'create'; value: CreateMap[K] }
+  : { operation: 'create'; id: string; value: CreateMap[K] };
+
 export type WriteInput<K extends WritableResource> =
-  | { operation: 'create'; id: string; value: CreateMap[K] }
+  | CreateVariant<K>
   | { operation: 'update'; id: string; expectedRevision: number; value: UpdateMap[K] }
   | { operation: 'delete'; id: string; expectedRevision: number }
   | PublishVariant<K>;
@@ -177,6 +192,5 @@ export interface DeletedRow {
   revision: RowRevision;
 }
 
-/** Write results never carry a read-only projection such as the linked member ID. */
-type WriteRowMap = Omit<RowMap, 'programme-candidates'> & { 'programme-candidates': Candidate };
-export type WriteResult<K extends WritableResource> = WriteRowMap[K] | DeletedRow;
+/** Write results are the row the write produced; a delete returns the tombstone. */
+export type WriteResult<K extends WritableResource> = RowMap[K] | DeletedRow;

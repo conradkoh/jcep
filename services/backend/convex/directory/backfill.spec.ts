@@ -42,6 +42,12 @@ afterEach(async () => {
     for (const row of await ctx.db.query('programmeCandidateBatches').collect()) {
       await ctx.db.delete('programmeCandidateBatches', row._id);
     }
+    for (const row of await ctx.db.query('programmeCandidateMemberships').collect()) {
+      await ctx.db.delete('programmeCandidateMemberships', row._id);
+    }
+    for (const row of await ctx.db.query('programmeCandidateIdCounter').collect()) {
+      await ctx.db.delete('programmeCandidateIdCounter', row._id);
+    }
     for (const row of await ctx.db.query('contactRotationHistory').collect()) {
       await ctx.db.delete('contactRotationHistory', row._id);
     }

@@ -53,6 +53,12 @@ afterEach(async () => {
     for (const row of await ctx.db.query('programmeCandidateBatches').collect()) {
       await ctx.db.delete('programmeCandidateBatches', row._id);
     }
+    for (const row of await ctx.db.query('programmeCandidateMemberships').collect()) {
+      await ctx.db.delete('programmeCandidateMemberships', row._id);
+    }
+    for (const row of await ctx.db.query('programmeCandidateIdCounter').collect()) {
+      await ctx.db.delete('programmeCandidateIdCounter', row._id);
+    }
   });
 });
 
@@ -477,11 +483,11 @@ describe('contact directory functions', () => {
     const { sessionId } = await admin();
     process.env[WRITES_ENV] = 'true';
 
-    await t.mutation(api.programmeAdministration.createCandidate, {
+    const candidate = await t.mutation(api.programmeAdministration.createCandidate, {
       sessionId,
-      candidateId: 'cand-060',
       fullName: 'Zoe Lim',
       birthYear: 2010,
+      batchYears: [2029],
     });
     const submission = await t.mutation(api.jcepApplications.submitApplication, {
       fullName: 'Tan Wei Ming',
@@ -504,7 +510,7 @@ describe('contact directory functions', () => {
       contact: candidateContact.memberId,
     });
     expect(candidateRecord?.candidate).toEqual({
-      candidateId: 'cand-060',
+      candidateId: candidate.id,
       fullName: 'Zoe Lim',
       birthYear: 2010,
       deleted: false,
@@ -522,7 +528,7 @@ describe('contact directory functions', () => {
 
     await t.mutation(api.programmeAdministration.deleteCandidate, {
       sessionId,
-      candidateId: 'cand-060',
+      id: candidate.id,
       expectedRevision: 1,
     });
     const deletedRecord = await t.query(api.directory.contacts.getContactRecord, {
@@ -530,7 +536,7 @@ describe('contact directory functions', () => {
       contact: candidateContact.memberId,
     });
     expect(deletedRecord?.candidate).toEqual({
-      candidateId: 'cand-060',
+      candidateId: candidate.id,
       fullName: 'Zoe Lim',
       birthYear: 2010,
       deleted: true,

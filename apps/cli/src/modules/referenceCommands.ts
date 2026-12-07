@@ -8,6 +8,7 @@ import type {
   UpdateMap,
   WritableResource,
   WriteInput,
+  WriteResult,
 } from '@workspace/backend/application/referenceOperatorContracts';
 
 import {
@@ -46,6 +47,7 @@ import type {
 } from '../core/registry';
 import { classifyBackendFailure, requireSession } from '../core/session';
 import type { ActiveSession } from '../core/session';
+import { sanitizeInline } from '../core/terminalSafe';
 import { BackendError } from '../ports/JcepBackend';
 
 /** One operator resource. The factory owns every shared rule; the module supplies the rest. */
@@ -68,6 +70,12 @@ export interface ReferenceModuleConfig<K extends Resource> {
   bounded?: boolean;
   listFlags?: readonly FlagSpec[];
   listHelpLines?: readonly string[];
+  /** `true` ⇒ the server allocates the row id: `create` takes no positional and no id is sent. */
+  serverAllocatedId?: true;
+  /** The success-line subject. Defaults to the row id passed on the command line. */
+  labelWriteResult?(result: WriteResult<K & WritableResource>): string;
+  /** Extra module-footer lines, printed after the shared write and paging lines. */
+  extraHelpLines?: readonly string[];
   readListFilter?(input: CommandInput): Omit<ListInput<K>, 'cursor'>;
   parseCreate?(payload: unknown): CreateMap[K];
   parseUpdate?(payload: unknown): UpdateMap[K];
@@ -97,6 +105,7 @@ const PUBLISH_FLAG: FlagSpec = {
 const PUBLISH_HELP = ['Publishing is one-way: published rows cannot change.'];
 
 /** Builds the command surface every operator resource shares. */
+// fallow-ignore-next-line complexity
 export function referenceModule<K extends Resource>(config: ReferenceModuleConfig<K>): ModuleSpec {
   const commands: CommandSpec[] = [listCommand(config), showCommand(config)];
   if (config.writePermission !== undefined) {
@@ -120,6 +129,7 @@ export function referenceModule<K extends Resource>(config: ReferenceModuleConfi
       paged
         ? 'Every list prints one page of 50 rows. Continue with --cursor.'
         : 'The list returns every row at once; there is no --cursor.',
+      ...(config.extraHelpLines ?? []),
     ],
   };
 }
@@ -159,7 +169,9 @@ function createCommand<K extends Resource>(
   return {
     name: 'create',
     summary: `Create one ${config.noun} from --input.`,
-    positional: { name: 'id', label: `${config.noun} ID`, usageName: 'id' },
+    ...(config.serverAllocatedId === true
+      ? {}
+      : { positional: { name: 'id', label: `${config.noun} ID`, usageName: 'id' } }),
     flags: [INPUT_FLAG],
     changesData: true,
     run: (ctx, input) => runCreate(ctx, input, config, permission),
@@ -269,23 +281,36 @@ async function runShow<K extends Resource>(
 
 // ─── Writes ──────────────────────────────────────────────────────────────────
 
+// fallow-ignore-next-line complexity
 async function runCreate<K extends Resource>(
   ctx: CommandContext,
   input: CommandInput,
   config: ReferenceModuleConfig<K>,
   permission: Permission
 ): Promise<CommandResult> {
-  const id = input.positional ?? '';
+  const serverAllocated = config.serverAllocatedId === true;
+  const id = serverAllocated ? '' : (input.positional ?? '');
   const payload = await readPayload(ctx, input, config, 'create');
   const value = parseCreateValue(config, payload);
-  if (!(await confirmWrite(ctx, config, 'Create', id, null))) {
+  const confirmationId = serverAllocated
+    ? sanitizeInline((value as { fullName?: string }).fullName ?? '')
+    : id;
+  if (
+    !(await confirmWrite(
+      ctx,
+      config,
+      'Create',
+      confirmationId,
+      null,
+      serverAllocated ? 'Name' : undefined
+    ))
+  ) {
     return cancelledWrite(ctx, id);
   }
-  return finishWrite(ctx, config, permission, id, 'Created', {
-    operation: 'create',
-    id,
-    value,
-  });
+  const createInput = serverAllocated
+    ? ({ operation: 'create', value } as WriteInput<WritableResource>)
+    : ({ operation: 'create', id, value } as WriteInput<WritableResource>);
+  return finishWrite(ctx, config, permission, id, 'Created', createInput);
 }
 
 async function runUpdate<K extends Resource>(
@@ -376,9 +401,10 @@ async function finishWrite<K extends Resource>(
   const result = await executeWrite(ctx, config, permission, id, (session) =>
     ctx.backend.writeReference(session.sessionId, config.resource as WritableResource, input)
   );
+  const label = config.labelWriteResult?.(result as WriteResult<K & WritableResource>) ?? id;
   return {
     data: result,
-    stdout: [referenceWriteResult(ctx.targetLabel, verb, config.noun, id)],
+    stdout: [referenceWriteResult(ctx.targetLabel, verb, config.noun, label)],
   };
 }
 
@@ -496,18 +522,21 @@ async function readPayload<K extends Resource>(
 
 // ─── Confirmation and output ─────────────────────────────────────────────────
 
+// fallow-ignore-next-line complexity
 async function confirmWrite<K extends Resource>(
   ctx: CommandContext,
   config: ReferenceModuleConfig<K>,
   verb: string,
   id: string,
-  expectedRevision: number | null
+  expectedRevision: number | null,
+  idLabel?: string
 ): Promise<boolean> {
   if (ctx.yes) return true;
   for (const line of referenceWriteConfirmationLines({
     verb,
     noun: config.noun,
     targetLabel: ctx.targetLabel,
+    ...(idLabel === undefined ? {} : { idLabel }),
     id,
     expectedRevision,
   })) {
@@ -553,7 +582,7 @@ async function backendFailure<K extends Resource>(
           referenceWriteOutcomeUnknown({
             targetLabel: ctx.targetLabel,
             moduleName: options.config.name,
-            id: options.id ?? '',
+            id: options.id ?? null,
             devFlag: ctx.devFlag,
           }),
           { details: { writeOutcomeUnknown: true } }

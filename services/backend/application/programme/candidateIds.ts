@@ -9,28 +9,15 @@
 const CANDIDATE_ID_PATTERN = /^cand-(\d{3,12})$/;
 
 /** The canonical id for a sequence number: `formatCandidateId(40)` is `cand-040`. */
-// fallow-ignore-next-line unused-export
 export function formatCandidateId(sequence: number): string {
   return `cand-${String(sequence).padStart(3, '0')}`;
 }
 
 /** The sequence of a canonical id, or null when malformed or non-canonical. */
-// fallow-ignore-next-line unused-export
 export function readCandidateSequence(candidateId: string): number | null {
   const match = CANDIDATE_ID_PATTERN.exec(candidateId);
   if (match === null) return null;
   const sequence = Number(match[1]);
   if (!Number.isSafeInteger(sequence)) return null;
   return formatCandidateId(sequence) === candidateId ? sequence : null;
-}
-
-/**
- * @deprecated Client-supplied ids are removed. Kept only until the last caller migrates.
- */
-const FIRST_NEW_CANDIDATE_SEQUENCE = 40;
-
-/** @deprecated Client-supplied ids are removed. Kept only until the last caller migrates. */
-export function isNewCandidateId(candidateId: string): boolean {
-  const sequence = readCandidateSequence(candidateId);
-  return sequence !== null && sequence >= FIRST_NEW_CANDIDATE_SEQUENCE;
 }

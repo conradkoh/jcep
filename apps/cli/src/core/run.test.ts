@@ -121,15 +121,7 @@ describe('run: reference write policy', () => {
 
   it('refuses a create with no target before reading the input file', async () => {
     const result = await runCli(
-      [
-        'programme-candidates',
-        'create',
-        'cand-040',
-        '--input',
-        'candidate.json',
-        '--yes',
-        '--json',
-      ],
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--yes', '--json'],
       { modules }
     );
     expect(result.exitCode).toBe(2);
@@ -142,15 +134,7 @@ describe('run: reference write policy', () => {
 
   it('refuses a create without --yes in a non-interactive run before reading the input file', async () => {
     const result = await runCli(
-      [
-        'programme-candidates',
-        'create',
-        'cand-040',
-        '--input',
-        'candidate.json',
-        '--dev',
-        '--json',
-      ],
+      ['programme-candidates', 'create', '--input', 'candidate.json', '--dev', '--json'],
       { modules }
     );
     expect(result.exitCode).toBe(2);

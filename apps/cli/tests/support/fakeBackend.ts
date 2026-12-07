@@ -1,4 +1,3 @@
-import { jcepBatchYearToBirthYear } from '@workspace/backend/application/programme/candidateBatches';
 import type {
   ListInput,
   ListResult,
@@ -23,6 +22,7 @@ import type {
 import { BackendError } from '../../src/ports/JcepBackend';
 
 const REFERENCE_PAGE_SIZE = 50;
+const DEFAULT_BATCH_YEARS: number[] = [];
 
 export type FakeBackendMethod =
   | 'getState'
@@ -114,6 +114,10 @@ export interface FakeCandidate {
   deleted: boolean;
   /** Optional so existing fixtures stay valid; the fake normalises it to null. */
   memberId?: string | null;
+  /** Active batch years, ascending. Optional so existing fixtures stay valid. */
+  batchYears?: number[];
+  /** Ended membership periods; the fake appends one per year an update removes. */
+  endedBatches?: { batchYear: number; startedAt: number; endedAt: number }[];
 }
 
 export interface FakeAgeGroupOption {
@@ -251,6 +255,26 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   const rotations = (state.rotations ??= []);
   const contracts = (state.contracts ??= []);
 
+  function nextCandidateId(): string {
+    const sequence = state.candidates.reduce((highest, row) => {
+      const match = /^cand-(\d+)$/.exec(row.id);
+      return match === null ? highest : Math.max(highest, Number(match[1]));
+    }, 0);
+    return `cand-${String(sequence + 1).padStart(3, '0')}`;
+  }
+
+  function nextMemberId(): string {
+    const sequence = state.candidates.reduce((highest, row) => {
+      const match = /^M(\d+)$/.exec(row.memberId ?? '');
+      return match === null ? highest : Math.max(highest, Number(match[1]));
+    }, 0);
+    return `M${String(sequence + 1).padStart(5, '0')}`;
+  }
+
+  function normalizeBatchYears(years: readonly number[]): number[] {
+    return [...new Set(years)].sort((a, b) => a - b);
+  }
+
   const record = (method: FakeBackendMethod, args: unknown[]): void => {
     calls.push({ method, args });
     const failure = failures[method];
@@ -295,19 +319,13 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     userId: application.userId,
   });
 
+  // List rows and write results carry no history; only `getReference` adds `endedBatches`.
   const toCandidateRow = (candidate: FakeCandidate): RowMap['programme-candidates'] => ({
     id: candidate.id,
-    fullName: candidate.fullName,
-    birthYear: candidate.birthYear,
-    revision: candidate.revision,
     memberId: candidate.memberId ?? null,
-  });
-
-  // Write results keep the P1 candidate shape: the member ID is a read-only projection.
-  const toCandidateWriteRow = (candidate: FakeCandidate): WriteResult<'programme-candidates'> => ({
-    id: candidate.id,
     fullName: candidate.fullName,
     birthYear: candidate.birthYear,
+    batchYears: [...(candidate.batchYears ?? DEFAULT_BATCH_YEARS)].sort((a, b) => a - b),
     revision: candidate.revision,
   });
 
@@ -365,7 +383,7 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
             (candidate) =>
               !candidate.deleted &&
               (specific.batchYear === undefined ||
-                candidate.birthYear === jcepBatchYearToBirthYear(specific.batchYear))
+                (candidate.batchYears ?? DEFAULT_BATCH_YEARS).includes(specific.batchYear))
           )
           .sort(
             (left, right) =>
@@ -429,10 +447,20 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     requireIdentity(sessionId);
     switch (resource) {
       case 'programme-candidates': {
-        const found = state.candidates.find(
+        const byId = state.candidates.find(
           (candidate) => candidate.id === id && !candidate.deleted
         );
-        return found === undefined ? null : toCandidateRow(found);
+        if (byId !== undefined) {
+          return { ...toCandidateRow(byId), endedBatches: [...(byId.endedBatches ?? [])] };
+        }
+        const matches = state.candidates.filter(
+          (candidate) => candidate.memberId === id && !candidate.deleted
+        );
+        if (matches.length > 1) throw new BackendError('invalid_input');
+        const byMember = matches[0];
+        return byMember === undefined
+          ? null
+          : { ...toCandidateRow(byMember), endedBatches: [...(byMember.endedBatches ?? [])] };
       }
       case 'age-groups': {
         const found = ageGroupOptions.find((option) => option.id === id);
@@ -721,54 +749,81 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     }
   };
 
+  function resolveCandidate(id: string): FakeCandidate | undefined {
+    const byId = state.candidates.find((candidate) => candidate.id === id);
+    if (byId !== undefined) return byId;
+    const byMember = state.candidates.filter(
+      (candidate) => candidate.memberId === id && !candidate.deleted
+    );
+    if (byMember.length > 1) throw new BackendError('invalid_input');
+    return byMember[0];
+  }
+
+  function appendEnded(candidate: FakeCandidate, years: readonly number[]): void {
+    const at = now();
+    const ended = candidate.endedBatches ?? (candidate.endedBatches = []);
+    for (const batchYear of years) {
+      ended.push({ batchYear, startedAt: at, endedAt: at });
+    }
+  }
+
   const writeCandidate = (
     input: WriteInput<'programme-candidates'>
   ): WriteResult<'programme-candidates'> => {
-    const existing = state.candidates.find((candidate) => candidate.id === input.id);
     switch (input.operation) {
       case 'create': {
-        if (existing !== undefined) {
-          if (
-            !existing.deleted &&
-            existing.fullName === input.value.fullName &&
-            existing.birthYear === input.value.birthYear
-          ) {
-            return toCandidateWriteRow(existing);
-          }
-          throw new BackendError('conflict', {
-            details: { currentRevision: existing.revision },
-          });
-        }
+        if (input.value.batchYears.length === 0) throw new BackendError('invalid_input');
         const created: FakeCandidate = {
-          id: input.id,
+          id: nextCandidateId(),
+          memberId: nextMemberId(),
           fullName: input.value.fullName,
           birthYear: input.value.birthYear,
+          batchYears: normalizeBatchYears(input.value.batchYears),
           revision: 1,
           deleted: false,
+          endedBatches: [],
         };
         state.candidates.push(created);
-        return toCandidateWriteRow(created);
+        return toCandidateRow(created);
       }
       case 'update': {
+        const existing = resolveCandidate(input.id);
         if (existing === undefined || existing.deleted) throw new BackendError('not_found');
         requireRevision(existing.revision, input.expectedRevision);
         const fullName = input.value.fullName ?? existing.fullName;
         const birthYear = input.value.birthYear ?? existing.birthYear;
-        if (fullName === existing.fullName && birthYear === existing.birthYear) {
-          return toCandidateWriteRow(existing);
+        const current = [...(existing.batchYears ?? DEFAULT_BATCH_YEARS)];
+        let next = current;
+        if (input.value.batchYears !== undefined) {
+          if (input.value.batchYears.length === 0) throw new BackendError('invalid_input');
+          next = normalizeBatchYears(input.value.batchYears);
         }
+        const changed =
+          fullName !== existing.fullName ||
+          birthYear !== existing.birthYear ||
+          next.length !== current.length ||
+          next.some((year, index) => year !== current[index]);
+        if (!changed) return toCandidateRow(existing);
+        appendEnded(
+          existing,
+          current.filter((year) => !next.includes(year))
+        );
         existing.fullName = fullName;
         existing.birthYear = birthYear;
+        existing.batchYears = next;
         existing.revision += 1;
-        return toCandidateWriteRow(existing);
+        return toCandidateRow(existing);
       }
       case 'delete': {
+        const existing = resolveCandidate(input.id);
         if (existing === undefined) throw new BackendError('not_found');
         requireRevision(existing.revision, input.expectedRevision);
         if (existing.deleted) {
           return { id: existing.id, deleted: true, revision: existing.revision };
         }
+        appendEnded(existing, existing.batchYears ?? DEFAULT_BATCH_YEARS);
         existing.deleted = true;
+        existing.batchYears = [];
         existing.revision += 1;
         return { id: existing.id, deleted: true, revision: existing.revision };
       }

@@ -27,18 +27,39 @@ export const E2E_IDENTITY: FakeIdentity = {
 
 export function e2eCandidates(): FakeCandidate[] {
   return [
-    { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1, deleted: false },
-    { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1, deleted: false },
-    { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1, deleted: false },
+    {
+      id: 'cand-008',
+      fullName: 'Grace Chan',
+      birthYear: 2005,
+      revision: 1,
+      deleted: false,
+      batchYears: [2024],
+    },
+    {
+      id: 'cand-039',
+      fullName: 'Shi En',
+      birthYear: 2008,
+      revision: 1,
+      deleted: false,
+      batchYears: [2027],
+    },
+    {
+      id: 'cand-032',
+      fullName: 'Joyce Tan',
+      birthYear: 2008,
+      revision: 1,
+      deleted: false,
+      batchYears: [2027],
+    },
   ];
 }
 
 export function e2eContracts(): FakeContract[] {
   return [
     {
-      id: 'candidate-batch',
-      title: 'Candidate batch year rule',
-      value: { offset: 19 },
+      id: 'rotation-calendar',
+      title: 'Rotation calendar defaults',
+      value: { monthDefaults: [1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3] },
     },
   ];
 }
