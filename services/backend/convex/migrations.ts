@@ -8,7 +8,6 @@ import { internalMutation, internalQuery } from './_generated/server.js';
 import type { MutationCtx } from './_generated/server.js';
 import {
   ageGroupOptionSeedRows,
-  candidateSeedCountsByBirthYear,
   candidateSeedRows,
   programmeApplicationContentSeed,
   programmeScheduleSeed,
@@ -297,22 +296,6 @@ async function seedCandidateGroup(ctx: MutationCtx): Promise<void> {
   if (seeded.length !== candidateSeedRows.length) {
     throw new Error('Reference seed found unexpected candidate rows');
   }
-  for (const [birthYear, expectedCount] of candidateSeedCountsByBirthYear) {
-    const existing = await ctx.db
-      .query('programmeCandidateBatches')
-      .withIndex('by_birth_year', (q) => q.eq('birthYear', birthYear))
-      .first();
-    if (existing === null) {
-      await ctx.db.insert('programmeCandidateBatches', {
-        birthYear,
-        activeCount: expectedCount,
-      });
-      continue;
-    }
-    if (existing.activeCount !== expectedCount) {
-      throw new Error(`Reference seed count conflict for birth year ${birthYear}`);
-    }
-  }
 }
 
 /** Seed one fixed catalogue atomically; matching rows are accepted and anything else fails. */
@@ -525,6 +508,7 @@ async function requireSingleRow(
 }
 
 // The contact backfill runner lives in directory/backfill.ts and is deliberately not part of runAll until production approval.
+// The candidate identity runner lives in candidates/backfill.ts and is likewise outside runAll until production approval.
 export const runAll = migrations.runner([
   internal.migrations.unsetSessionExpiration,
   internal.migrations.setUserAccessLevelDefault,
