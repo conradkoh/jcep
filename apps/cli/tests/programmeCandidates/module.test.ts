@@ -13,7 +13,7 @@ import type {
 import { createFakeBackend } from '../support/fakeBackend';
 import { createFakeCredentialStore } from '../support/fakeCredentialStore';
 import { runCli } from '../support/harness';
-import type { HarnessResult , HarnessOptions } from '../support/harness';
+import type { HarnessResult, HarnessOptions } from '../support/harness';
 
 const SESSION_ID = 'session-candidates-operator';
 const DEV_URL = 'https://dev.convex.cloud';

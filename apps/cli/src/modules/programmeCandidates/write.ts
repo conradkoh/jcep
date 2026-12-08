@@ -18,7 +18,8 @@ import {
   readPayloadObject,
   readPayloadString,
   rejectUnknownPayloadKeys,
- invalidPayload } from '../referenceCommands';
+  invalidPayload,
+} from '../referenceCommands';
 
 const MODULE = 'programme-candidates';
 const CREATE_KEYS = ['fullName', 'birthYear', 'batchYears', 'memberId'] as const;
