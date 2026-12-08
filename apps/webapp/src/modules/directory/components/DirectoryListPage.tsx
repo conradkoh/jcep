@@ -12,7 +12,6 @@ import { CreateContactDialog } from './CreateContactDialog';
 import { DirectoryBatchFilter } from './DirectoryBatchFilter';
 import {
   DirectoryFilterControls,
-  DirectoryFiltersPopover,
   STAGE_OPTIONS,
   countActiveFilters,
   toContactFilters,
@@ -331,14 +330,6 @@ export function DirectoryListPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <div className="hidden lg:block">
-        <DirectoryFiltersPopover
-          values={filterValues}
-          onChange={(patch) => setFilterValues((previous) => ({ ...previous, ...patch }))}
-          rotations={rotations ?? []}
-        />
-      </div>
 
       {truncated && (
         <Alert>

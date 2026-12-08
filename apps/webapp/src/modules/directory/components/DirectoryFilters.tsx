@@ -3,7 +3,6 @@
 import { batchTag } from '@workspace/backend/application/directory/tags';
 import { reviewStatuses } from '@workspace/backend/application/review/contract';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
-import { SlidersHorizontal } from 'lucide-react';
 
 import {
   CONTACT_ROLE_OPTION_LABELS,
@@ -13,10 +12,7 @@ import {
 } from '../types';
 import { formatReviewStatus, formatRotationPeriod, recentYears } from '../utils/format';
 
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -102,7 +98,7 @@ export interface DirectoryFilterControlsProps {
   rotations: readonly Rotation[];
 }
 
-/** The seven controls. The mobile dialog and the desktop popover render the same component. */
+/** The seven controls inside the `Filters` dialog. */
 export function DirectoryFilterControls({
   values,
   onChange,
@@ -203,28 +199,4 @@ export function toContactFilters(
   if (values.hasAccount !== '') filters.hasAccount = values.hasAccount === 'linked';
   if (batchYears.length > 0) filters.tags = batchYears.map((year) => batchTag(Number(year)));
   return filters;
-}
-
-export type DirectoryFiltersPopoverProps = DirectoryFilterControlsProps;
-
-/** The secondary filters behind one button. The list page shows it at lg and above. */
-export function DirectoryFiltersPopover({
-  values,
-  onChange,
-  rotations,
-}: DirectoryFiltersPopoverProps) {
-  const activeCount = countActiveFilters(values);
-  return (
-    <Popover>
-      <PopoverTrigger render={<Button variant="outline" />}>
-        <SlidersHorizontal className="size-4" />
-        <span className="hidden lg:inline">More filters</span>
-        <span className="lg:hidden">Filters</span>
-        {activeCount > 0 && <Badge variant="secondary">{activeCount}</Badge>}
-      </PopoverTrigger>
-      <PopoverContent className="w-[320px] p-4">
-        <DirectoryFilterControls values={values} onChange={onChange} rotations={rotations} />
-      </PopoverContent>
-    </Popover>
-  );
 }
