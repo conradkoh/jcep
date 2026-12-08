@@ -70,7 +70,7 @@ function readServerState(): ServerStateFile {
 
 interface ServerStateFile {
   applications: { _id: string; archivedAt: number | null; archivedBy: string | null }[];
-  candidates?: { id: string; fullName: string; birthYear: number; deleted: boolean }[];
+  contacts?: { memberId: string; tags?: { namespace: string; value: string }[] }[];
   questionBanks?: { id: string; state: string }[];
   referenceWritesEnabled?: boolean;
   sessions: Record<string, unknown>;
@@ -408,7 +408,7 @@ describe('jcep cli e2e: programme candidates', () => {
     expect(result.code).toBe(0);
   }
 
-  it('creates a dual-batch candidate and reads the persisted row back', async () => {
+  it('creates a dual-batch candidate and reads the contact back', async () => {
     await loginDev();
     const inputPath = join(workDir, 'candidate.json');
     writeFileSync(
@@ -426,88 +426,95 @@ describe('jcep cli e2e: programme candidates', () => {
       '--json',
     ]);
     expect(created.code).toBe(0);
-    expect(created.stderr).toBe('');
     expect(jsonLine(created.stdout)).toMatchObject({
       ok: true,
       target: 'dev',
       command: 'programme-candidates.create',
       data: {
-        id: 'cand-040',
-        memberId: 'M00001',
+        memberId: 'M00040',
         fullName: 'Zoe Lim',
         birthYear: 2008,
         batchYears: [2027, 2028],
-        revision: 1,
+        createdContact: true,
       },
     });
 
-    const shown = await runJcep(['programme-candidates', 'show', 'cand-040', '--dev', '--json']);
+    for (const year of [2027, 2028]) {
+      const listed = await runJcep([
+        'programme-candidates',
+        'list',
+        '--batch',
+        String(year),
+        '--dev',
+        '--json',
+      ]);
+      expect(listed.code).toBe(0);
+      const data = jsonLine(listed.stdout).data as { items: { memberId: string }[] };
+      expect(data.items.map((row) => row.memberId)).toContain('M00040');
+    }
+
+    const shown = await runJcep(['contacts', 'show', 'M00040', '--dev', '--json']);
     expect(shown.code).toBe(0);
-    expect(jsonLine(shown.stdout)).toMatchObject({
-      data: {
-        id: 'cand-040',
-        batchYears: [2027, 2028],
-        endedBatches: [],
-        revision: 1,
-      },
-    });
+    const contact = jsonLine(shown.stdout).data as {
+      tags: { namespace: string; value: string; endedAt: number | null }[];
+      legacyCandidateId: string | null;
+    };
+    expect(contact.tags.filter((tag) => tag.endedAt === null).map((tag) => tag.value)).toEqual([
+      '2027',
+      '2028',
+    ]);
+    expect(contact.legacyCandidateId).toBeNull();
 
     const updatePath = join(workDir, 'candidate-update.json');
     writeFileSync(updatePath, JSON.stringify({ batchYears: [2028] }));
     const updated = await runJcep([
       'programme-candidates',
       'update',
-      'cand-040',
+      'M00040',
       '--input',
       updatePath,
-      '--expect-revision',
-      '1',
       '--dev',
       '--yes',
       '--json',
     ]);
     expect(updated.code).toBe(0);
-
-    const afterUpdate = await runJcep([
-      'programme-candidates',
-      'show',
-      'cand-040',
-      '--dev',
-      '--json',
-    ]);
-    const afterData = jsonLine(afterUpdate.stdout).data as {
-      batchYears: number[];
-      endedBatches: { batchYear: number }[];
-    };
-    expect(afterData.batchYears).toEqual([2028]);
-    expect(afterData.endedBatches).toHaveLength(1);
-    expect(afterData.endedBatches[0].batchYear).toBe(2027);
+    expect(jsonLine(updated.stdout)).toMatchObject({
+      data: { memberId: 'M00040', batchYears: [2028] },
+    });
 
     const deleted = await runJcep([
       'programme-candidates',
       'delete',
-      'cand-040',
-      '--expect-revision',
-      '2',
+      'M00040',
       '--dev',
       '--yes',
       '--json',
     ]);
     expect(deleted.code).toBe(0);
     expect(jsonLine(deleted.stdout)).toMatchObject({
-      data: { id: 'cand-040', deleted: true, revision: 3 },
+      data: { memberId: 'M00040', roleEnded: true },
     });
 
+    const afterDelete = await runJcep(['contacts', 'show', 'M00040', '--dev', '--json']);
+    expect(afterDelete.code).toBe(0);
+    const survivor = jsonLine(afterDelete.stdout).data as {
+      tags: { namespace: string; value: string; endedAt: number | null }[];
+    };
+    expect(survivor.tags.filter((tag) => tag.endedAt === null).map((tag) => tag.value)).toEqual([
+      '2028',
+    ]);
+
     const filtered = await runJcep([
-      'programme-candidates',
+      'contacts',
       'list',
-      '--batch',
-      '2027',
+      '--tag',
+      'jcep_batch:2028',
       '--dev',
       '--json',
     ]);
-    const items = (jsonLine(filtered.stdout).data as { items: { id: string }[] }).items;
-    expect(items.map((row) => row.id)).not.toContain('cand-040');
+    expect(filtered.code).toBe(0);
+    const members = (jsonLine(filtered.stdout).data as { items: { memberId: string }[] }).items;
+    expect(members.map((row) => row.memberId)).toContain('M00040');
   });
 
   it('refuses a missing input path without echoing the path', async () => {
@@ -549,10 +556,10 @@ describe('jcep cli e2e: programme candidates', () => {
       target: 'dev',
       command: 'programme-candidates.list',
     });
-    const data = envelope.data as { items: { id: string }[]; nextCursor: string | null };
+    const data = envelope.data as { items: { memberId: string }[]; nextCursor: string | null };
     expect(data.nextCursor).toBeNull();
-    expect(data.items.map((row) => row.id)).toContain('cand-008');
-    expect(data.items.map((row) => row.id)).toContain('cand-039');
+    expect(data.items.map((row) => row.memberId)).toContain('M00008');
+    expect(data.items.map((row) => row.memberId)).toContain('M00039');
   });
 });
 

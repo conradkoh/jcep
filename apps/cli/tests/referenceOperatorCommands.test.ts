@@ -48,7 +48,6 @@ function seedState(): FakeServerState {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     rotations: [
       rotation('rotation-2026-1', 2026, 1),
       rotation('rotation-2025-2', 2025, 2),

@@ -224,49 +224,6 @@ export function createConvexBackend(options: {
     }
   }
 
-  async function listCandidates(sessionId: string, input: ListInput<'programme-candidates'>) {
-    const page = await client.query(api.programmeAdministration.listCandidates, {
-      sessionId: sessionId as SessionId,
-      batchYear: input.batchYear,
-      paginationOpts: { numItems: REFERENCE_PAGE_SIZE, cursor: input.cursor },
-    });
-    return { items: page.items, nextCursor: page.nextCursor };
-  }
-
-  async function getCandidate(sessionId: string, id: string) {
-    return await client.query(api.programmeAdministration.getCandidate, {
-      sessionId: sessionId as SessionId,
-      id,
-    });
-  }
-
-  async function writeCandidate(sessionId: string, input: WriteInput<'programme-candidates'>) {
-    switch (input.operation) {
-      case 'create':
-        return await client.mutation(api.programmeAdministration.createCandidate, {
-          sessionId: sessionId as SessionId,
-          fullName: input.value.fullName,
-          birthYear: input.value.birthYear,
-          batchYears: input.value.batchYears,
-        });
-      case 'update':
-        return await client.mutation(api.programmeAdministration.updateCandidate, {
-          sessionId: sessionId as SessionId,
-          id: input.id,
-          expectedRevision: input.expectedRevision,
-          fullName: input.value.fullName,
-          birthYear: input.value.birthYear,
-          batchYears: input.value.batchYears,
-        });
-      case 'delete':
-        return await client.mutation(api.programmeAdministration.deleteCandidate, {
-          sessionId: sessionId as SessionId,
-          id: input.id,
-          expectedRevision: input.expectedRevision,
-        });
-    }
-  }
-
   async function listQuestionBanks(sessionId: string, input: ListInput<'review-questions'>) {
     const page = await client.query(api.reviewQuestionBanks.list, {
       sessionId: sessionId as SessionId,
@@ -395,8 +352,6 @@ export function createConvexBackend(options: {
     input: ListInput<Resource>
   ): Promise<ListResult<Resource>> {
     const handlers: Record<Resource, () => Promise<unknown>> = {
-      'programme-candidates': () =>
-        call(() => listCandidates(sessionId, input as ListInput<'programme-candidates'>)),
       'age-groups': () => call(() => listAgeGroups(sessionId)),
       'review-questions': () =>
         call(() => listQuestionBanks(sessionId, input as ListInput<'review-questions'>)),
@@ -416,7 +371,6 @@ export function createConvexBackend(options: {
     id: string
   ): Promise<RowMap[Resource] | null> {
     const handlers: Record<Resource, () => Promise<unknown>> = {
-      'programme-candidates': () => call(() => getCandidate(sessionId, id)),
       'age-groups': () => call(() => getAgeGroup(sessionId, id)),
       'review-questions': () => call(() => getQuestionBank(sessionId, id)),
       'programme-schedule': () => call(() => getProgrammeSchedule(sessionId, id)),
@@ -433,8 +387,6 @@ export function createConvexBackend(options: {
     input: WriteInput<WritableResource>
   ): Promise<WriteResult<WritableResource>> {
     const handlers: Record<WritableResource, () => Promise<unknown>> = {
-      'programme-candidates': () =>
-        call(() => writeCandidate(sessionId, input as WriteInput<'programme-candidates'>)),
       'age-groups': () => call(() => writeAgeGroup(sessionId, input as WriteInput<'age-groups'>)),
       'review-questions': () =>
         call(() => writeQuestionBank(sessionId, input as WriteInput<'review-questions'>)),
@@ -626,7 +578,7 @@ export function createConvexBackend(options: {
         const page = await client.query(api.directory.contacts.listContacts, {
           sessionId: sessionId as SessionId,
           search: input.search,
-          filters: { stage: input.stage, status: input.status },
+          filters: { stage: input.stage, status: input.status, tags: input.tags },
           paginationOpts: { numItems: CONTACT_PAGE_SIZE, cursor: input.cursor },
         });
         return {
@@ -739,6 +691,52 @@ export function createConvexBackend(options: {
           ageGroup: input.ageGroup,
         });
         return { participantId: String(result.participantId) };
+      }),
+
+    listCandidates: (sessionId, input) =>
+      call(async () => {
+        const page = await client.query(api.directory.candidates.listCandidates, {
+          sessionId: sessionId as SessionId,
+          batchYear: input.batchYear,
+          paginationOpts: { numItems: CONTACT_PAGE_SIZE, cursor: input.cursor },
+        });
+        return {
+          items: page.items,
+          nextCursor: page.nextCursor,
+          truncated: page.truncated,
+        };
+      }),
+
+    createCandidate: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.candidates.createCandidate, {
+          sessionId: sessionId as SessionId,
+          fullName: input.fullName,
+          birthYear: input.birthYear,
+          batchYears: input.batchYears,
+          memberId: input.memberId,
+        });
+        return { ...result, possibleDuplicates: toDuplicates(result.possibleDuplicates) };
+      }),
+
+    updateCandidate: (sessionId, input) =>
+      call(async () => {
+        const result = await client.mutation(api.directory.candidates.updateCandidate, {
+          sessionId: sessionId as SessionId,
+          member: input.member,
+          fullName: input.fullName,
+          birthYear: input.birthYear,
+          batchYears: input.batchYears,
+        });
+        return { ...result, possibleDuplicates: toDuplicates(result.possibleDuplicates) };
+      }),
+
+    deleteCandidate: (sessionId, input) =>
+      call(async () => {
+        return await client.mutation(api.directory.candidates.deleteCandidate, {
+          sessionId: sessionId as SessionId,
+          member: input.member,
+        });
       }),
 
     listReviewForms: (sessionId, input) =>
@@ -889,6 +887,7 @@ function toContactRow(row: {
   status: ContactStatus;
   phoneLast4: string | null;
   hasAccount: boolean;
+  tags: string[];
 }): ContactRow {
   return {
     contactId: String(row.contactId),
@@ -898,10 +897,11 @@ function toContactRow(row: {
     status: row.status,
     phoneLast4: row.phoneLast4 ?? null,
     hasAccount: row.hasAccount,
+    tags: row.tags ?? [],
   };
 }
 
-/** The person record keeps the identity, role, account and candidate facts a `show` prints. */
+/** The person record keeps the identity, role, account and tag facts a `show` prints. */
 // fallow-ignore-next-line complexity
 function toContactDetail(record: {
   contactId: string;
@@ -916,7 +916,8 @@ function toContactDetail(record: {
   mergedIntoMemberId: string | null;
   roles: { role: ContactRole; startedAt: number; endedAt: number | null; source: string }[];
   account: { name: string; email: string | null } | null;
-  candidate: { candidateId: string; deleted: boolean } | null;
+  tags: { namespace: string; value: string; startedAt: number; endedAt: number | null }[];
+  legacyCandidateId: string | null;
 }): ContactDetail {
   return {
     contactId: String(record.contactId),
@@ -938,10 +939,13 @@ function toContactDetail(record: {
       record.account === null
         ? null
         : { name: record.account.name, email: record.account.email ?? null },
-    candidate:
-      record.candidate === null
-        ? null
-        : { candidateId: record.candidate.candidateId, deleted: record.candidate.deleted },
+    tags: record.tags.map((tag) => ({
+      namespace: tag.namespace,
+      value: tag.value,
+      startedAt: tag.startedAt,
+      endedAt: tag.endedAt ?? null,
+    })),
+    legacyCandidateId: record.legacyCandidateId ?? null,
   };
 }
 

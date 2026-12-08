@@ -14,11 +14,11 @@ const GUIDE_HEADER: readonly string[] = [
 const PERMISSIONS: readonly string[] = [
   'Permissions',
   '  applications          applications:manage',
-  '  contacts              directory:manage',
+  '  contacts              directory:manage; --tag repeats for active tags',
   '  rotations             rotations:manage',
   '  review-forms          reviews:manage for list, show, create and update',
   '                        rotations:manage for link',
-  '  programme-candidates  applications:manage',
+  '  programme-candidates  directory:manage',
   '  age-groups            settings:read for reads, settings:write for writes',
   '  review-questions      reviews:manage',
   '  programme-schedule    settings:read for reads, settings:write for writes',

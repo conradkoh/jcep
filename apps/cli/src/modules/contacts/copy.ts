@@ -54,6 +54,14 @@ export function missingContact(memberId: string, targetLabel: TargetLabel): stri
   return `Error: No contact ${sanitizeInline(memberId)} on ${targetLabel}. Check the member ID and the target (--prod or --dev).`;
 }
 
+export function missingCandidate(memberId: string, targetLabel: TargetLabel): string {
+  return `Error: No candidate ${sanitizeInline(memberId)} on ${targetLabel}. Create the candidate first, then try again.`;
+}
+
+export function notACandidate(memberId: string, targetLabel: TargetLabel): string {
+  return `Error: Contact ${sanitizeInline(memberId)} on ${targetLabel} has no candidate role.`;
+}
+
 export function noAccountForEmail(email: string, targetLabel: TargetLabel): string {
   return `Error: No account on ${targetLabel} has the email ${sanitizeInline(email)}. Create the account first, then link it.`;
 }

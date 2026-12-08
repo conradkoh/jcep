@@ -1,7 +1,7 @@
 import { listEmpty } from './copy';
 import { fitColumn, sanitizeInline } from '../../core/terminalSafe';
 import type { TargetLabel } from '../../core/types';
-import type { ContactDetail, ContactRow } from '../../ports/JcepBackend';
+import type { ContactDetail, ContactRow, TagView } from '../../ports/JcepBackend';
 import { detailLine, tableLines } from '../referenceFormat';
 import { formatUtcDate } from '../utcDate';
 
@@ -35,6 +35,15 @@ function maskedPhone(last4: string | null): string {
   return last4 === null ? ABSENT : `${MASKED_PHONE_PREFIX}${last4}`;
 }
 
+/** Active tags as `ns:value`, ascending; `-` when none. */
+function activeTags(tags: readonly TagView[]): string {
+  const active = tags
+    .filter((tag) => tag.endedAt === null)
+    .map((tag) => `${tag.namespace}:${tag.value}`)
+    .sort();
+  return active.length === 0 ? ABSENT : active.join(', ');
+}
+
 /** The person record. This is the only place the module prints a full phone or an email. */
 export function renderDetail(detail: ContactDetail): string[] {
   return [
@@ -48,7 +57,8 @@ export function renderDetail(detail: ContactDetail): string[] {
     detailLine('Birth year', detail.birthYear === null ? ABSENT : String(detail.birthYear)),
     detailLine('Merged into', detail.mergedIntoMemberId ?? ABSENT),
     detailLine('Account', accountLabel(detail.account)),
-    detailLine('Candidate', candidateLabel(detail.candidate)),
+    detailLine('Tags', activeTags(detail.tags)),
+    detailLine('Legacy candidate ID', detail.legacyCandidateId ?? ABSENT),
     ...roleLines(detail.roles),
   ];
 }
@@ -61,12 +71,6 @@ function accountLabel(account: { name: string; email: string | null } | null): s
   if (account === null) return ABSENT;
   const name = sanitizeInline(account.name);
   return account.email === null ? name : `${name} (${sanitizeInline(account.email)})`;
-}
-
-function candidateLabel(candidate: { candidateId: string; deleted: boolean } | null): string {
-  if (candidate === null) return ABSENT;
-  const id = sanitizeInline(candidate.candidateId);
-  return candidate.deleted ? `${id} (deleted)` : id;
 }
 
 function roleLines(roles: ContactDetail['roles']): string[] {

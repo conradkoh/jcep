@@ -2,7 +2,7 @@ import { ageGroupsModule } from './ageGroups';
 import { applicationsModule } from './applications';
 import { authModule } from './auth';
 import { contactsModule } from './contacts';
-import { programmeCandidatesModule } from './programmeCandidates';
+import { programmeCandidatesModule } from './programmeCandidates/index';
 import { programmeContentModule } from './programmeContent';
 import { programmeScheduleModule } from './programmeSchedule';
 import { referenceContractsModule } from './referenceContracts';

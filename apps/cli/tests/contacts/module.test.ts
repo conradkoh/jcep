@@ -39,7 +39,6 @@ function seedState(): FakeServerState {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     rotations: [],
     contracts: [],
     referenceWritesEnabled: true,
@@ -102,6 +101,7 @@ function contactRow(): ContactRow {
     status: 'active',
     phoneLast4: '1234',
     hasAccount: true,
+    tags: [],
   };
 }
 
@@ -120,7 +120,11 @@ function contactDetail(): ContactDetail {
       { role: 'commander', startedAt: Date.UTC(2026, 0, 1), endedAt: null, source: 'promotion' },
     ],
     account: { name: 'Jane Tan', email: 'jane@example.com' },
-    candidate: null,
+    tags: [
+      { namespace: 'jcep_batch', value: '2027', startedAt: 1, endedAt: null },
+      { namespace: 'jcep_batch', value: '2026', startedAt: 1, endedAt: 2 },
+    ],
+    legacyCandidateId: 'cand-032',
   };
 }
 
@@ -136,7 +140,7 @@ describe('contacts list', () => {
     expect(result.exitCode).toBe(0);
     expect(result.backendCalls.find((call) => call.method === 'listContacts')?.args).toEqual([
       SESSION_ID,
-      { search: undefined, stage: undefined, status: undefined, cursor: null },
+      { search: undefined, stage: undefined, status: undefined, tags: undefined, cursor: null },
     ]);
     expect(envelope(result.stdout)).toMatchObject({
       ok: true,
@@ -167,8 +171,48 @@ describe('contacts list', () => {
     expect(result.exitCode).toBe(0);
     expect(result.backendCalls.find((call) => call.method === 'listContacts')?.args).toEqual([
       SESSION_ID,
-      { search: 'M00002', stage: 'commander', status: 'archived', cursor: 'tok' },
+      { search: 'M00002', stage: 'commander', status: 'archived', tags: undefined, cursor: 'tok' },
     ]);
+  });
+
+  it('passes one tag, repeated tags and a comma-joined tag to the backend', async () => {
+    const single = createHarness();
+    const singleResult = await single.run([
+      'contacts',
+      'list',
+      '--tag',
+      'jcep_batch:2027',
+      '--dev',
+      '--json',
+    ]);
+    expect(singleResult.exitCode).toBe(0);
+    expect(
+      singleResult.backendCalls.find((call) => call.method === 'listContacts')?.args[1]
+    ).toMatchObject({
+      tags: ['jcep_batch:2027'],
+    });
+
+    for (const flag of [
+      ['--tag', 'jcep_batch:2027', '--tag', 'jcep_batch:2028'],
+      ['--tag', 'jcep_batch:2027,jcep_batch:2028'],
+    ]) {
+      const harness = createHarness();
+      const result = await harness.run(['contacts', 'list', ...flag, '--dev', '--json']);
+      expect(result.exitCode).toBe(0);
+      expect(
+        result.backendCalls.find((call) => call.method === 'listContacts')?.args[1]
+      ).toMatchObject({
+        tags: ['jcep_batch:2027', 'jcep_batch:2028'],
+      });
+    }
+  });
+
+  it('refuses a blank tag before any backend call', async () => {
+    const harness = createHarness();
+    const result = await harness.run(['contacts', 'list', '--tag', ' , ', '--dev', '--json']);
+    expect(result.exitCode).toBe(2);
+    expect(envelope(result.stdout).error?.code).toBe('USAGE_INVALID_ARGUMENT');
+    expect(harness.backend.calls).toEqual([]);
   });
 
   it('refuses a bad stage or status before any backend call', async () => {
@@ -235,6 +279,19 @@ describe('contacts show', () => {
       MEMBER_ID,
     ]);
     expect(envelope(result.stdout).data).toEqual(contactDetail());
+  });
+
+  it('prints the active tags and the legacy candidate ID in human mode', async () => {
+    const harness = createHarness({ backend: { getContact: async () => contactDetail() } });
+    const result = await harness.run(['contacts', 'show', MEMBER_ID, '--dev']);
+
+    expect(result.exitCode).toBe(0);
+    const joined = result.stdout.join('\n');
+    expect(joined).toContain('Tags ');
+    expect(joined).toContain('jcep_batch:2027');
+    expect(joined).not.toContain('jcep_batch:2026');
+    expect(joined).toContain('Legacy candidate ID');
+    expect(joined).toContain('cand-032');
   });
 
   it('maps a missing contact to NOT_FOUND and a malformed ID to a usage error', async () => {
@@ -499,6 +556,7 @@ describe('contacts writes', () => {
             status: 'active',
             phoneLast4: null,
             hasAccount: false,
+            tags: [],
           });
           return FAKE_CREATE_RESULT;
         },

@@ -16,13 +16,13 @@ import type {
   ApplicationRow,
   AuthState,
   BackendFailureKind,
+  ContactDetail,
   JcepBackend,
   VerifyLoginCodeResult,
 } from '../../src/ports/JcepBackend';
 import { BackendError } from '../../src/ports/JcepBackend';
 
 const REFERENCE_PAGE_SIZE = 50;
-const DEFAULT_BATCH_YEARS: number[] = [];
 
 export type FakeBackendMethod =
   | 'getState'
@@ -58,6 +58,10 @@ export type OperatorMethodName =
   | 'findAccountsByEmail'
   | 'linkContactAccount'
   | 'unlinkContactAccount'
+  | 'listCandidates'
+  | 'createCandidate'
+  | 'updateCandidate'
+  | 'deleteCandidate'
   | 'listReviewForms'
   | 'getReviewForm'
   | 'createReviewForm'
@@ -106,18 +110,23 @@ export interface FakeApplication {
   memberId?: string | null;
 }
 
-export interface FakeCandidate {
-  id: string;
-  fullName: string;
-  birthYear: number;
-  revision: number;
-  deleted: boolean;
-  /** Optional so existing fixtures stay valid; the fake normalises it to null. */
-  memberId?: string | null;
-  /** Active batch years, ascending. Optional so existing fixtures stay valid. */
-  batchYears?: number[];
-  /** Ended membership periods; the fake appends one per year an update removes. */
-  endedBatches?: { batchYear: number; startedAt: number; endedAt: number }[];
+export interface FakeTag {
+  namespace: string;
+  value: string;
+  startedAt: number;
+  endedAt?: number;
+}
+
+/** A contact in the fake directory. The member ID is the identity. */
+export interface FakeContact {
+  contactId: string;
+  memberId: string;
+  displayName: string;
+  birthYear?: number | null;
+  status?: 'active' | 'archived' | 'merged';
+  roles?: { role: string; startedAt: number; endedAt?: number }[];
+  tags?: FakeTag[];
+  legacyCandidateId?: string | null;
 }
 
 export interface FakeAgeGroupOption {
@@ -171,7 +180,8 @@ export interface FakeServerState {
   sessions: Record<string, FakeIdentity>;
   codes: Record<string, FakeLoginCode>;
   applications: FakeApplication[];
-  candidates: FakeCandidate[];
+  /** Optional so existing literals stay valid; the fake normalises it to an array. */
+  contacts?: FakeContact[];
   /** Optional so existing fixtures and literals stay valid; the fake normalises them to arrays. */
   ageGroupOptions?: FakeAgeGroupOption[];
   programmeSchedules?: FakeSchedule[];
@@ -209,7 +219,7 @@ export function createEmptyFakeState(): FakeServerState {
     sessions: {},
     codes: {},
     applications: [],
-    candidates: [],
+    contacts: [],
     ageGroupOptions: [],
     programmeSchedules: [],
     questionBanks: [],
@@ -229,7 +239,7 @@ export function parseFakeServerState(text: string): FakeServerState {
     sessions: parsed.sessions ?? empty.sessions,
     codes: parsed.codes ?? empty.codes,
     applications: parsed.applications ?? empty.applications,
-    candidates: parsed.candidates ?? empty.candidates,
+    contacts: parsed.contacts ?? empty.contacts,
     ageGroupOptions: parsed.ageGroupOptions ?? empty.ageGroupOptions,
     programmeSchedules: parsed.programmeSchedules ?? empty.programmeSchedules,
     questionBanks: parsed.questionBanks ?? empty.questionBanks,
@@ -248,6 +258,7 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   const failures = options.failures ?? {};
   const now = options.now ?? (() => DEFAULT_FAKE_NOW);
   const calls: FakeBackendCall[] = [];
+  const contacts = (state.contacts ??= []);
   const ageGroupOptions = (state.ageGroupOptions ??= []);
   const programmeSchedules = (state.programmeSchedules ??= []);
   const questionBanks = (state.questionBanks ??= []);
@@ -255,17 +266,9 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
   const rotations = (state.rotations ??= []);
   const contracts = (state.contracts ??= []);
 
-  function nextCandidateId(): string {
-    const sequence = state.candidates.reduce((highest, row) => {
-      const match = /^cand-(\d+)$/.exec(row.id);
-      return match === null ? highest : Math.max(highest, Number(match[1]));
-    }, 0);
-    return `cand-${String(sequence + 1).padStart(3, '0')}`;
-  }
-
   function nextMemberId(): string {
-    const sequence = state.candidates.reduce((highest, row) => {
-      const match = /^M(\d+)$/.exec(row.memberId ?? '');
+    const sequence = contacts.reduce((highest, row) => {
+      const match = /^M(\d+)$/.exec(row.memberId);
       return match === null ? highest : Math.max(highest, Number(match[1]));
     }, 0);
     return `M${String(sequence + 1).padStart(5, '0')}`;
@@ -319,16 +322,6 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     userId: application.userId,
   });
 
-  // List rows and write results carry no history; only `getReference` adds `endedBatches`.
-  const toCandidateRow = (candidate: FakeCandidate): RowMap['programme-candidates'] => ({
-    id: candidate.id,
-    memberId: candidate.memberId ?? null,
-    fullName: candidate.fullName,
-    birthYear: candidate.birthYear,
-    batchYears: [...(candidate.batchYears ?? DEFAULT_BATCH_YEARS)].sort((a, b) => a - b),
-    revision: candidate.revision,
-  });
-
   const toAgeGroupRow = (option: FakeAgeGroupOption): RowMap['age-groups'] => ({
     id: option.id as RowMap['age-groups']['id'],
     reviewLabel: option.reviewLabel,
@@ -363,11 +356,6 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     };
   }
 
-  const compareDescendingId = (left: string, right: string): number => {
-    if (left === right) return 0;
-    return left < right ? 1 : -1;
-  };
-
   const listReferenceFor = async (
     sessionId: string,
     resource: Resource,
@@ -376,27 +364,6 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     record('listReference', [sessionId, resource, input]);
     requireIdentity(sessionId);
     switch (resource) {
-      case 'programme-candidates': {
-        const specific = input as ListInput<'programme-candidates'>;
-        const rows = state.candidates
-          .filter(
-            (candidate) =>
-              !candidate.deleted &&
-              (specific.batchYear === undefined ||
-                (candidate.batchYears ?? DEFAULT_BATCH_YEARS).includes(specific.batchYear))
-          )
-          .sort(
-            (left, right) =>
-              right.birthYear - left.birthYear || compareDescendingId(left.id, right.id)
-          );
-        const start = specific.cursor === null ? 0 : Number(specific.cursor);
-        if (!Number.isInteger(start) || start < 0) throw new BackendError('function_error');
-        const end = Math.min(start + REFERENCE_PAGE_SIZE, rows.length);
-        return {
-          items: rows.slice(start, end).map(toCandidateRow),
-          nextCursor: end < rows.length ? String(end) : null,
-        };
-      }
       case 'age-groups': {
         const rows = [...ageGroupOptions].sort(
           (left, right) => ageGroupOrder(left.id) - ageGroupOrder(right.id)
@@ -446,22 +413,6 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     record('getReference', [sessionId, resource, id]);
     requireIdentity(sessionId);
     switch (resource) {
-      case 'programme-candidates': {
-        const byId = state.candidates.find(
-          (candidate) => candidate.id === id && !candidate.deleted
-        );
-        if (byId !== undefined) {
-          return { ...toCandidateRow(byId), endedBatches: [...(byId.endedBatches ?? [])] };
-        }
-        const matches = state.candidates.filter(
-          (candidate) => candidate.memberId === id && !candidate.deleted
-        );
-        if (matches.length > 1) throw new BackendError('invalid_input');
-        const byMember = matches[0];
-        return byMember === undefined
-          ? null
-          : { ...toCandidateRow(byMember), endedBatches: [...(byMember.endedBatches ?? [])] };
-      }
       case 'age-groups': {
         const found = ageGroupOptions.find((option) => option.id === id);
         return found === undefined ? null : toAgeGroupRow(found);
@@ -501,8 +452,6 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     requireIdentity(sessionId);
     if (!state.referenceWritesEnabled) throw new BackendError('write_disabled');
     switch (resource) {
-      case 'programme-candidates':
-        return writeCandidate(input as WriteInput<'programme-candidates'>);
       case 'age-groups':
         return writeAgeGroup(input as WriteInput<'age-groups'>);
       case 'programme-schedule':
@@ -749,86 +698,67 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     }
   };
 
-  function resolveCandidate(id: string): FakeCandidate | undefined {
-    const byId = state.candidates.find((candidate) => candidate.id === id);
-    if (byId !== undefined) return byId;
-    const byMember = state.candidates.filter(
-      (candidate) => candidate.memberId === id && !candidate.deleted
-    );
-    if (byMember.length > 1) throw new BackendError('invalid_input');
-    return byMember[0];
-  }
+  const activeYears = (contact: FakeContact): number[] =>
+    (contact.tags ?? [])
+      .filter((tag) => tag.endedAt === undefined && tag.namespace === 'jcep_batch')
+      .map((tag) => Number(tag.value))
+      .sort((left, right) => left - right);
 
-  function appendEnded(candidate: FakeCandidate, years: readonly number[]): void {
-    const at = now();
-    const ended = candidate.endedBatches ?? (candidate.endedBatches = []);
-    for (const batchYear of years) {
-      ended.push({ batchYear, startedAt: at, endedAt: at });
+  const findContact = (ref: string): FakeContact => {
+    const found = contacts.find((contact) => contact.memberId === ref.trim().toUpperCase());
+    if (found === undefined) throw new BackendError('not_found');
+    return found;
+  };
+
+  const contactStageOf = (contact: FakeContact): ContactDetail['stage'] => {
+    if (hasOpenRole(contact, 'commander')) return 'commander';
+    if (hasOpenRole(contact, 'junior_commander')) return 'junior_commander';
+    if (hasOpenRole(contact, 'candidate')) return 'candidate';
+    if (hasOpenRole(contact, 'applicant')) return 'applicant';
+    return 'contact_only';
+  };
+
+  const hasOpenRole = (contact: FakeContact, role: string): boolean =>
+    (contact.roles ?? []).some((row) => row.role === role && row.endedAt === undefined);
+
+  const hasCandidateRole = (contact: FakeContact): boolean =>
+    (contact.roles ?? []).some((role) => role.role === 'candidate' && role.endedAt === undefined);
+
+  const hasAnyCandidateRole = (contact: FakeContact): boolean =>
+    (contact.roles ?? []).some((role) => role.role === 'candidate');
+
+  const setYears = (contact: FakeContact, years: readonly number[]): void => {
+    const tags = (contact.tags ??= []);
+    const next = normalizeBatchYears(years);
+    for (const tag of tags) {
+      if (
+        tag.namespace === 'jcep_batch' &&
+        tag.endedAt === undefined &&
+        !next.includes(Number(tag.value))
+      ) {
+        tag.endedAt = now();
+      }
     }
-  }
-
-  const writeCandidate = (
-    input: WriteInput<'programme-candidates'>
-  ): WriteResult<'programme-candidates'> => {
-    switch (input.operation) {
-      case 'create': {
-        if (input.value.batchYears.length === 0) throw new BackendError('invalid_input');
-        const created: FakeCandidate = {
-          id: nextCandidateId(),
-          memberId: nextMemberId(),
-          fullName: input.value.fullName,
-          birthYear: input.value.birthYear,
-          batchYears: normalizeBatchYears(input.value.batchYears),
-          revision: 1,
-          deleted: false,
-          endedBatches: [],
-        };
-        state.candidates.push(created);
-        return toCandidateRow(created);
-      }
-      case 'update': {
-        const existing = resolveCandidate(input.id);
-        if (existing === undefined || existing.deleted) throw new BackendError('not_found');
-        requireRevision(existing.revision, input.expectedRevision);
-        const fullName = input.value.fullName ?? existing.fullName;
-        const birthYear = input.value.birthYear ?? existing.birthYear;
-        const current = [...(existing.batchYears ?? DEFAULT_BATCH_YEARS)];
-        let next = current;
-        if (input.value.batchYears !== undefined) {
-          if (input.value.batchYears.length === 0) throw new BackendError('invalid_input');
-          next = normalizeBatchYears(input.value.batchYears);
-        }
-        const changed =
-          fullName !== existing.fullName ||
-          birthYear !== existing.birthYear ||
-          next.length !== current.length ||
-          next.some((year, index) => year !== current[index]);
-        if (!changed) return toCandidateRow(existing);
-        appendEnded(
-          existing,
-          current.filter((year) => !next.includes(year))
-        );
-        existing.fullName = fullName;
-        existing.birthYear = birthYear;
-        existing.batchYears = next;
-        existing.revision += 1;
-        return toCandidateRow(existing);
-      }
-      case 'delete': {
-        const existing = resolveCandidate(input.id);
-        if (existing === undefined) throw new BackendError('not_found');
-        requireRevision(existing.revision, input.expectedRevision);
-        if (existing.deleted) {
-          return { id: existing.id, deleted: true, revision: existing.revision };
-        }
-        appendEnded(existing, existing.batchYears ?? DEFAULT_BATCH_YEARS);
-        existing.deleted = true;
-        existing.batchYears = [];
-        existing.revision += 1;
-        return { id: existing.id, deleted: true, revision: existing.revision };
+    for (const year of next) {
+      if (
+        !tags.some(
+          (tag) =>
+            tag.namespace === 'jcep_batch' &&
+            tag.value === String(year) &&
+            tag.endedAt === undefined
+        )
+      ) {
+        tags.push({ namespace: 'jcep_batch', value: String(year), startedAt: now() });
       }
     }
   };
+
+  const toCandidateRow = (contact: FakeContact) => ({
+    memberId: contact.memberId,
+    fullName: contact.displayName,
+    birthYear: contact.birthYear ?? null,
+    batchYears: activeYears(contact),
+  });
 
   return {
     state,
@@ -922,6 +852,166 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     getReference: getReferenceFor as JcepBackend['getReference'],
     writeReference: writeReferenceFor as JcepBackend['writeReference'],
     ...operatorDefaults(record),
+
+    listContacts: async (sessionId, input) => {
+      record('listContacts', [sessionId, input]);
+      const selected = (input.tags ?? []).map((tag) => tag.trim());
+      const visible = contacts.filter(
+        (contact) =>
+          (contact.status ?? 'active') === (input.status ?? 'active') &&
+          (input.stage === undefined || contactStageOf(contact) === input.stage) &&
+          (selected.length === 0 ||
+            selected.some((tag) =>
+              (contact.tags ?? []).some(
+                (row) => row.endedAt === undefined && `${row.namespace}:${row.value}` === tag
+              )
+            ))
+      );
+      const start = input.cursor === null ? 0 : Number(input.cursor);
+      if (!Number.isInteger(start) || start < 0) {
+        return { items: [], nextCursor: null, truncated: false };
+      }
+      const end = Math.min(start + REFERENCE_PAGE_SIZE, visible.length);
+      return {
+        items: visible.slice(start, end).map((contact) => ({
+          contactId: contact.contactId,
+          memberId: contact.memberId,
+          displayName: contact.displayName,
+          stage: contactStageOf(contact),
+          status: (contact.status ?? 'active') as 'active' | 'archived' | 'merged',
+          phoneLast4: null,
+          hasAccount: false,
+          tags: (contact.tags ?? [])
+            .filter((tag) => tag.endedAt === undefined)
+            .map((tag) => `${tag.namespace}:${tag.value}`)
+            .sort(),
+        })),
+        nextCursor: end < visible.length ? String(end) : null,
+        truncated: false,
+      };
+    },
+
+    getContact: async (sessionId, ref) => {
+      record('getContact', [sessionId, ref]);
+      const contact = contacts.find((row) => row.memberId === ref.trim().toUpperCase());
+      if (contact === undefined) return null;
+      return {
+        contactId: contact.contactId,
+        memberId: contact.memberId,
+        displayName: contact.displayName,
+        phone: null,
+        email: null,
+        birthYear: contact.birthYear ?? null,
+        stage: contactStageOf(contact),
+        status: (contact.status ?? 'active') as 'active' | 'archived' | 'merged',
+        mergedIntoMemberId: null,
+        roles: (contact.roles ?? []).map((role) => ({
+          role: role.role as 'applicant' | 'candidate' | 'junior_commander' | 'commander',
+          startedAt: role.startedAt,
+          endedAt: role.endedAt ?? null,
+          source: 'candidate',
+        })),
+        account: null,
+        tags: (contact.tags ?? []).map((tag) => ({
+          namespace: tag.namespace,
+          value: tag.value,
+          startedAt: tag.startedAt,
+          endedAt: tag.endedAt ?? null,
+        })),
+        legacyCandidateId: contact.legacyCandidateId ?? null,
+      };
+    },
+
+    listCandidates: async (sessionId, input) => {
+      record('listCandidates', [sessionId, input]);
+      if (input.batchYear !== undefined && !Number.isInteger(input.batchYear)) {
+        throw new BackendError('invalid_input');
+      }
+      const rows = contacts
+        .filter((contact) => hasCandidateRole(contact) && (contact.status ?? 'active') === 'active')
+        .filter(
+          (contact) =>
+            input.batchYear === undefined || activeYears(contact).includes(input.batchYear)
+        )
+        .sort(
+          (left, right) =>
+            (right.birthYear ?? 0) - (left.birthYear ?? 0) ||
+            left.memberId.localeCompare(right.memberId)
+        );
+      const start = input.cursor === null ? 0 : Number(input.cursor);
+      if (!Number.isInteger(start) || start < 0) throw new BackendError('function_error');
+      const end = Math.min(start + REFERENCE_PAGE_SIZE, rows.length);
+      return {
+        items: rows.slice(start, end).map(toCandidateRow),
+        nextCursor: end < rows.length ? String(end) : null,
+        truncated: false,
+      };
+    },
+
+    createCandidate: async (sessionId, input) => {
+      record('createCandidate', [sessionId, input]);
+      if (input.memberId !== undefined) {
+        if (input.fullName !== undefined || input.birthYear !== undefined) {
+          throw new BackendError('invalid_input');
+        }
+        const contact = findContact(input.memberId);
+        if (
+          (contact.roles ?? []).every(
+            (role) => role.endedAt !== undefined || role.role !== 'candidate'
+          )
+        ) {
+          (contact.roles ??= []).push({ role: 'candidate', startedAt: now() });
+        }
+        setYears(contact, input.batchYears ?? []);
+        return { ...toCandidateRow(contact), createdContact: false, possibleDuplicates: [] };
+      }
+      if (input.fullName === undefined || input.birthYear === undefined) {
+        throw new BackendError('invalid_input');
+      }
+      if (input.fullName.trim() === '' || !Number.isInteger(input.birthYear)) {
+        throw new BackendError('invalid_input');
+      }
+      const created: FakeContact = {
+        contactId: `contact-${contacts.length + 1}`,
+        memberId: nextMemberId(),
+        displayName: input.fullName.trim(),
+        birthYear: input.birthYear,
+        status: 'active',
+        roles: [{ role: 'candidate', startedAt: now() }],
+        tags: [],
+      };
+      setYears(created, input.batchYears ?? []);
+      contacts.push(created);
+      return { ...toCandidateRow(created), createdContact: true, possibleDuplicates: [] };
+    },
+
+    updateCandidate: async (sessionId, input) => {
+      record('updateCandidate', [sessionId, input]);
+      const contact = findContact(input.member);
+      if (!hasAnyCandidateRole(contact)) throw new BackendError('not_found');
+      if (input.fullName !== undefined) {
+        if (input.fullName.trim() === '') throw new BackendError('invalid_input');
+        contact.displayName = input.fullName.trim();
+      }
+      if (input.birthYear !== undefined) {
+        if (!Number.isInteger(input.birthYear)) throw new BackendError('invalid_input');
+        contact.birthYear = input.birthYear;
+      }
+      if (input.batchYears !== undefined) setYears(contact, input.batchYears);
+      return { ...toCandidateRow(contact), possibleDuplicates: [] };
+    },
+
+    deleteCandidate: async (sessionId, input) => {
+      record('deleteCandidate', [sessionId, input]);
+      const contact = findContact(input.member);
+      if (!hasAnyCandidateRole(contact)) throw new BackendError('not_found');
+      const open = (contact.roles ?? []).find(
+        (role) => role.role === 'candidate' && role.endedAt === undefined
+      );
+      if (open !== undefined) open.endedAt = now();
+      return { memberId: contact.memberId, roleEnded: open !== undefined };
+    },
+
     ...options.overrides,
   };
 }
@@ -1008,6 +1098,35 @@ function operatorDefaults(
     unlinkContactAccount: async (sessionId, ref) => {
       record('unlinkContactAccount', [sessionId, ref]);
       return { contactId: FAKE_CONTACT_ID };
+    },
+    listCandidates: async (sessionId, input) => {
+      record('listCandidates', [sessionId, input]);
+      return { items: [], nextCursor: null, truncated: false };
+    },
+    createCandidate: async (sessionId, input) => {
+      record('createCandidate', [sessionId, input]);
+      return {
+        memberId: FAKE_CONTACT_MEMBER_ID,
+        fullName: input.fullName ?? '',
+        birthYear: input.birthYear ?? null,
+        batchYears: [],
+        createdContact: false,
+        possibleDuplicates: [],
+      };
+    },
+    updateCandidate: async (sessionId, input) => {
+      record('updateCandidate', [sessionId, input]);
+      return {
+        memberId: input.member,
+        fullName: input.fullName ?? '',
+        birthYear: input.birthYear ?? null,
+        batchYears: [],
+        possibleDuplicates: [],
+      };
+    },
+    deleteCandidate: async (sessionId, input) => {
+      record('deleteCandidate', [sessionId, input]);
+      return { memberId: input.member, roleEnded: true };
     },
     listReviewForms: async (sessionId, input) => {
       record('listReviewForms', [sessionId, input]);

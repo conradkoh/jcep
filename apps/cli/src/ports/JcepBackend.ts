@@ -61,6 +61,15 @@ export interface ContactRow {
   status: ContactStatus;
   phoneLast4: string | null;
   hasAccount: boolean;
+  /** Active tags as `ns:value`, ascending. */
+  tags: string[];
+}
+
+export interface TagView {
+  namespace: string;
+  value: string;
+  startedAt: number;
+  endedAt: number | null;
 }
 
 /** The person record `contacts show` prints. The full phone and the email appear here only. */
@@ -77,7 +86,20 @@ export interface ContactDetail {
   /** Role history, oldest first as the server returns it. `source` is the server's role source label. */
   roles: { role: ContactRole; startedAt: number; endedAt: number | null; source: string }[];
   account: { name: string; email: string | null } | null;
-  candidate: { candidateId: string; deleted: boolean } | null;
+  tags: TagView[];
+  legacyCandidateId: string | null;
+}
+
+/** One programme-candidate row. Identity is the member ID. */
+export interface CandidateRow {
+  memberId: string;
+  fullName: string;
+  birthYear: number | null;
+  batchYears: number[];
+}
+
+export interface CandidateWriteResult extends CandidateRow {
+  possibleDuplicates: ContactDuplicate[];
 }
 
 /** A duplicate hint an operator sees as a warning. It never blocks a write. */
@@ -248,6 +270,7 @@ export interface JcepBackend {
       search?: string;
       stage?: ContactStage;
       status?: ContactStatus;
+      tags?: string[];
       cursor: string | null;
     }
   ): Promise<ContactPage>;
@@ -292,6 +315,24 @@ export interface JcepBackend {
     sessionId: string,
     input: { rotationId: string; contact: string; ageGroup: AgeGroup }
   ): Promise<{ participantId: string }>;
+
+  // Programme candidates. Every method requires `directory:manage` and skips the reference write gate.
+  listCandidates(
+    sessionId: string,
+    input: { batchYear?: number; cursor: string | null }
+  ): Promise<{ items: CandidateRow[]; nextCursor: string | null; truncated: boolean }>;
+  createCandidate(
+    sessionId: string,
+    input: { fullName?: string; birthYear?: number; batchYears?: number[]; memberId?: string }
+  ): Promise<CandidateWriteResult & { createdContact: boolean }>;
+  updateCandidate(
+    sessionId: string,
+    input: { member: string; fullName?: string; birthYear?: number; batchYears?: number[] }
+  ): Promise<CandidateWriteResult>;
+  deleteCandidate(
+    sessionId: string,
+    input: { member: string }
+  ): Promise<{ memberId: string; roleEnded: boolean }>;
 
   // Review forms. Reads and writes require `reviews:manage`, except link, which needs `rotations:manage`.
   listReviewForms(

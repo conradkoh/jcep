@@ -19,25 +19,16 @@ export interface Page<T> {
 
 export interface Candidate {
   id: string;
-  /** Member ID of the linked contact; null only for an active row not yet linked. */
   memberId: string | null;
   fullName: string;
   birthYear: number;
-  /** Active batch years, ascending. */
   batchYears: number[];
   revision: RowRevision;
 }
 
-/** A candidate membership period that has ended. Show rows carry the history; list rows do not. */
-export interface CandidateMembershipPeriod {
-  batchYear: number;
-  startedAt: number;
-  endedAt: number;
-}
-
 /** A candidate read row: the write row plus the batch history. */
 export interface CandidateRow extends Candidate {
-  endedBatches?: CandidateMembershipPeriod[];
+  endedBatches?: { batchYear: number; startedAt: number; endedAt: number }[];
 }
 
 export interface AgeOption {
@@ -126,7 +117,6 @@ export type Contract = {
 
 /** One entry per operator resource. Later packages add keys; the generic surface stays fixed. */
 export interface RowMap {
-  'programme-candidates': CandidateRow;
   'age-groups': AgeOption;
   'review-questions': QuestionBank;
   'programme-schedule': Schedule;
@@ -139,7 +129,6 @@ export type Resource = keyof RowMap;
 export type WritableResource = Exclude<Resource, 'rotations' | 'reference-contracts'>;
 
 export interface CreateMap {
-  'programme-candidates': { fullName: string; birthYear: number; batchYears: number[] };
   'age-groups': Omit<AgeOption, 'id' | 'revision'>;
   'review-questions': Questions;
   'programme-schedule': Omit<Schedule, 'id' | 'revision'>;
@@ -153,7 +142,6 @@ export type UpdateMap = {
 };
 
 export interface ListInputMap {
-  'programme-candidates': { cursor: string | null; batchYear?: number };
   'age-groups': { cursor: string | null };
   'review-questions': { cursor: string | null; drafts?: boolean };
   'programme-schedule': { cursor: string | null };
@@ -175,10 +163,11 @@ type PublishVariant<K extends WritableResource> = K extends 'review-questions' |
   ? { operation: 'publish'; id: string; expectedRevision: number }
   : never;
 
-/** `programme-candidates` create carries no id: the server allocates it. */
-type CreateVariant<K extends WritableResource> = K extends 'programme-candidates'
-  ? { operation: 'create'; value: CreateMap[K] }
-  : { operation: 'create'; id: string; value: CreateMap[K] };
+type CreateVariant<K extends WritableResource> = {
+  operation: 'create';
+  id: string;
+  value: CreateMap[K];
+};
 
 export type WriteInput<K extends WritableResource> =
   | CreateVariant<K>

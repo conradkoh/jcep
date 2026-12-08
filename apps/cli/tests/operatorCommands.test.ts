@@ -43,7 +43,6 @@ function seedState(): FakeServerState {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     rotations: [],
     contracts: [],
     referenceWritesEnabled: true,
@@ -1043,7 +1042,7 @@ describe('skill activate', () => {
     const result = await harness.run(['skill', 'activate']);
     const hasLineWith = (...parts: string[]) =>
       result.stdout.some((line) => parts.every((part) => line.includes(part)));
-    expect(hasLineWith('programme-candidates', 'applications:manage')).toBe(true);
+    expect(hasLineWith('programme-candidates', 'directory:manage')).toBe(true);
     expect(hasLineWith('age-groups', 'settings:read')).toBe(true);
     expect(hasLineWith('review-questions', 'reviews:manage')).toBe(true);
     expect(hasLineWith('programme-schedule', 'settings:read')).toBe(true);
