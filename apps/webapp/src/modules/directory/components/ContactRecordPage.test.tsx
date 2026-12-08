@@ -76,6 +76,8 @@ function record(overrides: Partial<ContactRecord> = {}): ContactRecord {
     roles: [{ role: 'applicant', startedAt: 1, endedAt: null, source: 'application' }],
     account: null,
     candidate: null,
+    tags: [],
+    legacyCandidateId: null,
     applications: [],
     rotations: [],
     reviewForms: [
@@ -113,7 +115,7 @@ describe('ContactRecordPage', () => {
       'Applications',
       'Review forms',
       'Account',
-      'Candidate link',
+      'Tags',
       'Next rotation preference',
       'Duplicate hints',
       'Merge history',
@@ -225,5 +227,26 @@ describe('ContactRecordPage', () => {
     ['Details', 'Rotations', 'Reviews', 'History'].forEach((tab) => {
       expect(screen.getByRole('tab', { name: tab })).toBeInTheDocument();
     });
+  });
+
+  it('renders active tags, removed history, and the legacy candidate id', () => {
+    fake.record = record({
+      tags: [
+        { namespace: 'jcep_batch', value: '2027', startedAt: 1, endedAt: null },
+        { namespace: 'jcep_batch', value: '2026', startedAt: 1, endedAt: 2 },
+      ],
+      legacyCandidateId: 'cand-032',
+    });
+    render(<ContactRecordPage memberId="M00012" />);
+    expect(screen.getAllByText('JCEP batch').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('2027').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('ENDED').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Legacy candidate ID').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('cand-032').length).toBeGreaterThan(0);
+  });
+
+  it('shows the empty tags line when the contact has no tags', () => {
+    render(<ContactRecordPage memberId="M00012" />);
+    expect(screen.getAllByText('No tags yet.').length).toBeGreaterThan(0);
   });
 });

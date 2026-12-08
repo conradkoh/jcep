@@ -17,6 +17,8 @@ function record(overrides: Partial<ContactRecord> = {}): ContactRecord {
     roles: [{ role: 'applicant', startedAt: 1, endedAt: null, source: 'application' }],
     account: null,
     candidate: null,
+    tags: [],
+    legacyCandidateId: null,
     applications: [],
     rotations: [],
     reviewForms: [],
@@ -48,16 +50,20 @@ describe('findMergeConflicts', () => {
     ]);
   });
 
-  it('blocks two live candidates', () => {
-    const candidate = {
-      candidateId: 'CAN1',
-      fullName: 'Jane Tan',
-      birthYear: 2001,
-      deleted: false,
-    };
-    expect(findMergeConflicts(record({ candidate }), record({ candidate }))).toEqual([
-      'Both contacts are programme candidates.',
-    ]);
+  it('allows two candidates and compares their batch tags', () => {
+    const source = record({
+      tags: [{ namespace: 'jcep_batch', value: '2027', startedAt: 1, endedAt: null }],
+    });
+    const survivor = record({
+      tags: [{ namespace: 'jcep_batch', value: '2028', startedAt: 1, endedAt: null }],
+    });
+    expect(findMergeConflicts(source, survivor)).toEqual([]);
+    expect(buildMergeComparison(source, survivor).find((row) => row.label === 'Tags')).toEqual({
+      label: 'Tags',
+      source: '2027',
+      survivor: '2028',
+      result: 'Union',
+    });
   });
 
   it('blocks the same rotation', () => {

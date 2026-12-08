@@ -15,6 +15,8 @@ export function directoryRecord(overrides: Partial<ContactRecord> = {}): Contact
     roles: [{ role: 'applicant', startedAt: 1, endedAt: null, source: 'application' }],
     account: null,
     candidate: null,
+    tags: [],
+    legacyCandidateId: null,
     applications: [],
     rotations: [],
     reviewForms: [],
@@ -37,6 +39,7 @@ export function directoryRow(overrides: Partial<ContactListRow> = {}): ContactLi
     birthYear: 2001,
     hasAccount: false,
     possibleDuplicate: false,
+    tags: [],
     ...overrides,
   };
 }

@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import type { ContactMergeRow, ContactRecord } from '../types';
 import { FullPhone, MemberId } from './DirectoryPrimitives';
 import { formatDate, formatRole } from '../utils/format';
+import { formatTagNamespace, groupTagsByNamespace } from '../utils/tags';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -197,18 +198,68 @@ export function ContactAccountCard({
   );
 }
 
-export function CandidateCard({ candidate }: { candidate: ContactRecord['candidate'] }) {
+export function ContactTagsCard({
+  tags,
+  legacyCandidateId,
+}: {
+  tags: ContactRecord['tags'];
+  legacyCandidateId: ContactRecord['legacyCandidateId'];
+}) {
+  const groups = groupTagsByNamespace(tags);
   return (
-    <CardShell title="Candidate link">
-      {candidate === null ? (
-        <p className="text-xs text-muted-foreground">No candidate record.</p>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-xs text-foreground">{candidate.candidateId}</span>
-          <Badge variant="outline">{candidate.deleted ? 'Deleted' : 'Active'}</Badge>
-          <span className="text-xs text-muted-foreground">{`Born ${candidate.birthYear}`}</span>
-        </div>
-      )}
+    <CardShell title="Tags">
+      <div className="space-y-3">
+        {groups.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No tags yet.</p>
+        ) : (
+          groups.map((group) => (
+            <div key={group.namespace} className="space-y-1">
+              <p className={FIELD_LABEL}>{formatTagNamespace(group.namespace)}</p>
+              {group.active.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No active tags.</p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1">
+                  {group.active.map((tag) => (
+                    <Badge
+                      key={`${tag.value}-${tag.startedAt}`}
+                      variant="outline"
+                      className="tabular-nums"
+                    >
+                      {tag.value}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              {group.removed.map((tag) => (
+                <div
+                  key={`${tag.value}-${tag.startedAt}`}
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2 last:border-0"
+                >
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="tabular-nums">
+                      {tag.value}
+                    </Badge>
+                    <Badge variant="outline">ENDED</Badge>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {tag.endedAt === null
+                      ? formatDate(tag.startedAt)
+                      : `${formatDate(tag.startedAt)} – ${formatDate(tag.endedAt)}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))
+        )}
+        {legacyCandidateId !== null && (
+          <div className="border-t border-border pt-2">
+            <p className={FIELD_LABEL}>Legacy candidate ID</p>
+            <p className="font-mono text-xs font-bold tracking-wide text-foreground">
+              {legacyCandidateId}
+            </p>
+          </div>
+        )}
+      </div>
     </CardShell>
   );
 }

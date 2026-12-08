@@ -59,12 +59,15 @@ describe('directory format helpers', () => {
     expect(formatAuditAction('end_participant')).toBe('Rotation ended');
     expect(formatAuditAction('link_review_form')).toBe('Review form linked');
     expect(formatAuditAction('candidate_sync')).toBe('Candidate record updated');
+    expect(formatAuditAction('tag_add')).toBe('Tag added');
+    expect(formatAuditAction('tag_remove')).toBe('Tag removed');
     expect(formatAuditAction('duplicate_dismiss')).toBe('Duplicate hint dismissed');
     expect(formatAuditAction('unknown_action')).toBe('unknown_action');
   });
 
   it('formats an audit field and a null change', () => {
     expect(formatAuditField('displayName')).toBe('Name');
+    expect(formatAuditField('tag')).toBe('Tag');
     expect(formatAuditField('mystery')).toBe('mystery');
     expect(formatChange(null)).toBe('—');
     expect(formatChange(42)).toBe('42');

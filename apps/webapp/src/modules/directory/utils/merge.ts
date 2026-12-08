@@ -1,5 +1,6 @@
 import type { ContactRecord } from '../types';
 import { formatRole, formatRotationPeriod } from './format';
+import { activeBatchYears } from './tags';
 
 /** One row of the field comparison. */
 export interface MergeComparisonRow {
@@ -37,6 +38,12 @@ function roleLabels(record: ContactRecord): string {
   return record.roles.map((row) => formatRole(row.role)).join(', ');
 }
 
+/** `2027, 2028` from the record tags, or an em dash. */
+function tagLabels(record: ContactRecord): string {
+  const years = activeBatchYears(record.tags);
+  return years.length === 0 ? '—' : years.join(', ');
+}
+
 /**
  * The blocks the server refuses. The client shows them and disables the button, so an admin
  * never types a member ID before learning the pair cannot merge.
@@ -49,14 +56,6 @@ export function findMergeConflicts(source: ContactRecord, survivor: ContactRecor
     source.account.userId !== survivor.account.userId
   ) {
     conflicts.push('Both contacts have different linked accounts.');
-  }
-  if (
-    source.candidate !== null &&
-    survivor.candidate !== null &&
-    !source.candidate.deleted &&
-    !survivor.candidate.deleted
-  ) {
-    conflicts.push('Both contacts are programme candidates.');
   }
   const survivorRotations = new Set(survivor.rotations.map((row) => row.rotationId));
   for (const rotation of source.rotations) {
@@ -137,10 +136,10 @@ export function buildMergeComparison(
       result: `${source.reviewForms.length} moved`,
     },
     {
-      label: 'Candidate',
-      source: source.candidate === null ? '—' : source.candidate.candidateId,
-      survivor: survivor.candidate === null ? '—' : survivor.candidate.candidateId,
-      result: 'Survivor',
+      label: 'Tags',
+      source: tagLabels(source),
+      survivor: tagLabels(survivor),
+      result: 'Union',
     },
     {
       label: 'Member ID',

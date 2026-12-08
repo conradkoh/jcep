@@ -5,7 +5,14 @@ import Link from 'next/link';
 
 import type { ContactListRow } from '../types';
 import { ContactActionsMenu } from './ContactActionsMenu';
-import { ContactStageBadge, DuplicateBadge, MaskedPhone, MemberId } from './DirectoryPrimitives';
+import {
+  BatchTagBadges,
+  ContactStageBadge,
+  DuplicateBadge,
+  MaskedPhone,
+  MemberId,
+} from './DirectoryPrimitives';
+import { visibleBatchYears } from '../utils/tags';
 
 import { Card } from '@/components/ui/card';
 import {
@@ -19,8 +26,20 @@ import {
 
 const HEADER_CLASS = 'text-[10px] font-bold uppercase tracking-wider text-muted-foreground';
 
+function BatchRow({ tags, selected }: { tags: string[]; selected: string[] }) {
+  const years = visibleBatchYears(tags, selected);
+  if (years.length === 0) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <span className={HEADER_CLASS}>JCEP batch</span>
+      <BatchTagBadges years={years} />
+    </span>
+  );
+}
+
 export interface DirectoryTableProps {
   rows: ContactListRow[];
+  selectedBatchYears: string[];
   onEdit: (row: ContactListRow) => void;
   onArchive: (row: ContactListRow) => void;
   onUnarchive: (row: ContactListRow) => void;
@@ -31,6 +50,7 @@ export interface DirectoryTableProps {
 
 export function DirectoryTable({
   rows,
+  selectedBatchYears,
   onEdit,
   onArchive,
   onUnarchive,
@@ -67,6 +87,7 @@ export function DirectoryTable({
                   >
                     {row.displayName}
                   </Link>
+                  <BatchRow tags={row.tags} selected={selectedBatchYears} />
                   {row.possibleDuplicate && <DuplicateBadge />}
                 </div>
               </TableCell>

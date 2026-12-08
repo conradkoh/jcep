@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 
 import { ArchiveContactDialog } from './ArchiveContactDialog';
 import { CreateContactDialog } from './CreateContactDialog';
+import { DirectoryBatchFilter } from './DirectoryBatchFilter';
 import {
   DirectoryFilterControls,
   DirectoryFiltersPopover,
@@ -122,6 +123,7 @@ export function DirectoryListPage() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
   const [filterValues, setFilterValues] = useState<DirectoryFilterValues>(EMPTY_DIRECTORY_FILTERS);
+  const [batchYears, setBatchYears] = useState<string[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<DirectoryFilterValues>(EMPTY_DIRECTORY_FILTERS);
   const [createOpen, setCreateOpen] = useState(false);
@@ -138,7 +140,10 @@ export function DirectoryListPage() {
 
   const canManageRotations = useHasPermission(ROTATIONS_MANAGE_PERMISSION);
   const { rotations } = useListRotations(canManageRotations);
-  const filters = useMemo(() => toContactFilters(filterValues), [filterValues]);
+  const filters = useMemo(
+    () => toContactFilters(filterValues, batchYears),
+    [filterValues, batchYears]
+  );
   const { rows, isLoading, isLoadingMore, nextCursor, truncated, loadMore } = useContactList({
     search: debouncedSearch,
     filters,
@@ -148,10 +153,12 @@ export function DirectoryListPage() {
   const { archiveContact, unarchiveContact } = useContactWrites();
   const { unlinkAccount } = useAccountLink();
   const activeCount = countActiveFilters(filterValues);
+  const totalFilterCount = activeCount + (batchYears.length > 0 ? 1 : 0);
 
   const clearAll = () => {
     setFilterValues(EMPTY_DIRECTORY_FILTERS);
     setSearch('');
+    setBatchYears([]);
   };
 
   const runWrite = async (action: () => Promise<unknown>, message: string) => {
@@ -285,6 +292,9 @@ export function DirectoryListPage() {
             </Button>
           </div>
         </div>
+
+        <DirectoryBatchFilter selected={batchYears} onSelectedChange={setBatchYears} />
+
         <div className="hidden flex-wrap items-center gap-2 pt-3 lg:flex">
           {chips.map((chip) => (
             <FilterChip
@@ -339,7 +349,7 @@ export function DirectoryListPage() {
       {isLoading ? (
         <DirectoryListSkeleton />
       ) : rows.length === 0 ? (
-        search.trim() === '' && activeCount === 0 ? (
+        search.trim() === '' && totalFilterCount === 0 ? (
           <DirectoryEmptyCreateCard onCreate={() => setCreateOpen(true)} />
         ) : (
           <EmptyState
@@ -354,6 +364,7 @@ export function DirectoryListPage() {
           <div className="hidden md:block">
             <DirectoryTable
               rows={rows}
+              selectedBatchYears={batchYears}
               onEdit={(row) => router.push(`/app/contacts/${row.memberId}/edit`)}
               onArchive={setArchiveTarget}
               onUnarchive={(row) =>
@@ -373,7 +384,7 @@ export function DirectoryListPage() {
           </div>
           <DataList className="md:hidden">
             {rows.map((row) => (
-              <DirectoryListItem key={row.contactId} row={row} />
+              <DirectoryListItem key={row.contactId} row={row} selectedBatchYears={batchYears} />
             ))}
           </DataList>
         </>
@@ -382,7 +393,7 @@ export function DirectoryListPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs tabular-nums text-muted-foreground">
           {`${rows.length} contacts loaded`}
-          {activeCount > 0 && ` · ${activeCount} filters`}
+          {totalFilterCount > 0 && ` · ${totalFilterCount} filters`}
         </p>
         {nextCursor !== null && (
           <Button variant="outline" size="sm" onClick={loadMore} disabled={isLoadingMore}>

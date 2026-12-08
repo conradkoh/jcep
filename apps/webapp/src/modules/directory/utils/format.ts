@@ -72,6 +72,8 @@ const AUDIT_ACTIONS: Record<string, string> = {
   end_participant: 'Rotation ended',
   link_review_form: 'Review form linked',
   candidate_sync: 'Candidate record updated',
+  tag_add: 'Tag added',
+  tag_remove: 'Tag removed',
   duplicate_dismiss: 'Duplicate hint dismissed',
 };
 
@@ -86,6 +88,7 @@ const AUDIT_FIELDS: Record<string, string> = {
   birthYear: 'Birth year',
   status: 'Status',
   role: 'Role',
+  tag: 'Tag',
   userId: 'Account',
   duplicate: 'Duplicate hint',
 };

@@ -46,6 +46,7 @@ const fake = vi.hoisted(() => {
     birthYear: null,
     hasAccount: contact.account !== null,
     possibleDuplicate: false,
+    tags: [],
   });
   const record = (contact: Record<string, unknown>) => ({
     contactId: contact.contactId,
@@ -59,7 +60,8 @@ const fake = vi.hoisted(() => {
     mergedIntoMemberId: null,
     roles: [{ role: 'applicant', startedAt: 1, endedAt: null, source: 'application' }],
     account: contact.account,
-    candidate: null,
+    tags: [],
+    legacyCandidateId: null,
     applications: [],
     rotations: [],
     reviewForms: [],

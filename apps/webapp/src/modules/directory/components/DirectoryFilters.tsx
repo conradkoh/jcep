@@ -1,5 +1,6 @@
 'use client';
 
+import { batchTag } from '@workspace/backend/application/directory/tags';
 import { reviewStatuses } from '@workspace/backend/application/review/contract';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { SlidersHorizontal } from 'lucide-react';
@@ -187,7 +188,10 @@ export function countActiveFilters(values: DirectoryFilterValues): number {
  * The filter values become the backend filter object. A blank control sends no filter.
  * `filters.status` left blank means active, which is the backend default.
  */
-export function toContactFilters(values: DirectoryFilterValues): ContactFilters {
+export function toContactFilters(
+  values: DirectoryFilterValues,
+  batchYears: readonly string[] = []
+): ContactFilters {
   const filters: ContactFilters = {};
   if (values.stage !== '') filters.stage = values.stage as ContactFilters['stage'];
   if (values.status !== '') filters.status = values.status as ContactFilters['status'];
@@ -197,6 +201,7 @@ export function toContactFilters(values: DirectoryFilterValues): ContactFilters 
   if (values.reviewStatus !== '')
     filters.reviewStatus = values.reviewStatus as ContactFilters['reviewStatus'];
   if (values.hasAccount !== '') filters.hasAccount = values.hasAccount === 'linked';
+  if (batchYears.length > 0) filters.tags = batchYears.map((year) => batchTag(Number(year)));
   return filters;
 }
 

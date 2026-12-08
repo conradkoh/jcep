@@ -3,7 +3,14 @@
 import Link from 'next/link';
 
 import type { ContactListRow } from '../types';
-import { ContactStageBadge, DuplicateBadge, MaskedPhone, MemberId } from './DirectoryPrimitives';
+import {
+  BatchTagBadges,
+  ContactStageBadge,
+  DuplicateBadge,
+  MaskedPhone,
+  MemberId,
+} from './DirectoryPrimitives';
+import { visibleBatchYears } from '../utils/tags';
 
 import { buttonVariants } from '@/components/ui/button';
 import {
@@ -13,7 +20,14 @@ import {
   DataListItemHeader,
 } from '@/components/ui/data-list';
 
-export function DirectoryListItem({ row }: { row: ContactListRow }) {
+export function DirectoryListItem({
+  row,
+  selectedBatchYears,
+}: {
+  row: ContactListRow;
+  selectedBatchYears: string[];
+}) {
+  const years = visibleBatchYears(row.tags, selectedBatchYears);
   return (
     <DataListItem>
       <DataListItemHeader
@@ -31,6 +45,11 @@ export function DirectoryListItem({ row }: { row: ContactListRow }) {
       <DataListField label="Member">
         <MemberId memberId={row.memberId} link />
       </DataListField>
+      {years.length > 0 && (
+        <DataListField label="JCEP batch">
+          <BatchTagBadges years={years} className="justify-end" />
+        </DataListField>
+      )}
       <DataListField label="Phone">
         <MaskedPhone last4={row.phoneLast4} />
       </DataListField>

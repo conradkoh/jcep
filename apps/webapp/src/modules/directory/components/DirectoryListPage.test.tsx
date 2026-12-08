@@ -14,6 +14,8 @@ const fake = vi.hoisted(() => ({
   queries: [] as unknown[],
   mutations: {} as Record<string, ReturnType<typeof vi.fn>>,
   push: vi.fn(),
+  batchValues: ['2028', '2027'] as string[] | undefined,
+  batchValuesFails: false,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -29,6 +31,10 @@ vi.mock('convex-helpers/react/sessions', () => ({
       fake.queries.push(args);
       const cursor = (args as { paginationOpts: { cursor: string | null } }).paginationOpts.cursor;
       return cursor === null ? fake.page : (fake.secondPage ?? fake.page);
+    }
+    if (name === 'directory/tags:listTagValues') {
+      if (fake.batchValuesFails) throw new Error('values failed');
+      return fake.batchValues;
     }
     if (name === 'rotations:listRotations') return [];
     return undefined;
@@ -53,6 +59,7 @@ function row(index: number): ContactListRow {
     birthYear: 2001,
     hasAccount: true,
     possibleDuplicate: false,
+    tags: [],
   };
 }
 
@@ -66,6 +73,8 @@ beforeEach(() => {
   fake.queries = [];
   fake.mutations = {};
   fake.push.mockClear();
+  fake.batchValues = ['2028', '2027'];
+  fake.batchValuesFails = false;
 });
 
 afterEach(() => {
@@ -218,5 +227,75 @@ describe('DirectoryListPage', () => {
     await userEvent.keyboard('{ArrowDown}');
     const entry = await screen.findByRole('menuitem', { name: 'Backfill report' });
     expect(entry).toHaveAttribute('href', '/app/admin/contacts/backfill');
+  });
+
+  describe('JCEP batch quick filter', () => {
+    it('hides the quick filter when no batch tag exists', () => {
+      fake.page = page([12, 2, 3, 4, 5, 6].map(row));
+      fake.batchValues = [];
+      const { container } = render(<DirectoryListPage />);
+      expect(container.querySelector('#batch-filter')).toBeNull();
+      expect(container.querySelectorAll('tbody tr')).toHaveLength(6);
+    });
+
+    it('renders the quick filter while the values load', () => {
+      fake.page = page([]);
+      fake.batchValues = undefined;
+      const { container } = render(<DirectoryListPage />);
+      expect(container.querySelector('.h-9')).not.toBeNull();
+    });
+
+    it('sends the selected batch years as tags', async () => {
+      fake.page = page([row(12)]);
+      render(<DirectoryListPage />);
+      await userEvent.click(document.getElementById('batch-filter') as HTMLElement);
+      await userEvent.click(await screen.findByRole('checkbox', { name: '2028' }));
+      await userEvent.click(await screen.findByRole('checkbox', { name: '2027' }));
+      await waitFor(() => {
+        expect(
+          fake.queries.some((query) => {
+            const filters = (query as { filters?: { tags?: string[] } }).filters;
+            return (
+              filters?.tags !== undefined &&
+              filters.tags.includes('jcep_batch:2028') &&
+              filters.tags.includes('jcep_batch:2027')
+            );
+          })
+        ).toBe(true);
+      });
+    });
+
+    it('shows only the matched year on a filtered row', async () => {
+      fake.page = page([{ ...row(12), tags: ['jcep_batch:2026', 'jcep_batch:2027'] }]);
+      render(<DirectoryListPage />);
+      await userEvent.click(document.getElementById('batch-filter') as HTMLElement);
+      await userEvent.click(await screen.findByRole('checkbox', { name: '2027' }));
+      expect(screen.getAllByText('2027').length).toBeGreaterThan(0);
+      expect(screen.queryByText('2026')).toBeNull();
+    });
+
+    it('clears the batch selection with Clear filters', async () => {
+      fake.page = page([]);
+      render(<DirectoryListPage />);
+      await userEvent.click(document.getElementById('batch-filter') as HTMLElement);
+      await userEvent.click(await screen.findByRole('checkbox', { name: '2028' }));
+      fireEvent.change(screen.getByPlaceholderText('Search name, member ID, phone or email'), {
+        target: { value: 'nobody' },
+      });
+      await screen.findByText('No contacts match these filters');
+      fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(document.getElementById('batch-filter')).toHaveTextContent('All');
+      expect(screen.getByPlaceholderText('Search name, member ID, phone or email')).toHaveValue('');
+    });
+
+    it('keeps the list when the values query fails', () => {
+      fake.page = page([12, 2, 3, 4, 5, 6].map(row));
+      fake.batchValuesFails = true;
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { container } = render(<DirectoryListPage />);
+      expect(container.querySelector('#batch-filter')).toBeNull();
+      expect(container.querySelectorAll('tbody tr')).toHaveLength(6);
+      spy.mockRestore();
+    });
   });
 });

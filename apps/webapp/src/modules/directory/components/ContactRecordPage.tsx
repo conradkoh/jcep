@@ -11,7 +11,7 @@ import { ArchiveContactDialog } from './ArchiveContactDialog';
 import { AuditTimelineCard } from './AuditTimelineCard';
 import { ContactIdentityHeader } from './ContactIdentityHeader';
 import {
-  CandidateCard,
+  ContactTagsCard,
   ContactAccountCard,
   ContactApplicationsCard,
   ContactDetailsCard,
@@ -124,7 +124,9 @@ export function ContactRecordPage({ memberId, mergeMemberId = null }: ContactRec
       disabled={disabled}
     />
   );
-  const candidateCard = <CandidateCard candidate={record.candidate} />;
+  const tagsCard = (
+    <ContactTagsCard tags={record.tags} legacyCandidateId={record.legacyCandidateId} />
+  );
   const preferenceCard = (
     <NextRotationPreferenceCard
       preference={record.latestNextRotationPreference}
@@ -166,7 +168,7 @@ export function ContactRecordPage({ memberId, mergeMemberId = null }: ContactRec
       {rolesCard}
       {applicationsCard}
       {accountCard}
-      {candidateCard}
+      {tagsCard}
       {preferenceCard}
       {duplicatesCard}
       {mergeHistoryCard}
@@ -266,7 +268,7 @@ export function ContactRecordPage({ memberId, mergeMemberId = null }: ContactRec
         </div>
         <div className="space-y-6 lg:col-span-4">
           {accountCard}
-          {candidateCard}
+          {tagsCard}
           {preferenceCard}
           {duplicatesCard}
           {mergeHistoryCard}

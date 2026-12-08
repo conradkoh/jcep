@@ -47,6 +47,29 @@ export function ContactStageBadge({
   );
 }
 
+/** Neutral batch-year badges. The caller supplies the label for the placement. */
+export function BatchTagBadges({
+  years,
+  className,
+}: {
+  years: readonly string[];
+  className?: string;
+}) {
+  if (years.length === 0) return null;
+  return (
+    <span
+      data-slot="batch-tag-badges"
+      className={cn('flex flex-wrap items-center gap-1', className)}
+    >
+      {years.map((year) => (
+        <Badge key={year} variant="outline" className="tabular-nums">
+          {year}
+        </Badge>
+      ))}
+    </span>
+  );
+}
+
 export function MemberId({
   memberId,
   link = false,
