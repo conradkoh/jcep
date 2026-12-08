@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { E2E_BATCH_YEAR } from '@workspace/backend/application/e2e';
+import { E2E_BATCH_YEAR, E2E_TAG } from '@workspace/backend/application/e2e';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
@@ -10,7 +10,7 @@ import { TAG_DOWNSTREAM } from '../../support/tags';
 
 /** A year outside the seeded batch values: this spec proves the free-text path. */
 const YEAR = E2E_BATCH_YEAR;
-const TAG = `jcep_batch:${YEAR}`;
+const TAG = E2E_TAG;
 /** The narrow phone width the add dialog must fit inside. */
 const PHONE = { width: 390, height: 844 };
 
