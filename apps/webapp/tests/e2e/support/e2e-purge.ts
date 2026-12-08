@@ -51,11 +51,22 @@ function writeLock(): void {
   fs.writeFileSync(LOCK_PATH, JSON.stringify(lock), { flag: 'wx' });
 }
 
+/** True when a process id still exists. `EPERM` means another user owns it, so it is alive. */
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
 /**
  * Take the machine lock before the pre-run purge.
  *
  * A live lock fails the run at once, so two local runs cannot interleave their purges.
- * A lock older than two hours is stale and replaced. The lock does not cover a second
+ * A lock whose recorded pid no longer exists, or one older than two hours, is stale and
+ * replaced: a hard kill must not block the next run. The lock does not cover a second
  * machine: that remains the documented residual risk.
  */
 export function acquireRunLock(): void {
@@ -67,7 +78,9 @@ export function acquireRunLock(): void {
   }
 
   const lock = readLock();
-  if (lock !== null && Date.now() - lock.startedAt < STALE_LOCK_MS) {
+  const stale =
+    lock === null || Date.now() - lock.startedAt >= STALE_LOCK_MS || !isProcessAlive(lock.pid);
+  if (!stale) {
     throw new Error(
       `Another e2e run holds ${LOCK_PATH} (pid ${lock.pid}, started ${new Date(lock.startedAt).toISOString()}).\n` +
         'Stop that run, or delete the lock file if the process is gone.'

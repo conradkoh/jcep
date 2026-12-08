@@ -119,8 +119,8 @@ the first test and after the last test.
 - A merge row is deleted only when both endpoints are deleted by the run. A row whose other
   endpoint survives is kept, so unmerge keeps its lineage.
 - A lock file `jcep-e2e-purge.lock` in the OS temp directory stops two local runs from
-  interleaving. A lock older than two hours is stale and replaced. The lock does not cover
-  a second machine.
+  interleaving. A lock whose recorded pid no longer exists, or one older than two hours, is
+  stale and replaced. The lock does not cover a second machine.
 
 The purge identifies e2e rows by content:
 
