@@ -5,6 +5,7 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { test, expect } from '../../fixtures/admin.fixture';
 import { ApplicationDetailPage } from '../../pages/application-detail.page';
 import { ApplyPage } from '../../pages/apply.page';
+import { createE2eContact } from '../../support/e2e-data';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_ADMIN, TAG_DOWNSTREAM } from '../../support/tags';
 
@@ -33,19 +34,11 @@ test.describe('Age-group labels come from the reference table', () => {
       const client = referenceClient();
       const sessionId = await sessionIdFrom(page);
       const rk = await ageGroupOption('RK');
-      const stamp = Date.now();
-      const juniorCommanderName = `E2E Label JC ${stamp}`;
-      const buddyName = `E2E Label Buddy ${stamp}`;
-
-      const juniorCommander = await client.mutation(api.directory.contacts.createContact, {
-        sessionId,
-        displayName: juniorCommanderName,
-      });
-      const buddy = await client.mutation(api.directory.contacts.createContact, {
-        sessionId,
-        displayName: buddyName,
+      const juniorCommander = await createE2eContact(client, sessionId, 'Label JC');
+      const buddy = await createE2eContact(client, sessionId, 'Label Buddy', {
         asCommander: true,
       });
+      const juniorCommanderName = juniorCommander.displayName;
 
       const { formId } = await client.mutation(api.reviewForms.createReviewForm, {
         sessionId,

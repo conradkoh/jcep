@@ -4,6 +4,7 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { expect, test } from '../../fixtures/admin.fixture';
+import { createE2eContact } from '../../support/e2e-data';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_ADMIN, TAG_DOWNSTREAM } from '../../support/tags';
 
@@ -121,17 +122,12 @@ test.describe('Review form Back returns to Review Management', () => {
       const sessionId = await sessionIdFrom(page);
       const rk = await ageGroupOption('RK');
       const year = new Date().getFullYear() - 1;
-      const juniorCommanderName = `E2E Return JC ${Date.now()}`;
       let formId: Id<'reviewForms'> | undefined;
 
       try {
-        const juniorCommander = await client.mutation(api.directory.contacts.createContact, {
-          sessionId,
-          displayName: juniorCommanderName,
-        });
-        const buddy = await client.mutation(api.directory.contacts.createContact, {
-          sessionId,
-          displayName: `E2E Return Buddy ${Date.now()}`,
+        const juniorCommander = await createE2eContact(client, sessionId, 'Return JC');
+        const juniorCommanderName = juniorCommander.displayName;
+        const buddy = await createE2eContact(client, sessionId, 'Return Buddy', {
           asCommander: true,
         });
         const created = await client.mutation(api.reviewForms.createReviewForm, {
@@ -233,10 +229,7 @@ test.describe('Review form Back returns to Review Management', () => {
         });
         participantId = added.participantId;
 
-        const buddyName = `E2E Generate Buddy ${stamp}`;
-        const commander = await client.mutation(api.directory.contacts.createContact, {
-          sessionId,
-          displayName: buddyName,
+        const commander = await createE2eContact(client, sessionId, 'Generate Buddy', {
           asCommander: true,
         });
 

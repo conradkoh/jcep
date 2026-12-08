@@ -1,13 +1,15 @@
 import type { Locator, Page } from '@playwright/test';
+import { E2E_BATCH_YEAR } from '@workspace/backend/application/e2e';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { expect, test } from '../../fixtures/admin.fixture';
+import { createE2eContact } from '../../support/e2e-data';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_DOWNSTREAM } from '../../support/tags';
 
 /** A year outside the seeded batch values: this spec proves the free-text path. */
-const YEAR = '2099';
+const YEAR = E2E_BATCH_YEAR;
 const TAG = `jcep_batch:${YEAR}`;
 /** The narrow phone width the add dialog must fit inside. */
 const PHONE = { width: 390, height: 844 };
@@ -53,15 +55,10 @@ test.describe('contact tag editing', { tag: TAG_DOWNSTREAM }, () => {
     if (!sessionId) throw new Error('No sessionId in localStorage');
 
     const client = referenceClient();
-    const list = await client.query(api.directory.contacts.listContacts, {
-      sessionId,
-      paginationOpts: { numItems: 1, cursor: null },
-    });
-    const memberId = list.items[0]?.memberId;
-    if (memberId === undefined) {
-      test.skip(true, 'No active contact on this deployment');
-      return;
-    }
+    // The spec owns its subject. Never write to a seeded contact: the purge cannot tell a
+    // test tag from a real one once it sits on a real record.
+    const subject = await createE2eContact(client, sessionId, 'Tag Subject');
+    const memberId = subject.memberId;
 
     // A rerun must start from the same state: an active 2099 tag would disable the picker path.
     // A removal of a tag the contact does not hold changes nothing and audits nothing.

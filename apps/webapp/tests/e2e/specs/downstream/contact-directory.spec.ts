@@ -5,6 +5,7 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { createRotationInFreeSlot, slotKey } from '../../../support/rotation-slot';
 import { expect, test } from '../../fixtures/admin.fixture';
+import { createE2eContact } from '../../support/e2e-data';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_ADMIN, TAG_DOWNSTREAM } from '../../support/tags';
 
@@ -74,7 +75,6 @@ test.describe('Contact directory downstream flow', () => {
       const sessionId = await sessionIdFrom(page);
       const stamp = Date.now();
       const displayName = `E2E Directory JC ${stamp}`;
-      const buddyName = `E2E Directory Buddy ${stamp}`;
       const rotationLabel = `E2E Directory Rotation ${stamp}`;
       const { rotationId, year } = await createRotationOnFreeSlot(client, sessionId, rotationLabel);
       let participantId: Id<'rotationParticipants'> | undefined;
@@ -129,11 +129,10 @@ test.describe('Contact directory downstream flow', () => {
         });
         participantId = placed?.find((row) => row.memberId === memberId)?.id;
 
-        await client.mutation(api.directory.contacts.createContact, {
-          sessionId,
-          displayName: buddyName,
+        const buddy = await createE2eContact(client, sessionId, 'Directory Buddy', {
           asCommander: true,
         });
+        const buddyName = buddy.displayName;
 
         await page.goto(`/app/review-management?year=${year}`);
         await page.getByRole('tab', { name: /Generate Forms/ }).click();
