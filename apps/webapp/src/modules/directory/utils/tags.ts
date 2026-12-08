@@ -1,5 +1,7 @@
 import {
   BATCH_NAMESPACE,
+  MAX_BATCH_YEAR,
+  MIN_BATCH_YEAR,
   batchYearsOf,
   labelOfNamespace,
 } from '@workspace/backend/application/directory/tags';
@@ -67,4 +69,27 @@ export function groupTagsByNamespace(tags: readonly TagView[]): TagGroup[] {
       active: [...group.active].sort((left, right) => Number(left.value) - Number(right.value)),
       removed: [...group.removed].sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0)),
     }));
+}
+
+/**
+ * The registry's `jcep_batch` rule, checked before a write so the reader sees it first:
+ * four digits from `MIN_BATCH_YEAR` to `MAX_BATCH_YEAR`.
+ */
+export function isValidBatchYear(value: string): boolean {
+  if (!/^\d{4}$/.test(value)) return false;
+  const year = Number(value);
+  return year >= MIN_BATCH_YEAR && year <= MAX_BATCH_YEAR;
+}
+
+/**
+ * The reader-facing message for a failed tag write. The backend sends its reason in the
+ * error message; an unknown reason uses the caller's fallback.
+ */
+export function tagErrorMessage(cause: unknown, fallback: string): string {
+  const message = cause instanceof Error ? cause.message : '';
+  if (message.includes('archived')) return 'Archived contacts cannot receive new tags.';
+  if (message.includes('merged')) return 'This contact was merged.';
+  if (message.includes('Invalid tag')) return 'Enter a four-digit year from 1000 to 9999.';
+  if (message.includes('Too many tags')) return 'This contact holds too many tags.';
+  return fallback;
 }

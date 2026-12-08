@@ -147,3 +147,10 @@ export function useContactWrites() {
   const promoteContact = useSessionMutation(api.directory.contacts.promoteContact);
   return { createContact, updateContact, archiveContact, unarchiveContact, promoteContact };
 }
+
+/** Tag writes. Both require `directory:manage`; the server validates the tag and audits it. */
+export function useContactTagWrites() {
+  const addContactTag = useSessionMutation(api.directory.tags.addContactTag);
+  const removeContactTag = useSessionMutation(api.directory.tags.removeContactTag);
+  return { addContactTag, removeContactTag };
+}
