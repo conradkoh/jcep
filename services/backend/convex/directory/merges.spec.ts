@@ -928,6 +928,101 @@ describe('contact merge and unmerge', () => {
       expect(afterUnmerge).toHaveLength(1);
     });
   });
+
+  describe('pre-cutover candidate lineage', () => {
+    /**
+     * A merge record the pre-cutover release wrote: the lineage names the legacy candidate row.
+     * `candidateOn: 'third'` seeds the row a later action moved off the survivor, so the restore
+     * must leave it alone.
+     */
+    async function seedPreCutoverMerge(options: {
+      sessionId: SessionId;
+      mergedBy: Id<'users'>;
+      candidateOn: 'survivor' | 'third';
+    }) {
+      const { sessionId, mergedBy, candidateOn } = options;
+      const source = await t.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: 'Legacy Merge Source',
+      });
+      const survivor = await t.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: 'Legacy Merge Survivor',
+      });
+      const third = await t.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: 'Legacy Merge Third',
+      });
+      const candidateId = await t.run((ctx) =>
+        ctx.db.insert('programmeCandidates', {
+          candidateId: 'LEGACY-0001',
+          fullName: 'Legacy Merge Source',
+          birthYear: 2005,
+          revision: 1,
+          deleted: false,
+          contactId: candidateOn === 'survivor' ? survivor.contactId : third.contactId,
+        })
+      );
+      const mergeId = await t.run((ctx) =>
+        ctx.db.insert('contactMerges', {
+          sourceContactId: source.contactId,
+          survivorContactId: survivor.contactId,
+          status: 'merged',
+          sourceStatusBefore: 'active',
+          moved: {
+            applicationIds: [],
+            participantIds: [],
+            historyIds: [],
+            jcFormIds: [],
+            buddyFormIds: [],
+            candidateRowIds: [candidateId],
+            roleIds: [],
+          },
+          mergedAt: Date.now(),
+          mergedBy,
+        })
+      );
+      return { mergeId, source, survivor, third, candidateId };
+    }
+
+    test('returns a recorded legacy candidate row to the source contact', async () => {
+      const { sessionId, userId } = await admin();
+      const rig = await seedPreCutoverMerge({
+        sessionId,
+        mergedBy: userId,
+        candidateOn: 'survivor',
+      });
+
+      await t.mutation(api.directory.merges.unmergeContacts, {
+        sessionId,
+        mergeId: rig.mergeId,
+      });
+
+      const candidate = await t.run((ctx) => ctx.db.get('programmeCandidates', rig.candidateId));
+      expect(candidate?.contactId).toBe(rig.source.contactId);
+      expect(candidate?.deleted).toBe(false);
+
+      const merge = await t.run((ctx) => ctx.db.get('contactMerges', rig.mergeId));
+      expect(merge?.status).toBe('undone');
+
+      const source = await storedContact(rig.source.contactId);
+      expect(source?.status).toBe('active');
+      expect(source?.mergedIntoContactId).toBeUndefined();
+    });
+
+    test('leaves a recorded legacy candidate row that sits on another contact', async () => {
+      const { sessionId, userId } = await admin();
+      const rig = await seedPreCutoverMerge({ sessionId, mergedBy: userId, candidateOn: 'third' });
+
+      await t.mutation(api.directory.merges.unmergeContacts, {
+        sessionId,
+        mergeId: rig.mergeId,
+      });
+
+      const candidate = await t.run((ctx) => ctx.db.get('programmeCandidates', rig.candidateId));
+      expect(candidate?.contactId).toBe(rig.third.contactId);
+    });
+  });
 });
 
 /** Numeric part of a member ID, for ordering checks. */
