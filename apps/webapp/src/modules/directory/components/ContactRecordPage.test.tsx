@@ -248,4 +248,28 @@ describe('ContactRecordPage', () => {
     render(<ContactRecordPage memberId="M00012" />);
     expect(screen.getAllByText('No tags yet.').length).toBeGreaterThan(0);
   });
+
+  it('offers the tag editor on the record', () => {
+    fake.record = record({
+      tags: [{ namespace: 'jcep_batch', value: '2027', startedAt: 1, endedAt: null }],
+    });
+    render(<ContactRecordPage memberId="M00012" />);
+    expect(screen.getAllByRole('button', { name: 'Add tag' }).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole('button', { name: 'Remove JCEP batch 2027' }).length
+    ).toBeGreaterThan(0);
+  });
+
+  it('keeps the ended tag row and the legacy candidate id', () => {
+    fake.record = record({
+      tags: [
+        { namespace: 'jcep_batch', value: '2027', startedAt: 1, endedAt: null },
+        { namespace: 'jcep_batch', value: '2026', startedAt: 1, endedAt: 2 },
+      ],
+      legacyCandidateId: 'cand-032',
+    });
+    render(<ContactRecordPage memberId="M00012" />);
+    expect(screen.getAllByText('ENDED').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('cand-032').length).toBeGreaterThan(0);
+  });
 });
