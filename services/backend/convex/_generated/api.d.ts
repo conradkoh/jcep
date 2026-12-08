@@ -29,6 +29,7 @@ import type * as directory_reviewLinks from "../directory/reviewLinks.js";
 import type * as directory_scope from "../directory/scope.js";
 import type * as directory_store from "../directory/store.js";
 import type * as directory_tagStore from "../directory/tagStore.js";
+import type * as directory_tags from "../directory/tags.js";
 import type * as discussions from "../discussions.js";
 import type * as e2e from "../e2e.js";
 import type * as jcepApplications from "../jcepApplications.js";
@@ -81,6 +82,7 @@ declare const fullApi: ApiFromModules<{
   "directory/scope": typeof directory_scope;
   "directory/store": typeof directory_store;
   "directory/tagStore": typeof directory_tagStore;
+  "directory/tags": typeof directory_tags;
   discussions: typeof discussions;
   e2e: typeof e2e;
   jcepApplications: typeof jcepApplications;

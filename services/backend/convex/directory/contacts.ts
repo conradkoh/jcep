@@ -20,6 +20,7 @@ import {
   intersect,
   noScope,
   parseOffset,
+  tagScope,
   type ScopePart,
 } from './scope';
 import {
@@ -35,6 +36,8 @@ import {
   type AuditChange,
   type DuplicateMatch,
 } from './store';
+import { parseTagOrThrow } from './tags';
+import { readActiveTags, readTagHistory, type TagHistoryRow } from './tagStore';
 import {
   DIRECTORY_MANAGE_PERMISSION,
   ROTATIONS_MANAGE_PERMISSION,
@@ -49,6 +52,7 @@ import {
   type ContactStage,
   type ContactStatus,
 } from '../../application/directory/contract';
+import type { ParsedTag } from '../../application/directory/tags';
 import { reviewStatusValidator, type ReviewStatus } from '../../application/review/contract';
 import { getAuthUser } from '../../modules/auth/session';
 import type { Doc, Id } from '../_generated/dataModel';
@@ -58,6 +62,15 @@ import { paginateReferencePage, requirePageSize } from '../utils/referencePagina
 import { invalidReferenceInput } from '../utils/referenceWrites';
 
 const SEARCH_LIMIT = 50;
+/** Selected tag values read for one list query. */
+const MAX_TAG_FILTERS = 48;
+
+/** Parse every requested tag once. A malformed or unknown tag is `INVALID_INPUT`. */
+function parseTagFilters(values: readonly string[] | undefined): ParsedTag[] {
+  if (values === undefined || values.length === 0) return [];
+  if (values.length > MAX_TAG_FILTERS) throw invalidReferenceInput('Too many tags');
+  return values.map(parseTagOrThrow);
+}
 
 export type DirectoryCtx = Parameters<typeof getAuthUser>[0];
 
@@ -77,6 +90,8 @@ export interface ContactFilters {
   /** Only contacts with a review form in this status, as Junior Commander or as buddy. */
   reviewStatus?: ReviewStatus;
   hasAccount?: boolean;
+  /** `ns:value` tags. Values combine with OR; the filter combines with every other filter kind with AND. */
+  tags?: string[];
 }
 
 export interface ContactListRow {
@@ -89,6 +104,8 @@ export interface ContactListRow {
   birthYear: number | null;
   hasAccount: boolean;
   possibleDuplicate: boolean;
+  /** Active tags of this contact, `ns:value`, ascending. */
+  tags: string[];
 }
 
 /** Rotation picker row. Never carries a full phone number or an email address. */
@@ -139,6 +156,10 @@ export interface ContactRecord {
     birthYear: number;
     deleted: boolean;
   } | null;
+  /** Active and removed tags, active first. */
+  tags: TagHistoryRow[];
+  /** The frozen legacy candidate id, for a migrated candidate only. Read-only. */
+  legacyCandidateId: string | null;
   applications: {
     applicationId: Id<'jcepApplications'>;
     submissionYear: number;
@@ -422,6 +443,11 @@ export const getContactRecord = query({
       .query('programmeCandidates')
       .withIndex('by_contact', (q) => q.eq('contactId', contact._id))
       .first();
+    const tagRows = await readTagHistory(ctx, contact._id);
+    const legacyRow = await ctx.db
+      .query('programmeCandidates')
+      .withIndex('by_contact', (q) => q.eq('contactId', contact._id))
+      .first();
 
     const duplicateRows = await ctx.db
       .query('contactDuplicateSuggestions')
@@ -501,6 +527,8 @@ export const getContactRecord = query({
               birthYear: candidateRow.birthYear,
               deleted: candidateRow.deleted,
             },
+      tags: tagRows,
+      legacyCandidateId: legacyRow?.candidateId ?? null,
       applications: applicationRows.map((row) => ({
         applicationId: row._id,
         submissionYear: row.submissionYear,
@@ -539,6 +567,7 @@ export const listContacts = query({
         rotationId: v.optional(v.id('rotations')),
         reviewStatus: v.optional(reviewStatusValidator),
         hasAccount: v.optional(v.boolean()),
+        tags: v.optional(v.array(v.string())),
       })
     ),
     paginationOpts: paginationOptsValidator,
@@ -549,12 +578,14 @@ export const listContacts = query({
     const status: ContactStatus = args.filters?.status ?? 'active';
     const stage = args.filters?.stage;
     const { role, applicationYear, rotationId, reviewStatus, hasAccount } = args.filters ?? {};
+    const tags = parseTagFilters(args.filters?.tags);
 
     const { scopeSet, scopeTruncated } = await loadScope(ctx, {
       role,
       applicationYear,
       rotationId,
       reviewStatus,
+      tags,
     });
 
     const matches = (contact: Doc<'contacts'>): boolean => {
@@ -762,6 +793,7 @@ async function loadScope(
     applicationYear?: number;
     rotationId?: Id<'rotations'>;
     reviewStatus?: ReviewStatus;
+    tags?: ParsedTag[];
   }
 ): Promise<{ scopeSet: Set<Id<'contacts'>> | null; scopeTruncated: boolean }> {
   const parts = await Promise.all([
@@ -769,6 +801,7 @@ async function loadScope(
     applicationYearScope(ctx, filters.applicationYear),
     rotationScope(ctx, filters.rotationId),
     reviewStatusScope(ctx, filters.reviewStatus),
+    tagScope(ctx, filters.tags ?? []),
   ]);
   let scopeSet: Set<Id<'contacts'>> | null = null;
   let scopeTruncated = false;
@@ -802,6 +835,7 @@ export async function toListRow(
     birthYear: contact.birthYear ?? null,
     hasAccount: contact.userId !== undefined,
     possibleDuplicate: duplicate !== null,
+    tags: await readActiveTags(ctx, contact._id),
   };
 }
 

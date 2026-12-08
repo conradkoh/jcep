@@ -1,3 +1,4 @@
+import type { SessionId } from 'convex-helpers/server/sessions';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { loginAs } from '../../test-utils/auth';
@@ -16,6 +17,9 @@ afterEach(async () => {
   await t.run(async (ctx) => {
     for (const row of await ctx.db.query('contactMerges').collect()) {
       await ctx.db.delete('contactMerges', row._id);
+    }
+    for (const row of await ctx.db.query('contactTags').collect()) {
+      await ctx.db.delete('contactTags', row._id);
     }
     for (const row of await ctx.db.query('contactAuditEntries').collect()) {
       await ctx.db.delete('contactAuditEntries', row._id);
@@ -197,6 +201,7 @@ describe('contact directory functions', () => {
         'possibleDuplicate',
         'stage',
         'status',
+        'tags',
       ].sort()
     );
   });
@@ -1022,5 +1027,135 @@ describe('review-form section of the person record', () => {
         'status',
       ].sort()
     );
+  });
+
+  describe('contact tag filter and projection', () => {
+    async function seedTaggedContacts(sessionId: SessionId) {
+      const names = ['Alpha One', 'Bravo Two', 'Charlie Three'];
+      const members: string[] = [];
+      for (const displayName of names) {
+        const created = await t.mutation(api.directory.contacts.createContact, {
+          sessionId,
+          displayName,
+        });
+        members.push(created.memberId);
+      }
+      for (const [index, year] of [2027, 2027, 2028].entries()) {
+        const member = members[index];
+        if (member === undefined) throw new Error('Seed contact missing');
+        await t.mutation(api.directory.tags.addContactTag, {
+          sessionId,
+          contact: member,
+          tag: `jcep_batch:${year}`,
+        });
+      }
+      return members;
+    }
+
+    test('filters by one tag, unions two tags and combines with other filters', async () => {
+      const { sessionId } = await admin();
+      const [alpha, bravo, charlie] = await seedTaggedContacts(sessionId);
+
+      const one = await t.query(api.directory.contacts.listContacts, {
+        sessionId,
+        filters: { tags: ['jcep_batch:2027'] },
+        paginationOpts: page,
+      });
+      expect(one.items.map((row) => row.memberId).sort()).toEqual([alpha, bravo].sort());
+
+      const two = await t.query(api.directory.contacts.listContacts, {
+        sessionId,
+        filters: { tags: ['jcep_batch:2027', 'jcep_batch:2028'] },
+        paginationOpts: page,
+      });
+      expect(two.items).toHaveLength(3);
+
+      await t.mutation(api.directory.contacts.promoteContact, {
+        sessionId,
+        contact: alpha,
+      });
+      const combined = await t.query(api.directory.contacts.listContacts, {
+        sessionId,
+        search: 'Alpha',
+        filters: {
+          tags: ['jcep_batch:2027'],
+          stage: 'commander',
+          role: 'commander',
+          hasAccount: false,
+        },
+        paginationOpts: page,
+      });
+      expect(combined.items.map((row) => row.memberId)).toEqual([alpha]);
+      expect(charlie).not.toBe(alpha);
+    });
+
+    test('refuses malformed and unknown tag filters', async () => {
+      const { sessionId } = await admin();
+      for (const tags of [['jcep_batch:27'], ['role:commander']]) {
+        await expect(
+          t.query(api.directory.contacts.listContacts, {
+            sessionId,
+            filters: { tags },
+            paginationOpts: page,
+          })
+        ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+      }
+    });
+
+    test('a list row carries its active tags ascending', async () => {
+      const { sessionId } = await admin();
+      const [alpha] = await seedTaggedContacts(sessionId);
+      await t.mutation(api.directory.tags.addContactTag, {
+        sessionId,
+        contact: alpha,
+        tag: 'jcep_batch:2028',
+      });
+      const result = await t.query(api.directory.contacts.listContacts, {
+        sessionId,
+        search: 'Alpha',
+        paginationOpts: page,
+      });
+      expect(result.items[0]?.tags).toEqual(['jcep_batch:2027', 'jcep_batch:2028']);
+    });
+
+    test('the record shows tag history and the frozen legacy candidate id', async () => {
+      const { sessionId } = await admin();
+      const [alpha] = await seedTaggedContacts(sessionId);
+      await t.mutation(api.directory.tags.removeContactTag, {
+        sessionId,
+        contact: alpha,
+        tag: 'jcep_batch:2027',
+      });
+      const contact = await t.run(async (ctx) =>
+        ctx.db
+          .query('contacts')
+          .withIndex('by_member_id', (q) => q.eq('memberId', alpha))
+          .first()
+      );
+      if (contact === null) throw new Error('Seed contact missing');
+      await t.run(async (ctx) => {
+        await ctx.db.insert('programmeCandidates', {
+          candidateId: 'cand-032',
+          fullName: 'Alpha One',
+          birthYear: 2010,
+          revision: 1,
+          deleted: false,
+          contactId: contact._id,
+        });
+      });
+
+      const record = await t.query(api.directory.contacts.getContactRecord, {
+        sessionId,
+        contact: alpha,
+      });
+      expect(record?.legacyCandidateId).toBe('cand-032');
+      expect(record?.tags).toHaveLength(1);
+      expect(record?.tags[0]).toMatchObject({
+        namespace: 'jcep_batch',
+        value: '2027',
+        endedAt: expect.any(Number),
+      });
+      expect(record?.tags[0]?.startedAt).toBeTypeOf('number');
+    });
   });
 });
