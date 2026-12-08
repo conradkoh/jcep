@@ -1,28 +1,104 @@
-import { ConvexError } from 'convex/values';
+/**
+ * E2E-only tooling — dev tooling, not a real feature.
+ *
+ * `promoteSessionToSystemAdmin` promotes an e2e session for the admin specs.
+ * `purgeE2eData` deletes the residue the e2e suite writes to a shared dev deployment:
+ * contacts named `E2E …`, their dependent business rows, orphan `E2E ` forms, duplicate
+ * hints that point at a deleted contact, and the `jcep_batch:2099` tag rows (with their
+ * audits) that the tag spec used to write to a real seeded contact.
+ *
+ * Every entry point is gated by the deployment environment variable `E2E_SEEDING_ENABLED`
+ * (must be `"true"`), which is only ever set on local/dev deployments — never on production.
+ * When the gate is off (the safe default), every entry point throws FORBIDDEN.
+ *
+ * The purge is content-based, idempotent and restartable: it pages every query, deletes one
+ * bounded page per transaction and re-queries by content on the next call. A dry run is the
+ * default, so an operator inventory never deletes a row by accident.
+ */
+import { ConvexError, v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import { mutation } from './_generated/server';
+import { internal } from './_generated/api';
+import type { Doc, Id, TableNames } from './_generated/dataModel';
+import { action, internalMutation, mutation } from './_generated/server';
+import type { ActionCtx, MutationCtx } from './_generated/server';
+import { normalizeName } from '../application/directory/contract';
+import { BATCH_NAMESPACE } from '../application/directory/tags';
+import {
+  addPurgeCounts,
+  E2E_BATCH_YEAR,
+  E2E_DATA_EPOCH_MS,
+  E2E_NAME_KEY_PREFIX,
+  E2E_NAME_KEY_UPPER,
+  E2E_TAG,
+  emptyPurgeCounts,
+  isE2eNameKey,
+  sumPurgeCounts,
+  type PurgeBlock,
+  type PurgeCounts,
+  type PurgeE2eResult,
+} from '../application/e2e';
+
+const E2E_SEEDING_DISABLED_MESSAGE =
+  'E2E seeding is disabled. Run: cd services/backend && npx convex env set E2E_SEEDING_ENABLED true';
+
+/** Contacts per page. Each page deletes its whole dependent cascade in one transaction. */
+const CONTACT_PAGE_SIZE = 50;
+/** Forms per page. The form table has no name index, so the sweep pages the whole table. */
+const FORM_PAGE_SIZE = 200;
+/** Duplicate hints per page. The table has no index on `matchedContactId`. */
+const SUGGESTION_PAGE_SIZE = 500;
+/** Tag rows the residue phase reads and deletes per call. */
+const MAX_TAG_RESIDUE_ROWS = 200;
+/** Tag residue calls the action may make; 10 × 200 rows is far above the known residue. */
+const TAG_RESIDUE_CALLS = 10;
+/** Global batch cap: a cursor that never advances must not loop for ever. */
+const MAX_BATCHES = 200;
+/** Rows one dependent drain deletes per inner transaction step. */
+const DRAIN_BATCH_SIZE = 200;
+/** Rows a dry-run drain counts; a contact holds far fewer rows on every edge. */
+const DRY_RUN_SCAN_LIMIT = 1_000;
+/** Candidate rows read for one contact. A contact holds one frozen candidate row at most. */
+const CANDIDATE_ROWS_LIMIT = 100;
+/** Audit rows read for one contact during the tag phase, newest first. */
+const TAG_AUDIT_SCAN_LIMIT = 500;
+/** Distinct contacts one tag residue call scans for matching audits. */
+const TAG_AUDIT_CONTACTS_LIMIT = 40;
+/** Merge rows read per side for one contact. A contact has one or two merge rows. */
+const MERGE_ROWS_LIMIT = 20;
+/** Forms read per contact edge. A contact is linked to a handful of forms. */
+const CONTACT_FORM_ROWS_LIMIT = 500;
+
+/** One bounded purge page: what it deleted, and which rows it refused to delete. */
+interface PurgePage {
+  isDone: boolean;
+  continueCursor: string;
+  counts: PurgeCounts;
+  blocked: PurgeBlock[];
+}
+
+/** The tag residue phase has no cursor: it takes the first rows of one index range. */
+interface TagResidueResult {
+  counts: PurgeCounts;
+}
+
+/** Throwing gate shared by the action and every internal mutation. */
+function requireE2eSeedingEnabled(): void {
+  if (process.env.E2E_SEEDING_ENABLED !== 'true') {
+    throw new ConvexError({ code: 'FORBIDDEN', message: E2E_SEEDING_DISABLED_MESSAGE });
+  }
+}
 
 /**
  * E2E-only seeding mutation — dev tooling, not a real feature.
  *
- * Promotes the user bound to the given session to `system_admin` so e2e
- * specs can exercise the admin UI. It is gated by the deployment environment
- * variable `E2E_SEEDING_ENABLED` (must be `"true"`), which is only ever set on
- * local/dev deployments — never on production.
- *
- * When the gate is off (the safe default), the mutation throws FORBIDDEN.
+ * Promotes the user bound to the given session to `system_admin` so e2e specs can exercise
+ * the admin UI. Gated by `E2E_SEEDING_ENABLED`; throws FORBIDDEN when the gate is off.
  */
 export const promoteSessionToSystemAdmin = mutation({
   args: { ...SessionIdArg },
   handler: async (ctx, args) => {
-    if (process.env.E2E_SEEDING_ENABLED !== 'true') {
-      throw new ConvexError({
-        code: 'FORBIDDEN',
-        message:
-          'E2E seeding is disabled. Run: cd services/backend && npx convex env set E2E_SEEDING_ENABLED true',
-      });
-    }
+    requireE2eSeedingEnabled();
 
     const session = await ctx.db
       .query('sessions')
@@ -39,5 +115,640 @@ export const promoteSessionToSystemAdmin = mutation({
     });
 
     return { success: true as const };
+  },
+});
+
+/**
+ * The one public door to the purge.
+ *
+ * `dryRun` defaults to true, so `npx convex run e2e:purgeE2eData '{}'` is a safe inventory.
+ * A real run pages every phase, then re-runs the phases in dry-run mode and fails with
+ * `E2E_PURGE_INCOMPLETE` when any deletable row remains. Blocked rows are reported, never
+ * counted as deletable, and the Playwright lifecycle fails the run when any remain.
+ */
+export const purgeE2eData = action({
+  args: { dryRun: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<PurgeE2eResult> => {
+    requireE2eSeedingEnabled();
+    const dryRun = args.dryRun ?? true;
+    const result = await runPurge(ctx, dryRun);
+    if (dryRun) return result;
+
+    const verify = await runPurge(ctx, true);
+    const remaining = sumPurgeCounts(verify.counts);
+    if (remaining > 0) {
+      throw new ConvexError({
+        code: 'E2E_PURGE_INCOMPLETE',
+        message: `e2e purge left ${remaining} rows`,
+        counts: { ...verify.counts } as Record<string, number>,
+      });
+    }
+    return result;
+  },
+});
+
+/** Throw when a page cannot advance, so a bad cursor never loops for ever. */
+function nextCursor(page: PurgePage, cursor: string | null, batches: number): string {
+  if (page.continueCursor === cursor || batches > MAX_BATCHES) {
+    throw new ConvexError({ code: 'E2E_PURGE_STALLED', message: 'purge cursor did not advance' });
+  }
+  return page.continueCursor;
+}
+
+/** Run every phase once, in dependency order. The action owns the loop and the counters. */
+async function runPurge(ctx: ActionCtx, dryRun: boolean): Promise<PurgeE2eResult> {
+  const counts = emptyPurgeCounts();
+  const blocked: PurgeBlock[] = [];
+  let batches = 0;
+
+  const runPages = async (
+    call: (args: { cursor: string | null; dryRun: boolean }) => Promise<PurgePage>
+  ): Promise<void> => {
+    let cursor: string | null = null;
+    let done = false;
+    while (!done) {
+      const page = await call({ cursor, dryRun });
+      batches += 1;
+      addPurgeCounts(counts, page.counts);
+      blocked.push(...page.blocked);
+      done = page.isDone;
+      if (!done) cursor = nextCursor(page, cursor, batches);
+    }
+  };
+
+  await runPages((pageArgs) => ctx.runMutation(internal.e2e.purgeContactPage, pageArgs));
+  await runPages((pageArgs) => ctx.runMutation(internal.e2e.purgeOrphanFormPage, pageArgs));
+  await runPages((pageArgs) => ctx.runMutation(internal.e2e.purgeSuggestionPage, pageArgs));
+  for (let call = 0; call < TAG_RESIDUE_CALLS; call += 1) {
+    const part: TagResidueResult = await ctx.runMutation(internal.e2e.purgeTagResidue, { dryRun });
+    addPurgeCounts(counts, part.counts);
+    if (dryRun || part.counts.contactTags === 0) break;
+  }
+
+  return { dryRun, batches, counts, blocked: dedupeBlocks(blocked) };
+}
+
+/** One line per (table, id): a page can report the same blocked row only once. */
+function dedupeBlocks(blocks: PurgeBlock[]): PurgeBlock[] {
+  const seen = new Set<string>();
+  const unique: PurgeBlock[] = [];
+  for (const block of blocks) {
+    const key = `${block.table}:${block.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(block);
+  }
+  return unique;
+}
+
+/** The small slice of an ordered query a drain needs: bounded reads and a row id. */
+interface PurgeQuery {
+  take(count: number): Promise<{ _id: Id<TableNames> }[]>;
+}
+
+/** Delete every row a query returns, one bounded batch at a time. */
+async function deleteQueryRows(
+  ctx: MutationCtx,
+  table: TableNames,
+  makeQuery: () => PurgeQuery
+): Promise<number> {
+  let deleted = 0;
+  for (;;) {
+    const rows = await makeQuery().take(DRAIN_BATCH_SIZE);
+    if (rows.length === 0) return deleted;
+    for (const row of rows) await ctx.db.delete(table, row._id);
+    deleted += rows.length;
+  }
+}
+
+/** Delete (or count) one bounded page from a contact-keyed edge. */
+async function drainTable(
+  ctx: MutationCtx,
+  table: TableNames,
+  makeQuery: () => PurgeQuery,
+  dryRun: boolean
+): Promise<number> {
+  if (dryRun) return (await makeQuery().take(DRY_RUN_SCAN_LIMIT)).length;
+  return await deleteQueryRows(ctx, table, makeQuery);
+}
+
+/** True when a contact row belongs to the e2e set. Identity is the normalized name plus epoch. */
+function isE2eContactRow(contact: Doc<'contacts'>): boolean {
+  return contact.createdAt >= E2E_DATA_EPOCH_MS && isE2eNameKey(contact.nameKey);
+}
+
+/** Delete a dependent row, or count it in a dry run. Shared by edges without a drain loop. */
+async function deleteOrCount(
+  ctx: MutationCtx,
+  table: TableNames,
+  id: Id<TableNames>,
+  dryRun: boolean
+): Promise<number> {
+  if (!dryRun) await ctx.db.delete(table, id);
+  return 1;
+}
+
+/** True when the contact is merged or points at its survivor. */
+function isMergedContact(contact: Doc<'contacts'>): boolean {
+  return contact.status === 'merged' || contact.mergedIntoContactId !== undefined;
+}
+
+/** True when the contact exists and belongs to the real set. */
+async function isRealContact(ctx: MutationCtx, contactId: Id<'contacts'>): Promise<boolean> {
+  const contact = await ctx.db.get('contacts', contactId);
+  return contact !== null && !isE2eContactRow(contact);
+}
+
+/** The other side of a merge row, from the point of view of one contact. */
+function otherMergeContactId(
+  merge: Doc<'contactMerges'>,
+  contactId: Id<'contacts'>
+): Id<'contacts'> {
+  return merge.sourceContactId === contactId ? merge.survivorContactId : merge.sourceContactId;
+}
+
+/**
+ * The rows that stop a contact delete. A linked account, a merged contact and a merge with a
+ * real other side are real-world relationships the purge must not break.
+ */
+async function blockReason(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>
+): Promise<PurgeBlock['reason'] | null> {
+  if (contact.userId !== undefined) return 'linked_user';
+  if (isMergedContact(contact)) return 'merged';
+  return (await hasRealMergePartner(ctx, contact._id)) ? 'mixed_merge' : null;
+}
+
+/** True when a merge row pairs this contact with a real contact. A missing partner is e2e. */
+async function hasRealMergePartner(ctx: MutationCtx, contactId: Id<'contacts'>): Promise<boolean> {
+  const asSource = await ctx.db
+    .query('contactMerges')
+    .withIndex('by_source', (q) => q.eq('sourceContactId', contactId))
+    .take(MERGE_ROWS_LIMIT);
+  const asSurvivor = await ctx.db
+    .query('contactMerges')
+    .withIndex('by_survivor', (q) => q.eq('survivorContactId', contactId))
+    .take(MERGE_ROWS_LIMIT);
+  for (const merge of [...asSource, ...asSurvivor]) {
+    if (await isRealContact(ctx, otherMergeContactId(merge, contactId))) return true;
+  }
+  return false;
+}
+
+/** Report a form the purge refuses to delete. */
+function blockForm(blocked: PurgeBlock[], form: Doc<'reviewForms'>): void {
+  blocked.push({
+    table: 'reviewForms',
+    id: form._id,
+    label: form.juniorCommanderName,
+    reason: 'linked_real_contact',
+  });
+}
+
+/** Delete every simple contact-keyed edge for one contact. */
+async function deleteContactEdges(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  dryRun: boolean,
+  counts: PurgeCounts
+): Promise<void> {
+  counts.contactDuplicateSuggestions += await drainTable(
+    ctx,
+    'contactDuplicateSuggestions',
+    () =>
+      ctx.db
+        .query('contactDuplicateSuggestions')
+        .withIndex('by_contact_status', (q) => q.eq('contactId', contactId)),
+    dryRun
+  );
+  counts.contactAuditEntries += await drainTable(
+    ctx,
+    'contactAuditEntries',
+    () =>
+      ctx.db
+        .query('contactAuditEntries')
+        .withIndex('by_contact_at', (q) => q.eq('contactId', contactId)),
+    dryRun
+  );
+  counts.contactTags += await drainTable(
+    ctx,
+    'contactTags',
+    () =>
+      ctx.db
+        .query('contactTags')
+        .withIndex('by_contact_active', (q) => q.eq('contactId', contactId)),
+    dryRun
+  );
+  counts.contactRoles += await drainTable(
+    ctx,
+    'contactRoles',
+    () =>
+      ctx.db
+        .query('contactRoles')
+        .withIndex('by_contact_role', (q) => q.eq('contactId', contactId)),
+    dryRun
+  );
+  counts.contactRotationHistory += await drainTable(
+    ctx,
+    'contactRotationHistory',
+    () =>
+      ctx.db
+        .query('contactRotationHistory')
+        .withIndex('by_contact_started', (q) => q.eq('contactId', contactId)),
+    dryRun
+  );
+  counts.rotationParticipants += await drainTable(
+    ctx,
+    'rotationParticipants',
+    () =>
+      ctx.db
+        .query('rotationParticipants')
+        .withIndex('by_contact', (q) => q.eq('contactId', contactId)),
+    dryRun
+  );
+  counts.jcepApplications += await drainTable(
+    ctx,
+    'jcepApplications',
+    () =>
+      ctx.db.query('jcepApplications').withIndex('by_contact', (q) => q.eq('contactId', contactId)),
+    dryRun
+  );
+}
+
+/** Delete a frozen candidate row and its memberships through the contact edge. */
+async function deleteContactCandidates(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  dryRun: boolean,
+  counts: PurgeCounts
+): Promise<void> {
+  const candidates = await ctx.db
+    .query('programmeCandidates')
+    .withIndex('by_contact', (q) => q.eq('contactId', contactId))
+    .take(CANDIDATE_ROWS_LIMIT);
+  for (const candidate of candidates) {
+    counts.programmeCandidateMemberships += await drainTable(
+      ctx,
+      'programmeCandidateMemberships',
+      () =>
+        ctx.db
+          .query('programmeCandidateMemberships')
+          .withIndex('by_candidate_active', (q) => q.eq('candidateRowId', candidate._id)),
+      dryRun
+    );
+    counts.programmeCandidates += await deleteOrCount(
+      ctx,
+      'programmeCandidates',
+      candidate._id,
+      dryRun
+    );
+  }
+}
+
+/** Delete merge rows on both sides of a contact. */
+async function deleteContactMerges(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  dryRun: boolean,
+  counts: PurgeCounts
+): Promise<void> {
+  counts.contactMerges += await drainTable(
+    ctx,
+    'contactMerges',
+    () =>
+      ctx.db
+        .query('contactMerges')
+        .withIndex('by_source', (q) => q.eq('sourceContactId', contactId)),
+    dryRun
+  );
+  counts.contactMerges += await drainTable(
+    ctx,
+    'contactMerges',
+    () =>
+      ctx.db
+        .query('contactMerges')
+        .withIndex('by_survivor', (q) => q.eq('survivorContactId', contactId)),
+    dryRun
+  );
+}
+
+type FormAction = 'delete' | 'block' | 'skip';
+
+/** Block when the form links a real contact; otherwise it is deletable. */
+async function blockOrDelete(ctx: MutationCtx, form: Doc<'reviewForms'>): Promise<FormAction> {
+  return (await linkedRealContact(ctx, form)) !== null ? 'block' : 'delete';
+}
+
+/**
+ * A form on the buddy edge belongs to the Junior Commander edge while that contact exists.
+ * Otherwise it is deleted unless it links a real contact.
+ */
+async function buddyFormAction(ctx: MutationCtx, form: Doc<'reviewForms'>): Promise<FormAction> {
+  if (form.juniorCommanderContactId === undefined) return blockOrDelete(ctx, form);
+  const jcContact = await ctx.db.get('contacts', form.juniorCommanderContactId);
+  if (jcContact === null) return blockOrDelete(ctx, form);
+  return isE2eContactRow(jcContact) ? 'skip' : 'block';
+}
+
+/** Apply one action per form and keep the counters and blocked list in sync. */
+async function applyFormPage(
+  ctx: MutationCtx,
+  forms: Doc<'reviewForms'>[],
+  actionFor: (form: Doc<'reviewForms'>) => Promise<FormAction>,
+  dryRun: boolean,
+  counts: PurgeCounts,
+  blocked: PurgeBlock[]
+): Promise<void> {
+  for (const form of forms) {
+    const action = await actionFor(form);
+    if (action === 'block') blockForm(blocked, form);
+    if (action === 'delete') {
+      counts.reviewForms += await deleteOrCount(ctx, 'reviewForms', form._id, dryRun);
+    }
+  }
+}
+
+/** Delete every form owned by one contact edge. */
+async function deleteContactForms(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  dryRun: boolean,
+  counts: PurgeCounts,
+  blocked: PurgeBlock[]
+): Promise<void> {
+  const jcForms = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_jc_contact', (q) => q.eq('juniorCommanderContactId', contactId))
+    .take(CONTACT_FORM_ROWS_LIMIT);
+  await applyFormPage(ctx, jcForms, (form) => blockOrDelete(ctx, form), dryRun, counts, blocked);
+
+  const buddyForms = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_buddy_contact', (q) => q.eq('buddyContactId', contactId))
+    .take(CONTACT_FORM_ROWS_LIMIT);
+  await applyFormPage(
+    ctx,
+    buddyForms,
+    (form) => buddyFormAction(ctx, form),
+    dryRun,
+    counts,
+    blocked
+  );
+}
+
+/**
+ * Delete one e2e contact and every row that points at it, in dependency order.
+ *
+ * Every dependent row has exactly one owning contact phase, so a dry-run count equals the
+ * real delete count.
+ */
+async function deleteContactCascade(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>,
+  dryRun: boolean,
+  counts: PurgeCounts,
+  blocked: PurgeBlock[]
+): Promise<void> {
+  const contactId = contact._id;
+  await deleteContactEdges(ctx, contactId, dryRun, counts);
+  await deleteContactCandidates(ctx, contactId, dryRun, counts);
+  await deleteContactMerges(ctx, contactId, dryRun, counts);
+  await deleteContactForms(ctx, contactId, dryRun, counts, blocked);
+  counts.contacts += await deleteOrCount(ctx, 'contacts', contactId, dryRun);
+}
+
+/**
+ * Page the contact name-key range and delete each safe contact with its cascade.
+ *
+ * The range covers `[e2e , e2e!)`: `normalizeName` lower-cases and collapses spaces, so the
+ * match is case- and space-insensitive. The epoch filter keeps a real contact whose name
+ * happens to start with the prefix.
+ */
+export const purgeContactPage = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()), dryRun: v.boolean() },
+  handler: async (ctx, args): Promise<PurgePage> => {
+    requireE2eSeedingEnabled();
+    const page = await ctx.db
+      .query('contacts')
+      .withIndex('by_name_key', (q) =>
+        q.gte('nameKey', E2E_NAME_KEY_PREFIX).lt('nameKey', E2E_NAME_KEY_UPPER)
+      )
+      .filter((q) => q.gte(q.field('createdAt'), E2E_DATA_EPOCH_MS))
+      .paginate({ numItems: CONTACT_PAGE_SIZE, cursor: args.cursor });
+
+    const counts = emptyPurgeCounts();
+    const blocked: PurgeBlock[] = [];
+    for (const contact of page.page) {
+      const reason = await blockReason(ctx, contact);
+      if (reason !== null) {
+        blocked.push({ table: 'contacts', id: contact._id, label: contact.memberId, reason });
+        continue;
+      }
+      await deleteContactCascade(ctx, contact, args.dryRun, counts, blocked);
+    }
+    return { isDone: page.isDone, continueCursor: page.continueCursor, counts, blocked };
+  },
+});
+
+/** Every contact linked to a form that still exists. */
+async function linkedContacts(
+  ctx: MutationCtx,
+  form: Doc<'reviewForms'>
+): Promise<Doc<'contacts'>[]> {
+  const contacts: Doc<'contacts'>[] = [];
+  for (const contactId of [form.juniorCommanderContactId, form.buddyContactId]) {
+    if (contactId === undefined) continue;
+    const contact = await ctx.db.get('contacts', contactId);
+    if (contact !== null) contacts.push(contact);
+  }
+  return contacts;
+}
+
+/** True when a form link points at a real contact. A missing link is not real. */
+async function linkedRealContact(
+  ctx: MutationCtx,
+  form: Doc<'reviewForms'>
+): Promise<Doc<'contacts'> | null> {
+  const contacts = await linkedContacts(ctx, form);
+  return contacts.find((contact) => !isE2eContactRow(contact)) ?? null;
+}
+
+/** True when either form name carries the e2e prefix. */
+function formHasE2eName(form: Doc<'reviewForms'>): boolean {
+  return (
+    isE2eNameKey(normalizeName(form.juniorCommanderName)) ||
+    isE2eNameKey(normalizeName(form.buddyName))
+  );
+}
+
+/** What the orphan sweep does with one form: skip a real or linked form, or delete it. */
+async function orphanFormAction(
+  ctx: MutationCtx,
+  form: Doc<'reviewForms'>
+): Promise<'skip' | 'block' | 'delete'> {
+  if (!formHasE2eName(form)) return 'skip';
+  const linked = await linkedContacts(ctx, form);
+  if (linked.some((contact) => !isE2eContactRow(contact))) return 'block';
+  return linked.length > 0 ? 'skip' : 'delete';
+}
+
+/**
+ * Delete a form that only the name rule can identify: `E2E ` in either name and no contact
+ * link at all. A form linked to a real contact is blocked; a form linked to an e2e contact
+ * belongs to that contact's cascade, so this sweep skips it. That ownership rule keeps the
+ * dry-run count equal to the real delete count.
+ *
+ * The name rule has no epoch guard: the oldest `E2E Label` residue predates the first e2e
+ * contact by three days, and a real form with no contact link and an e2e-prefixed name does
+ * not exist. The contact-edge rules still protect every form that points at a real contact.
+ */
+export const purgeOrphanFormPage = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()), dryRun: v.boolean() },
+  handler: async (ctx, args): Promise<PurgePage> => {
+    requireE2eSeedingEnabled();
+    const page = await ctx.db
+      .query('reviewForms')
+      .paginate({ numItems: FORM_PAGE_SIZE, cursor: args.cursor });
+
+    const counts = emptyPurgeCounts();
+    const blocked: PurgeBlock[] = [];
+    for (const form of page.page) {
+      const action = await orphanFormAction(ctx, form);
+      if (action === 'block') blockForm(blocked, form);
+      if (action === 'delete') {
+        counts.reviewForms += await deleteOrCount(ctx, 'reviewForms', form._id, args.dryRun);
+      }
+    }
+    return { isDone: page.isDone, continueCursor: page.continueCursor, counts, blocked };
+  },
+});
+
+/** True when a contact id is missing or carries the e2e identity. */
+function isE2eOrMissing(contact: Doc<'contacts'> | null): boolean {
+  return contact === null || isE2eContactRow(contact);
+}
+
+/** True when this sweep owns the hint and should delete it. */
+function suggestionIsDeletable(
+  contact: Doc<'contacts'> | null,
+  matched: Doc<'contacts'> | null
+): boolean {
+  if (contact !== null && isE2eContactRow(contact)) return false;
+  return isE2eOrMissing(contact) || isE2eOrMissing(matched);
+}
+
+/**
+ * Sweep duplicate hints after the contacts are gone.
+ *
+ * The table has no index on `matchedContactId`, so the page scans it in creation order.
+ * A hint whose `contactId` is an e2e contact is owned by that contact's cascade, so this
+ * sweep skips it. This sweep deletes a hint when its `contactId` no longer exists, or when
+ * the matched side is missing or an e2e contact. A real-to-real hint survives.
+ */
+export const purgeSuggestionPage = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()), dryRun: v.boolean() },
+  handler: async (ctx, args): Promise<PurgePage> => {
+    requireE2eSeedingEnabled();
+    const page = await ctx.db
+      .query('contactDuplicateSuggestions')
+      .paginate({ numItems: SUGGESTION_PAGE_SIZE, cursor: args.cursor });
+
+    const counts = emptyPurgeCounts();
+    for (const suggestion of page.page) {
+      const contact = await ctx.db.get('contacts', suggestion.contactId);
+      const matched = await ctx.db.get('contacts', suggestion.matchedContactId);
+      if (!suggestionIsDeletable(contact, matched)) continue;
+      counts.contactDuplicateSuggestions += await deleteOrCount(
+        ctx,
+        'contactDuplicateSuggestions',
+        suggestion._id,
+        args.dryRun
+      );
+    }
+    return {
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+      counts,
+      blocked: [],
+    };
+  },
+});
+
+/** True when an audit row records the exact e2e tag add or remove. */
+function isTagResidueAudit(audit: Doc<'contactAuditEntries'>): boolean {
+  if (audit.action !== 'tag_add' && audit.action !== 'tag_remove') return false;
+  return audit.changes.some(
+    (change) => change.field === 'tag' && (change.before === E2E_TAG || change.after === E2E_TAG)
+  );
+}
+
+/** Delete the tag audits that recorded the exact e2e tag on one contact. */
+async function deleteResidueAudits(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  dryRun: boolean
+): Promise<number> {
+  let deleted = 0;
+  const audits = await ctx.db
+    .query('contactAuditEntries')
+    .withIndex('by_contact_at', (q) => q.eq('contactId', contactId))
+    .order('desc')
+    .take(TAG_AUDIT_SCAN_LIMIT);
+  for (const audit of audits) {
+    if (!isTagResidueAudit(audit)) continue;
+    deleted += await deleteOrCount(ctx, 'contactAuditEntries', audit._id, dryRun);
+  }
+  return deleted;
+}
+
+/** Scan a bounded number of distinct contacts for tag audits. */
+async function deleteResidueAuditsForContacts(
+  ctx: MutationCtx,
+  contactIds: Set<Id<'contacts'>>,
+  dryRun: boolean
+): Promise<number> {
+  let deleted = 0;
+  let scanned = 0;
+  for (const contactId of contactIds) {
+    if (scanned >= TAG_AUDIT_CONTACTS_LIMIT) break;
+    scanned += 1;
+    deleted += await deleteResidueAudits(ctx, contactId, dryRun);
+  }
+  return deleted;
+}
+
+/**
+ * Delete the `jcep_batch:2099` tag rows and the audits that recorded them.
+ *
+ * The tag spec used to write this value to the first seeded contact. The rows can sit on a
+ * real contact, so this phase identifies the exact value and never touches another tag.
+ * Audits are read newest first and bounded; the residue is recent and sits on one contact.
+ */
+export const purgeTagResidue = internalMutation({
+  args: { dryRun: v.boolean() },
+  handler: async (ctx, args): Promise<TagResidueResult> => {
+    requireE2eSeedingEnabled();
+    const counts = emptyPurgeCounts();
+    const rows = await ctx.db
+      .query('contactTags')
+      .withIndex('by_namespace_value_active', (q) =>
+        q.eq('namespace', BATCH_NAMESPACE).eq('value', E2E_BATCH_YEAR)
+      )
+      .take(MAX_TAG_RESIDUE_ROWS);
+
+    const contactIds = new Set<Id<'contacts'>>();
+    for (const row of rows) contactIds.add(row.contactId);
+
+    counts.contactAuditEntries += await deleteResidueAuditsForContacts(
+      ctx,
+      contactIds,
+      args.dryRun
+    );
+
+    for (const row of rows) {
+      counts.contactTags += await deleteOrCount(ctx, 'contactTags', row._id, args.dryRun);
+    }
+    return { counts };
   },
 });
