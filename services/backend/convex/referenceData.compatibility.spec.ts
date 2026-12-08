@@ -31,14 +31,23 @@ async function createForm(
   sessionId: SessionId,
   options: { questionBankProtocol?: 1 } = {}
 ): Promise<CreatedForm> {
+  const buddy = await t.mutation(api.directory.contacts.createContact, {
+    sessionId,
+    displayName: 'Buddy',
+    asCommander: true,
+  });
+  const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
+    sessionId,
+    displayName: 'Junior Commander',
+  });
   const result = await t.mutation(api.reviewForms.createReviewForm, {
     sessionId,
     rotationYear: 2025,
     rotationNumber: 1,
     buddyUserId: null,
-    buddyName: 'Buddy',
+    buddyContactId: buddy.contactId,
     juniorCommanderUserId: null,
-    juniorCommanderName: 'Junior Commander',
+    juniorCommanderContactId: juniorCommander.contactId,
     ageGroup: 'RK',
     evaluationDate: EVALUATION_DATE,
     ...options,

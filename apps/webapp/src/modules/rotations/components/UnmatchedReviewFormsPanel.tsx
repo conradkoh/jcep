@@ -10,12 +10,37 @@ import { AssociateReviewFormDialog } from './AssociateReviewFormDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { MemberId, NotLinkedMark } from '@/modules/directory/components/DirectoryPrimitives';
+import { ReviewFormLinkDialog } from '@/modules/directory/components/ReviewFormLinkDialog';
+import type { ReviewFormQueueItem } from '@/modules/directory/types';
 import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 
 interface AddState {
   form: UnmatchedReviewForm;
   rotationId: Id<'rotations'>;
+}
+
+interface LinkState {
+  form: UnmatchedReviewForm;
+  role: 'jc' | 'buddy';
+}
+
+/** The overview row is shaped like a queue item so the one link dialog can serve both surfaces. */
+function queueItemFor(form: UnmatchedReviewForm): ReviewFormQueueItem {
+  return {
+    formId: form.formId,
+    year: form.rotationYear,
+    rotationNumber: form.rotationNumber,
+    juniorCommanderName: form.juniorCommanderName,
+    buddyName: form.buddyName,
+    juniorCommanderContactId: form.juniorCommanderContactId,
+    buddyContactId: form.buddyContactId,
+    juniorCommanderMemberId: form.juniorCommanderMemberId,
+    buddyMemberId: form.buddyMemberId,
+    juniorCommanderSuggestions: [],
+    buddySuggestions: [],
+  };
 }
 
 function findTargetRotationId(
@@ -41,6 +66,7 @@ export function UnmatchedReviewFormsPanel({
 }) {
   const [associateForm, setAssociateForm] = useState<UnmatchedReviewForm | null>(null);
   const [addState, setAddState] = useState<AddState | null>(null);
+  const [linkState, setLinkState] = useState<LinkState | null>(null);
 
   if (overview.unmatchedForms.length === 0) {
     return null;
@@ -67,6 +93,20 @@ export function UnmatchedReviewFormsPanel({
                 >
                   <div className="min-w-0">
                     <p className="font-medium text-sm break-words">{form.juniorCommanderName}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-muted-foreground">JC</span>
+                      {form.juniorCommanderMemberId ? (
+                        <MemberId memberId={form.juniorCommanderMemberId} link />
+                      ) : (
+                        <NotLinkedMark />
+                      )}
+                      <span className="text-muted-foreground">Buddy</span>
+                      {form.buddyMemberId ? (
+                        <MemberId memberId={form.buddyMemberId} link />
+                      ) : (
+                        <NotLinkedMark />
+                      )}
+                    </div>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
                       <Badge variant="secondary">Rotation {form.rotationNumber}</Badge>
                       <Badge variant="outline">
@@ -80,6 +120,17 @@ export function UnmatchedReviewFormsPanel({
                         No rotation created for Rotation {form.rotationNumber} yet.
                       </span>
                     )}
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setLinkState({
+                          form,
+                          role: form.juniorCommanderMemberId === null ? 'jc' : 'buddy',
+                        })
+                      }
+                    >
+                      Link person
+                    </Button>
                     <Button
                       size="sm"
                       variant="outline"
@@ -120,6 +171,15 @@ export function UnmatchedReviewFormsPanel({
           form={addState.form}
           rotationId={addState.rotationId}
           ageGroupOptions={ageGroupOptions}
+        />
+      )}
+      {linkState && (
+        <ReviewFormLinkDialog
+          open
+          onOpenChange={(open) => !open && setLinkState(null)}
+          item={queueItemFor(linkState.form)}
+          role={linkState.role}
+          onLinked={() => setLinkState(null)}
         />
       )}
     </>

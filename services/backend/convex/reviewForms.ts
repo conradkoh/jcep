@@ -12,6 +12,14 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, type QueryCtx, mutation, query } from './_generated/server';
+import { resolveReviewViewer } from './directory/reviewAccess';
+import {
+  ensureApplicationContact,
+  getContactForUser,
+  loadMemberIds,
+  memberIdOf,
+  requireAssignableContact,
+} from './directory/store';
 import { getLatestPublishedBank } from './reviewQuestionBanks';
 import { paginateReferencePage } from './utils/referencePagination';
 import {
@@ -218,9 +226,8 @@ export const getReviewForm = query({
     }
 
     // Check access permissions
-    const isAdmin = hasPermission(user, REVIEWS_MANAGE_PERMISSION);
-    const isBuddy = form.buddyUserId === user._id;
-    const isJC = form.juniorCommanderUserId === user._id;
+    const { isAdmin, isBuddy, isJC } = await resolveReviewViewer(ctx, form, user);
+    const viewerAccess = { isAdmin, isBuddy, isJC };
 
     if (!isAdmin && !isBuddy && !isJC) {
       throw new Error('Not authorized to view this form');
@@ -231,7 +238,7 @@ export const getReviewForm = query({
     // V2: Filter responses based on visibility settings
     // Admins always see everything
     if (isAdmin) {
-      return form;
+      return { ...form, viewerAccess };
     }
 
     // Filter buddy responses if JC shouldn't see them
@@ -239,6 +246,7 @@ export const getReviewForm = query({
       return {
         ...form,
         buddyEvaluation: null,
+        viewerAccess,
       };
     }
 
@@ -248,12 +256,64 @@ export const getReviewForm = query({
         ...form,
         jcReflection: null,
         jcFeedback: null,
+        viewerAccess,
       };
     }
 
-    return form;
+    return { ...form, viewerAccess };
   },
 });
+
+/**
+ * The bearer-token payload: every stored field except the two contact links.
+ * A token page shows no directory data (PRD R20), and this set matches the pre-directory shape.
+ * `Omit` keeps the projection exhaustive, so a new schema field must be listed here.
+ */
+type TokenForm = Omit<Doc<'reviewForms'>, 'juniorCommanderContactId' | 'buddyContactId'>;
+
+/** Explicit field copy. Optional fields stay absent instead of holding `undefined`. */
+// The exhaustive field list is intentional; it keeps the token payload stable.
+// fallow-ignore-next-line complexity
+function toTokenForm(form: Doc<'reviewForms'>): TokenForm {
+  return {
+    _id: form._id,
+    _creationTime: form._creationTime,
+    schemaVersion: form.schemaVersion,
+    ...(form.questionBankGeneration === undefined
+      ? {}
+      : { questionBankGeneration: form.questionBankGeneration }),
+    buddyAccessToken: form.buddyAccessToken,
+    jcAccessToken: form.jcAccessToken,
+    tokenExpiresAt: form.tokenExpiresAt,
+    buddyResponsesVisibleToJC: form.buddyResponsesVisibleToJC,
+    jcResponsesVisibleToBuddy: form.jcResponsesVisibleToBuddy,
+    visibilityChangedAt: form.visibilityChangedAt,
+    visibilityChangedBy: form.visibilityChangedBy,
+    rotationYear: form.rotationYear,
+    rotationNumber: form.rotationNumber,
+    ...(form.rotationQuarter === undefined ? {} : { rotationQuarter: form.rotationQuarter }),
+    buddyUserId: form.buddyUserId,
+    buddyName: form.buddyName,
+    juniorCommanderUserId: form.juniorCommanderUserId,
+    juniorCommanderName: form.juniorCommanderName,
+    ageGroup: form.ageGroup,
+    evaluationDate: form.evaluationDate,
+    ...(form.rotationId === undefined ? {} : { rotationId: form.rotationId }),
+    ...(form.rotationParticipantId === undefined
+      ? {}
+      : { rotationParticipantId: form.rotationParticipantId }),
+    nextRotationPreference: form.nextRotationPreference,
+    buddyEvaluation: form.buddyEvaluation,
+    jcReflection: form.jcReflection,
+    jcFeedback: form.jcFeedback,
+    status: form.status,
+    submittedAt: form.submittedAt,
+    submittedBy: form.submittedBy,
+    createdBy: form.createdBy,
+    ...(form.archivedAt === undefined ? {} : { archivedAt: form.archivedAt }),
+    ...(form.archivedBy === undefined ? {} : { archivedBy: form.archivedBy }),
+  };
+}
 
 /**
  * Get a review form by access token (for anonymous access)
@@ -283,10 +343,11 @@ export const getReviewFormByToken = query({
       requireLegacyReadableBank(formByBuddyToken, args.questionBankProtocol);
 
       // V2: Filter JC responses if buddy shouldn't see them
+      const tokenForm = toTokenForm(formByBuddyToken);
       const filteredForm = formByBuddyToken.jcResponsesVisibleToBuddy
-        ? formByBuddyToken
+        ? tokenForm
         : {
-            ...formByBuddyToken,
+            ...tokenForm,
             jcReflection: null,
             jcFeedback: null,
           };
@@ -312,10 +373,11 @@ export const getReviewFormByToken = query({
       requireLegacyReadableBank(formByJCToken, args.questionBankProtocol);
 
       // V2: Filter buddy responses if JC shouldn't see them
+      const tokenForm = toTokenForm(formByJCToken);
       const filteredForm = formByJCToken.buddyResponsesVisibleToJC
-        ? formByJCToken
+        ? tokenForm
         : {
-            ...formByJCToken,
+            ...tokenForm,
             buddyEvaluation: null,
           };
 
@@ -330,6 +392,28 @@ export const getReviewFormByToken = query({
     return null;
   },
 });
+
+/** Person-facing list rows carry both contact member IDs; an unlinked side is null. */
+type ReviewFormWithMemberIds = Doc<'reviewForms'> & {
+  juniorCommanderMemberId: string | null;
+  buddyMemberId: string | null;
+};
+
+/** Add the member IDs the person-facing lists show. Never returns a name or a phone. */
+async function withMemberIds(
+  ctx: QueryCtx,
+  forms: Doc<'reviewForms'>[]
+): Promise<ReviewFormWithMemberIds[]> {
+  const identities = await loadMemberIds(
+    ctx,
+    forms.flatMap((form) => [form.juniorCommanderContactId, form.buddyContactId])
+  );
+  return forms.map((form) => ({
+    ...form,
+    juniorCommanderMemberId: memberIdOf(identities, form.juniorCommanderContactId),
+    buddyMemberId: memberIdOf(identities, form.buddyContactId),
+  }));
+}
 
 /**
  * Get review forms by year for the current user
@@ -349,6 +433,7 @@ export const getReviewFormsByYear = query({
 
     let buddyForms: Doc<'reviewForms'>[];
     let jcForms: Doc<'reviewForms'>[];
+    const contact = await getContactForUser(ctx, user._id);
 
     if (args.rotationNumber !== undefined) {
       const rotationNumber = args.rotationNumber; // Type narrowing
@@ -373,6 +458,31 @@ export const getReviewFormsByYear = query({
             .eq('juniorCommanderUserId', user._id)
         )
         .collect();
+
+      if (contact) {
+        // The contact indexes have no rotation-number key, so filter that field in memory.
+        const buddyByContact = await ctx.db
+          .query('reviewForms')
+          .withIndex('by_year_and_buddy_contact', (q) =>
+            q.eq('rotationYear', args.year).eq('buddyContactId', contact._id)
+          )
+          .collect();
+        buddyForms = [
+          ...buddyForms,
+          ...buddyByContact.filter((form) => form.rotationNumber === rotationNumber),
+        ];
+
+        const jcByContact = await ctx.db
+          .query('reviewForms')
+          .withIndex('by_year_and_jc_contact', (q) =>
+            q.eq('rotationYear', args.year).eq('juniorCommanderContactId', contact._id)
+          )
+          .collect();
+        jcForms = [
+          ...jcForms,
+          ...jcByContact.filter((form) => form.rotationNumber === rotationNumber),
+        ];
+      }
     } else {
       // Get forms where user is buddy (no rotation number filter)
       buddyForms = await ctx.db
@@ -389,13 +499,37 @@ export const getReviewFormsByYear = query({
           q.eq('rotationYear', args.year).eq('juniorCommanderUserId', user._id)
         )
         .collect();
+
+      if (contact) {
+        buddyForms = [
+          ...buddyForms,
+          ...(await ctx.db
+            .query('reviewForms')
+            .withIndex('by_year_and_buddy_contact', (q) =>
+              q.eq('rotationYear', args.year).eq('buddyContactId', contact._id)
+            )
+            .collect()),
+        ];
+        jcForms = [
+          ...jcForms,
+          ...(await ctx.db
+            .query('reviewForms')
+            .withIndex('by_year_and_jc_contact', (q) =>
+              q.eq('rotationYear', args.year).eq('juniorCommanderContactId', contact._id)
+            )
+            .collect()),
+        ];
+      }
     }
 
     // Combine and deduplicate
     const allForms = [...buddyForms, ...jcForms];
     const uniqueForms = Array.from(new Map(allForms.map((form) => [form._id, form])).values());
 
-    return uniqueForms.sort((a, b) => b._creationTime - a._creationTime);
+    return await withMemberIds(
+      ctx,
+      uniqueForms.sort((a, b) => b._creationTime - a._creationTime)
+    );
   },
 });
 
@@ -432,11 +566,28 @@ export const getReviewFormsByUser = query({
       .withIndex('by_junior_commander', (q) => q.eq('juniorCommanderUserId', targetUserId))
       .collect();
 
+    // A contact-linked account may have no user ID on the form. Union those reads.
+    const contact = await getContactForUser(ctx, targetUserId);
+    let allForms = [...buddyForms, ...jcForms];
+    if (contact) {
+      const buddyByContact = await ctx.db
+        .query('reviewForms')
+        .withIndex('by_buddy_contact', (q) => q.eq('buddyContactId', contact._id))
+        .collect();
+      const jcByContact = await ctx.db
+        .query('reviewForms')
+        .withIndex('by_jc_contact', (q) => q.eq('juniorCommanderContactId', contact._id))
+        .collect();
+      allForms = [...allForms, ...buddyByContact, ...jcByContact];
+    }
+
     // Combine and deduplicate
-    const allForms = [...buddyForms, ...jcForms];
     const uniqueForms = Array.from(new Map(allForms.map((form) => [form._id, form])).values());
 
-    return uniqueForms.sort((a, b) => b._creationTime - a._creationTime);
+    return await withMemberIds(
+      ctx,
+      uniqueForms.sort((a, b) => b._creationTime - a._creationTime)
+    );
   },
 });
 
@@ -460,14 +611,28 @@ export const getReviewFormsByBuddy = query({
       .query('reviewForms')
       .withIndex('by_buddy', (q) => q.eq('buddyUserId', user._id));
 
-    const forms = await query.collect();
+    const userIdForms = await query.collect();
+    const contact = await getContactForUser(ctx, user._id);
+    const contactForms = contact
+      ? await ctx.db
+          .query('reviewForms')
+          .withIndex('by_buddy_contact', (q) => q.eq('buddyContactId', contact._id))
+          .collect()
+      : [];
+
+    const forms = Array.from(
+      new Map([...userIdForms, ...contactForms].map((form) => [form._id, form])).values()
+    );
 
     // Filter by year if provided
     const filteredForms = args.year
       ? forms.filter((form) => form.rotationYear === args.year)
       : forms;
 
-    return filteredForms.sort((a, b) => b._creationTime - a._creationTime);
+    return await withMemberIds(
+      ctx,
+      filteredForms.sort((a, b) => b._creationTime - a._creationTime)
+    );
   },
 });
 
@@ -581,7 +746,10 @@ export const getReviewFormsByRotation = query({
       forms = forms.filter((form) => form.archivedAt == null);
     }
 
-    return forms.sort((a, b) => a.juniorCommanderName.localeCompare(b.juniorCommanderName));
+    return await withMemberIds(
+      ctx,
+      forms.sort((a, b) => a.juniorCommanderName.localeCompare(b.juniorCommanderName))
+    );
   },
 });
 
@@ -591,14 +759,15 @@ type CreateFormFields = Pick<
   | 'rotationYear'
   | 'rotationNumber'
   | 'buddyUserId'
-  | 'buddyName'
   | 'juniorCommanderUserId'
-  | 'juniorCommanderName'
   | 'ageGroup'
   | 'evaluationDate'
   | 'rotationId'
   | 'rotationParticipantId'
->;
+> & {
+  juniorCommanderContactId?: Id<'contacts'>;
+  buddyContactId: Id<'contacts'>;
+};
 
 /**
  * Generate a buddy and junior commander token pair that no other form uses.
@@ -626,9 +795,83 @@ async function generateUniqueAccessTokens(
 }
 
 /**
+ * Resolve the two person links for a new form and snapshot their directory names.
+ * A rotation participant supplies the Junior Commander contact. Every form needs a commander
+ * buddy contact. This is the only place that writes the creation link rules, so no creation
+ * path can record a typed name as the person link.
+ */
+// fallow-ignore-next-line complexity
+async function resolveFormContacts(
+  ctx: MutationCtx,
+  fields: CreateFormFields,
+  createdBy: Id<'users'>
+): Promise<{
+  juniorCommanderContactId: Id<'contacts'>;
+  buddyContactId: Id<'contacts'>;
+  buddyName: string;
+  juniorCommanderName: string;
+}> {
+  let juniorCommanderContactId: Id<'contacts'> | undefined;
+
+  if (fields.rotationParticipantId) {
+    const participant = await ctx.db.get('rotationParticipants', fields.rotationParticipantId);
+    if (!participant) {
+      throw invalidReferenceInput('Participant not found');
+    }
+    juniorCommanderContactId = participant.contactId;
+    if (juniorCommanderContactId === undefined && participant.applicationId) {
+      const application = await ctx.db.get('jcepApplications', participant.applicationId);
+      if (application) {
+        const contact = await ensureApplicationContact(ctx, application, {
+          kind: 'user',
+          userId: createdBy,
+        });
+        await ctx.db.patch('rotationParticipants', participant._id, { contactId: contact._id });
+        juniorCommanderContactId = contact._id;
+      }
+    }
+    if (juniorCommanderContactId === undefined) {
+      throw invalidReferenceInput('Participant has no contact');
+    }
+    if (
+      fields.juniorCommanderContactId !== undefined &&
+      fields.juniorCommanderContactId !== juniorCommanderContactId
+    ) {
+      throw invalidReferenceInput('Junior Commander contact does not match the participant');
+    }
+  } else {
+    if (fields.juniorCommanderContactId === undefined) {
+      throw invalidReferenceInput('Junior Commander contact is required');
+    }
+    const juniorCommander = await ctx.db.get('contacts', fields.juniorCommanderContactId);
+    if (!juniorCommander || juniorCommander.status !== 'active') {
+      throw invalidReferenceInput('Junior Commander contact is not active');
+    }
+    juniorCommanderContactId = juniorCommander._id;
+  }
+
+  const juniorCommander = await ctx.db.get('contacts', juniorCommanderContactId);
+  if (!juniorCommander) {
+    throw invalidReferenceInput('Junior Commander contact not found');
+  }
+
+  const buddy = await ctx.db.get('contacts', fields.buddyContactId);
+  if (!buddy || buddy.status !== 'active' || buddy.stage !== 'commander') {
+    throw invalidReferenceInput('Buddy must be a commander contact');
+  }
+
+  return {
+    juniorCommanderContactId,
+    buddyContactId: buddy._id,
+    buddyName: buddy.displayName,
+    juniorCommanderName: juniorCommander.displayName,
+  };
+}
+
+/**
  * Insert a review form with fresh access tokens. Owns user checks, the token collision guard,
- * the rotation link rules, the question bank generation and the initial section state.
- * Both the legacy mutation and the operator mutation call this helper.
+ * the rotation link rules, the contact link rules, the question bank generation and the initial
+ * section state. Both the legacy mutation and the operator mutation call this helper.
  */
 // fallow-ignore-next-line complexity
 export async function insertReviewForm(
@@ -651,6 +894,8 @@ export async function insertReviewForm(
       throw new Error('Junior Commander user not found');
     }
   }
+
+  const contacts = await resolveFormContacts(ctx, fields, createdBy);
 
   const { buddyAccessToken, jcAccessToken } = await generateUniqueAccessTokens(ctx);
 
@@ -688,9 +933,11 @@ export async function insertReviewForm(
     rotationYear: fields.rotationYear,
     rotationNumber: fields.rotationNumber,
     buddyUserId: fields.buddyUserId,
-    buddyName: fields.buddyName,
+    buddyName: contacts.buddyName,
     juniorCommanderUserId: fields.juniorCommanderUserId,
-    juniorCommanderName: fields.juniorCommanderName,
+    juniorCommanderName: contacts.juniorCommanderName,
+    juniorCommanderContactId: contacts.juniorCommanderContactId,
+    buddyContactId: contacts.buddyContactId,
     ageGroup: fields.ageGroup,
     evaluationDate: fields.evaluationDate,
     rotationId: resolvedRotationId,
@@ -715,9 +962,9 @@ export const createReviewForm = mutation({
     rotationYear: v.number(),
     rotationNumber: v.number(), // 1-4
     buddyUserId: v.union(v.id('users'), v.null()),
-    buddyName: v.string(),
+    buddyContactId: v.id('contacts'),
     juniorCommanderUserId: v.union(v.id('users'), v.null()),
-    juniorCommanderName: v.string(),
+    juniorCommanderContactId: v.optional(v.id('contacts')),
     ageGroup: ageGroupValidator,
     evaluationDate: v.number(),
     rotationId: v.optional(v.id('rotations')),
@@ -729,6 +976,8 @@ export const createReviewForm = mutation({
     if (!user) {
       throw new Error('Not authenticated');
     }
+    // Form creation is an admin task (R20). No path creates a form without reviews:manage.
+    requireAuthenticatedPermission(user, REVIEWS_MANAGE_PERMISSION);
 
     const formId = await insertReviewForm(
       ctx,
@@ -736,9 +985,9 @@ export const createReviewForm = mutation({
         rotationYear: args.rotationYear,
         rotationNumber: args.rotationNumber,
         buddyUserId: args.buddyUserId,
-        buddyName: args.buddyName,
+        buddyContactId: args.buddyContactId,
         juniorCommanderUserId: args.juniorCommanderUserId,
-        juniorCommanderName: args.juniorCommanderName,
+        juniorCommanderContactId: args.juniorCommanderContactId,
         ageGroup: args.ageGroup,
         evaluationDate: args.evaluationDate,
         rotationId: args.rotationId,
@@ -860,8 +1109,7 @@ export const updateBuddyEvaluation = mutation({
     }
 
     // Check permissions
-    const isAdmin = hasPermission(user, REVIEWS_MANAGE_PERMISSION);
-    const isBuddy = form.buddyUserId === user._id;
+    const { isAdmin, isBuddy } = await resolveReviewViewer(ctx, form, user);
 
     if (!isAdmin && !isBuddy) {
       throw new Error('Not authorized to update buddy evaluation');
@@ -921,8 +1169,7 @@ export const updateJCReflection = mutation({
     }
 
     // Check permissions
-    const isAdmin = hasPermission(user, REVIEWS_MANAGE_PERMISSION);
-    const isJC = form.juniorCommanderUserId === user._id;
+    const { isAdmin, isJC } = await resolveReviewViewer(ctx, form, user);
 
     if (!isAdmin && !isJC) {
       throw new Error('Not authorized to update JC reflection');
@@ -980,8 +1227,7 @@ export const updateJCFeedback = mutation({
     }
 
     // Check permissions
-    const isAdmin = hasPermission(user, REVIEWS_MANAGE_PERMISSION);
-    const isJC = form.juniorCommanderUserId === user._id;
+    const { isAdmin, isJC } = await resolveReviewViewer(ctx, form, user);
 
     if (!isAdmin && !isJC) {
       throw new Error('Not authorized to update JC feedback');
@@ -1033,9 +1279,7 @@ export const submitReviewForm = mutation({
     }
 
     // Check permissions
-    const isAdmin = hasPermission(user, REVIEWS_MANAGE_PERMISSION);
-    const isBuddy = form.buddyUserId === user._id;
-    const isJC = form.juniorCommanderUserId === user._id;
+    const { isAdmin, isBuddy, isJC } = await resolveReviewViewer(ctx, form, user);
 
     if (!isAdmin && !isBuddy && !isJC) {
       throw new Error('Not authorized to submit this form');
@@ -1504,7 +1748,8 @@ type ReviewFormStatus = Doc<'reviewForms'>['status'];
  * Operator projection of a review form. Built with explicit keys so the access tokens,
  * question responses and section content never reach an operator result.
  */
-function toOperatorForm(form: Doc<'reviewForms'>) {
+// fallow-ignore-next-line complexity
+async function toOperatorForm(ctx: QueryCtx, form: Doc<'reviewForms'>) {
   const {
     _id,
     rotationYear,
@@ -1517,6 +1762,12 @@ function toOperatorForm(form: Doc<'reviewForms'>) {
     evaluationDate,
     status,
   } = form;
+  const juniorCommanderContact = form.juniorCommanderContactId
+    ? await ctx.db.get('contacts', form.juniorCommanderContactId)
+    : null;
+  const buddyContact = form.buddyContactId
+    ? await ctx.db.get('contacts', form.buddyContactId)
+    : null;
   return {
     id: _id,
     year: rotationYear,
@@ -1525,6 +1776,8 @@ function toOperatorForm(form: Doc<'reviewForms'>) {
     participantId: rotationParticipantId ?? null,
     buddyName,
     juniorCommanderName,
+    juniorCommanderMemberId: juniorCommanderContact?.memberId ?? null,
+    buddyMemberId: buddyContact?.memberId ?? null,
     ageGroup,
     evaluationDate,
     status,
@@ -1597,7 +1850,7 @@ export const listForOperator = query({
     status: v.optional(reviewFormStatusValidator),
     paginationOpts: paginationOptsValidator,
   },
-  handler: async (ctx, args): Promise<Page<ReturnType<typeof toOperatorForm>>> => {
+  handler: async (ctx, args): Promise<Page<Awaited<ReturnType<typeof toOperatorForm>>>> => {
     await requireReviewsManage(ctx, args);
     const year = requireOperatorYear(args.year);
     const rotationNumber =
@@ -1611,7 +1864,7 @@ export const listForOperator = query({
       .order('desc');
     const page = await paginateReferencePage(rows, args.paginationOpts);
     return {
-      items: page.page.map(toOperatorForm),
+      items: await Promise.all(page.page.map((form) => toOperatorForm(ctx, form))),
       nextCursor: page.isDone ? null : page.continueCursor,
     };
   },
@@ -1624,21 +1877,29 @@ export const getForOperator = query({
     const formId = ctx.db.normalizeId('reviewForms', args.id);
     if (formId === null) return null;
     const form = await ctx.db.get('reviewForms', formId);
-    return form === null ? null : toOperatorForm(form);
+    return form === null ? null : await toOperatorForm(ctx, form);
   },
 });
 
 /**
  * Create a review form for a rotation participant. The year, slot, evaluation date and junior
- * commander name come from the participant and its rotation. Both user IDs stay null.
+ * commander name come from the participant and its rotation. Both user IDs stay null. The buddy
+ * must be an assignable commander contact; its member ID is returned with the new form.
  */
 export const createForOperator = mutation({
   args: {
     ...SessionIdArg,
     participantId: v.string(),
-    buddyName: v.string(),
+    buddyContact: v.string(),
   },
-  handler: async (ctx, args): Promise<{ formId: Id<'reviewForms'> }> => {
+  handler: async (
+    ctx,
+    args
+  ): Promise<{
+    formId: Id<'reviewForms'>;
+    juniorCommanderMemberId: string | null;
+    buddyMemberId: string | null;
+  }> => {
     const user = await requireReviewsManage(ctx, args);
     const participantId = ctx.db.normalizeId('rotationParticipants', args.participantId);
     if (participantId === null) throw invalidReferenceInput('Invalid participant ID');
@@ -1648,16 +1909,15 @@ export const createForOperator = mutation({
     const rotation = await ctx.db.get('rotations', participant.rotationId);
     if (!rotation) throw referenceRowNotFound('Rotation not found');
 
-    const buddyName = requireNonblankName(args.buddyName, 'Buddy name');
+    const buddy = await requireAssignableContact(ctx, args.buddyContact);
     const formId = await insertReviewForm(
       ctx,
       {
         rotationYear: rotation.rotationYear,
         rotationNumber: rotation.rotationQuarter,
         buddyUserId: null,
-        buddyName,
+        buddyContactId: buddy._id,
         juniorCommanderUserId: null,
-        juniorCommanderName: participant.fullName,
         ageGroup: participant.ageGroup,
         evaluationDate: rotation.evaluationDate,
         rotationId: rotation._id,
@@ -1665,7 +1925,16 @@ export const createForOperator = mutation({
       },
       user._id
     );
-    return { formId };
+
+    const form = await ctx.db.get('reviewForms', formId);
+    const juniorCommanderContact = form?.juniorCommanderContactId
+      ? await ctx.db.get('contacts', form.juniorCommanderContactId)
+      : null;
+    return {
+      formId,
+      juniorCommanderMemberId: juniorCommanderContact?.memberId ?? null,
+      buddyMemberId: buddy.memberId,
+    };
   },
 });
 

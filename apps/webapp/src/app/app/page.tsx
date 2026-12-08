@@ -2,7 +2,7 @@
 
 import { api } from '@workspace/backend/convex/_generated/api';
 import { useSessionQuery } from 'convex-helpers/react/sessions';
-import { Calendar, ClipboardList, FileText, Settings } from 'lucide-react';
+import { Calendar, ClipboardList, Contact, FileText, Settings } from 'lucide-react';
 import Link from 'next/link';
 
 import { NavCard } from './DashboardNavCard';
@@ -10,6 +10,7 @@ import { ProgrammeAdministrationSection } from './ProgrammeAdministrationSection
 
 import {
   APPLICATIONS_MANAGE_PERMISSION,
+  DIRECTORY_MANAGE_PERMISSION,
   REVIEWS_MANAGE_PERMISSION,
   ROTATIONS_MANAGE_PERMISSION,
   SYSTEM_ADMIN_ACCESS_PERMISSION,
@@ -27,6 +28,7 @@ export default function AppPage() {
   const canManageReviews = useHasPermission(REVIEWS_MANAGE_PERMISSION);
   const canManageRotations = useHasPermission(ROTATIONS_MANAGE_PERMISSION);
   const canManageApplications = useHasPermission(APPLICATIONS_MANAGE_PERMISSION);
+  const canManageDirectory = useHasPermission(DIRECTORY_MANAGE_PERMISSION);
   const hasSystemAdminAccess = useHasPermission(SYSTEM_ADMIN_ACCESS_PERMISSION);
   const schedule = useSessionQuery(
     api.programmeSchedule.getDashboardSchedule,
@@ -50,11 +52,15 @@ export default function AppPage() {
           </div>
 
           <div className="space-y-8">
-            {(canManageReviews || canManageRotations || canManageApplications) && (
+            {(canManageReviews ||
+              canManageRotations ||
+              canManageApplications ||
+              canManageDirectory) && (
               <ProgrammeAdministrationSection
                 canManageApplications={canManageApplications}
                 canManageRotations={canManageRotations}
                 canManageReviews={canManageReviews}
+                canManageDirectory={canManageDirectory}
               />
             )}
 
@@ -79,6 +85,12 @@ export default function AppPage() {
                 Quick Links
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <NavCard
+                  href="/app/my-record"
+                  icon={<Contact className="h-6 w-6 text-primary" />}
+                  title="My Record"
+                  description="View your JCEP stage, rotations and review status"
+                />
                 <NavCard
                   href="/app/review"
                   icon={<ClipboardList className="h-6 w-6 text-primary" />}

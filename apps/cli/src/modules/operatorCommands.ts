@@ -1,4 +1,5 @@
 import type { Permission } from '@workspace/backend/application/auth/permissions';
+import { MEMBER_ID_PATTERN } from '@workspace/backend/application/directory/contract';
 
 import {
   internal,
@@ -210,6 +211,21 @@ export function requireDocumentId(value: string, label: string, moduleName: stri
     throw new CliFailure(
       'USAGE_INVALID_ARGUMENT',
       usageBadFlagValue(label, 'Use the full Convex document ID.', moduleName)
+    );
+  }
+  return id;
+}
+
+/**
+ * Reads one directory member ID at the input boundary, such as M00001.
+ * The format is fixed by the directory contract; presence stays with the server.
+ */
+export function readMemberId(value: string, label: string, moduleName: string): string {
+  const id = value.trim().toUpperCase();
+  if (!MEMBER_ID_PATTERN.test(id)) {
+    throw new CliFailure(
+      'USAGE_INVALID_ARGUMENT',
+      usageBadFlagValue(label, 'Use a member ID such as M00001.', moduleName)
     );
   }
   return id;

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback } from 'react';
 
+import { REVIEWS_MANAGE_PERMISSION, useHasPermission } from '@/application/auth';
 import { buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
@@ -13,9 +14,11 @@ import { ReviewFormList } from '@/modules/review/components/ReviewFormList';
 import { ReviewRotationSelect } from '@/modules/review/components/ReviewRotationSelect';
 import { ReviewYearSelect } from '@/modules/review/components/ReviewYearSelect';
 
+// fallow-ignore-next-line complexity
 function ReviewListPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const canManageReviews = useHasPermission(REVIEWS_MANAGE_PERMISSION);
   const currentYear = new Date().getFullYear();
   const selectedYear = Number.parseInt(searchParams.get('year') || String(currentYear));
   const selectedRotation = searchParams.get('rotation') || 'all';
@@ -51,14 +54,16 @@ function ReviewListPageContent() {
           <h1 className="text-3xl font-bold text-foreground">My Review Forms</h1>
           <p className="text-sm text-muted-foreground">View and manage your JCEP review forms</p>
         </div>
-        <Link
-          href="/app/review/create"
-          aria-label="Create a new review form"
-          className={cn(buttonVariants(), 'flex items-center')}
-        >
-          <Plus className="mr-2 h-4 w-4" />
-          Create New Form
-        </Link>
+        {canManageReviews && (
+          <Link
+            href="/app/review/create"
+            aria-label="Create a new review form"
+            className={cn(buttonVariants(), 'flex items-center')}
+          >
+            <Plus className="mr-2 h-4 w-4" />
+            Create New Form
+          </Link>
+        )}
       </div>
 
       <Separator />

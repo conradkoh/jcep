@@ -8,7 +8,6 @@ import { internalMutation, internalQuery } from './_generated/server.js';
 import type { MutationCtx } from './_generated/server.js';
 import {
   ageGroupOptionSeedRows,
-  candidateSeedCountsByBirthYear,
   candidateSeedRows,
   programmeApplicationContentSeed,
   programmeScheduleSeed,
@@ -297,22 +296,6 @@ async function seedCandidateGroup(ctx: MutationCtx): Promise<void> {
   if (seeded.length !== candidateSeedRows.length) {
     throw new Error('Reference seed found unexpected candidate rows');
   }
-  for (const [birthYear, expectedCount] of candidateSeedCountsByBirthYear) {
-    const existing = await ctx.db
-      .query('programmeCandidateBatches')
-      .withIndex('by_birth_year', (q) => q.eq('birthYear', birthYear))
-      .first();
-    if (existing === null) {
-      await ctx.db.insert('programmeCandidateBatches', {
-        birthYear,
-        activeCount: expectedCount,
-      });
-      continue;
-    }
-    if (existing.activeCount !== expectedCount) {
-      throw new Error(`Reference seed count conflict for birth year ${birthYear}`);
-    }
-  }
 }
 
 /** Seed one fixed catalogue atomically; matching rows are accepted and anything else fails. */
@@ -524,7 +507,19 @@ async function requireSingleRow(
   }
 }
 
-export const runAll = migrations.runner([
+// ========================================
+// Batch Runners
+// ========================================
+
+/**
+ * Every step the deploy runs, in dependency order. The standalone runners in
+ * `directory/backfill.ts` and `candidates/backfill.ts` stay for a dry run and a reset rerun; they
+ * share step names with this list, so the migration state is shared.
+ * A failed step stops the series. Call this series again to resume it.
+ * The tag steps read contacts and memberships from earlier steps and write no audit entry.
+ * Usage: npx convex run migrations:runAll
+ */
+const RUN_ALL_STEPS: MigrationFunctionReference[] = [
   internal.migrations.unsetSessionExpiration,
   internal.migrations.setUserAccessLevelDefault,
   internal.migrations.backfillUserRoleNames,
@@ -537,4 +532,45 @@ export const runAll = migrations.runner([
   internal.migrations.seedProgrammeSchedule,
   internal.migrations.seedReviewQuestionBanks,
   internal.migrations.seedProgrammeContent,
-]);
+  internal.candidates.backfill.seedCandidateIdCounter,
+  internal.directory.backfill.backfillCandidateContacts,
+  internal.candidates.backfill.backfillCandidateMemberships,
+  internal.candidates.backfill.convertCandidateBatches,
+  internal.directory.backfill.backfillApplicationContacts,
+  internal.directory.backfill.backfillParticipantContacts,
+  internal.directory.backfill.backfillReviewFormContacts,
+  internal.directory.backfill.backfillDuplicateSuggestions,
+  internal.candidates.backfill.backfillCandidateRoles,
+  internal.candidates.backfill.backfillCandidateTags,
+];
+
+export const runAll = migrations.runner(RUN_ALL_STEPS);
+
+/** State of the deploy series. `failed` wins over `done`, `done` over `running`, `running` over `idle`. */
+interface RunAllStatus {
+  state: 'done' | 'running' | 'failed' | 'idle';
+  /** Step names not done, in series order. */
+  pending: string[];
+  failed: { name: string; error: string | null }[];
+}
+
+/**
+ * Read-only status of `runAll`. The deploy script polls this until it settles.
+ * A canceled step counts as failed, because the series stopped without finishing.
+ * A step that never ran reports `isDone: false`, so it counts as pending.
+ */
+export const getRunAllStatus = internalQuery({
+  args: {},
+  handler: async (ctx): Promise<RunAllStatus> => {
+    // The component reverses named statuses. Restore series order before reporting them.
+    const statuses = (await migrations.getStatus(ctx, { migrations: RUN_ALL_STEPS })).reverse();
+    const failed = statuses
+      .filter((status) => status.state === 'failed' || status.state === 'canceled')
+      .map((status) => ({ name: status.name, error: status.error ?? null }));
+    const pending = statuses.filter((status) => !status.isDone).map((status) => status.name);
+    if (failed.length > 0) return { state: 'failed', pending, failed };
+    if (pending.length === 0) return { state: 'done', pending, failed };
+    const running = statuses.some((status) => status.state === 'inProgress');
+    return { state: running ? 'running' : 'idle', pending, failed };
+  },
+});

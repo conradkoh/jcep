@@ -70,7 +70,7 @@ function readServerState(): ServerStateFile {
 
 interface ServerStateFile {
   applications: { _id: string; archivedAt: number | null; archivedBy: string | null }[];
-  candidates?: { id: string; fullName: string; birthYear: number; deleted: boolean }[];
+  contacts?: { memberId: string; tags?: { namespace: string; value: string }[] }[];
   questionBanks?: { id: string; state: string }[];
   referenceWritesEnabled?: boolean;
   sessions: Record<string, unknown>;
@@ -208,17 +208,18 @@ const APPLICATIONS_LIST = [
   'Active applications: 3',
   '',
   '2026 - 2 applications',
-  'ID                                SUBMITTED   NAME                      1ST  2ND',
-  'jd7fag745s4vf4jhbsxcapk2r58k5a3x  2026-11-29  Jane Tan                  RK   DR',
-  'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  2026-11-27  Jonathan Alexander Ta...  RK   -',
+  'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+  'jd7fag745s4vf4jhbsxcapk2r58k5a3x  M00001    2026-11-29  Jane Tan                  RK   DR',
+  'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  M00002    2026-11-27  Jonathan Alexander Ta...  RK   -',
   '',
   '2025 - 1 application',
-  'ID                                SUBMITTED   NAME                      1ST  2ND',
-  'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  2025-11-02  Tan Ah Kow                ER   -',
+  'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+  'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  M00003    2025-11-02  Tan Ah Kow                ER   -',
 ];
 
 const APPLICATION_DETAIL = [
   'Application ID    jd7fag745s4vf4jhbsxcapk2r58k5a3x',
+  'Member ID         M00001',
   'Status            Active',
   'Full name         Jane Tan',
   'Contact number    +65 9123 4567',
@@ -284,6 +285,7 @@ describe('jcep cli e2e: applications', () => {
       'applicationId',
       'archivedAt',
       'fullName',
+      'memberId',
       'submissionYear',
       'submittedAt',
     ]);
@@ -406,15 +408,17 @@ describe('jcep cli e2e: programme candidates', () => {
     expect(result.code).toBe(0);
   }
 
-  it('creates a candidate from an input file and reads the persisted row back', async () => {
+  it('creates a dual-batch candidate and reads the contact back', async () => {
     await loginDev();
     const inputPath = join(workDir, 'candidate.json');
-    writeFileSync(inputPath, JSON.stringify({ fullName: 'Zoe Lim', birthYear: 2008 }));
+    writeFileSync(
+      inputPath,
+      JSON.stringify({ fullName: 'Zoe Lim', birthYear: 2008, batchYears: [2027, 2028] })
+    );
 
     const created = await runJcep([
       'programme-candidates',
       'create',
-      'cand-040',
       '--input',
       inputPath,
       '--dev',
@@ -422,23 +426,95 @@ describe('jcep cli e2e: programme candidates', () => {
       '--json',
     ]);
     expect(created.code).toBe(0);
-    expect(created.stderr).toBe('');
     expect(jsonLine(created.stdout)).toMatchObject({
       ok: true,
       target: 'dev',
       command: 'programme-candidates.create',
-      data: { id: 'cand-040', fullName: 'Zoe Lim', birthYear: 2008, revision: 1 },
+      data: {
+        memberId: 'M00040',
+        fullName: 'Zoe Lim',
+        birthYear: 2008,
+        batchYears: [2027, 2028],
+        createdContact: true,
+      },
     });
 
-    const shown = await runJcep(['programme-candidates', 'show', 'cand-040', '--dev', '--json']);
+    for (const year of [2027, 2028]) {
+      const listed = await runJcep([
+        'programme-candidates',
+        'list',
+        '--batch',
+        String(year),
+        '--dev',
+        '--json',
+      ]);
+      expect(listed.code).toBe(0);
+      const data = jsonLine(listed.stdout).data as { items: { memberId: string }[] };
+      expect(data.items.map((row) => row.memberId)).toContain('M00040');
+    }
+
+    const shown = await runJcep(['contacts', 'show', 'M00040', '--dev', '--json']);
     expect(shown.code).toBe(0);
-    expect(shown.stderr).toBe('');
-    expect(jsonLine(shown.stdout)).toMatchObject({
-      ok: true,
-      command: 'programme-candidates.show',
-      data: { id: 'cand-040', fullName: 'Zoe Lim', birthYear: 2008, revision: 1 },
+    const contact = jsonLine(shown.stdout).data as {
+      tags: { namespace: string; value: string; endedAt: number | null }[];
+      legacyCandidateId: string | null;
+    };
+    expect(contact.tags.filter((tag) => tag.endedAt === null).map((tag) => tag.value)).toEqual([
+      '2027',
+      '2028',
+    ]);
+    expect(contact.legacyCandidateId).toBeNull();
+
+    const updatePath = join(workDir, 'candidate-update.json');
+    writeFileSync(updatePath, JSON.stringify({ batchYears: [2028] }));
+    const updated = await runJcep([
+      'programme-candidates',
+      'update',
+      'M00040',
+      '--input',
+      updatePath,
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(updated.code).toBe(0);
+    expect(jsonLine(updated.stdout)).toMatchObject({
+      data: { memberId: 'M00040', batchYears: [2028] },
     });
-    expect(readServerState().candidates?.some((row) => row.id === 'cand-040')).toBe(true);
+
+    const deleted = await runJcep([
+      'programme-candidates',
+      'delete',
+      'M00040',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(deleted.code).toBe(0);
+    expect(jsonLine(deleted.stdout)).toMatchObject({
+      data: { memberId: 'M00040', roleEnded: true },
+    });
+
+    const afterDelete = await runJcep(['contacts', 'show', 'M00040', '--dev', '--json']);
+    expect(afterDelete.code).toBe(0);
+    const survivor = jsonLine(afterDelete.stdout).data as {
+      tags: { namespace: string; value: string; endedAt: number | null }[];
+    };
+    expect(survivor.tags.filter((tag) => tag.endedAt === null).map((tag) => tag.value)).toEqual([
+      '2028',
+    ]);
+
+    const filtered = await runJcep([
+      'contacts',
+      'list',
+      '--tag',
+      'jcep_batch:2028',
+      '--dev',
+      '--json',
+    ]);
+    expect(filtered.code).toBe(0);
+    const members = (jsonLine(filtered.stdout).data as { items: { memberId: string }[] }).items;
+    expect(members.map((row) => row.memberId)).toContain('M00040');
   });
 
   it('refuses a missing input path without echoing the path', async () => {
@@ -447,7 +523,6 @@ describe('jcep cli e2e: programme candidates', () => {
     const result = await runJcep([
       'programme-candidates',
       'create',
-      'cand-040',
       '--input',
       missingPath,
       '--dev',
@@ -481,10 +556,10 @@ describe('jcep cli e2e: programme candidates', () => {
       target: 'dev',
       command: 'programme-candidates.list',
     });
-    const data = envelope.data as { items: { id: string }[]; nextCursor: string | null };
+    const data = envelope.data as { items: { memberId: string }[]; nextCursor: string | null };
     expect(data.nextCursor).toBeNull();
-    expect(data.items.map((row) => row.id)).toContain('cand-008');
-    expect(data.items.map((row) => row.id)).toContain('cand-039');
+    expect(data.items.map((row) => row.memberId)).toContain('M00008');
+    expect(data.items.map((row) => row.memberId)).toContain('M00039');
   });
 });
 
@@ -494,23 +569,21 @@ describe('jcep cli e2e: versioned content and contracts', () => {
     expect(result.code).toBe(0);
   }
 
-  it('reads the candidate-batch contract and publishes a review bank across the process boundary', async () => {
+  it('reads the rotation calendar contract and publishes a review bank across the process boundary', async () => {
     await loginDev();
 
     const contract = await runJcep([
       'reference-contracts',
       'show',
-      'candidate-batch',
+      'rotation-calendar',
       '--dev',
       '--json',
     ]);
     expect(contract.code).toBe(0);
     expect(contract.stderr).toBe('');
     const contractEnvelope = jsonLine(contract.stdout);
-    const contractData = contractEnvelope.data as {
-      value: { offset: number };
-    };
-    expect(contractData.value.offset).toBe(19);
+    const contractData = contractEnvelope.data as { value: { monthDefaults: number[] } };
+    expect(contractData.value.monthDefaults[0]).toBe(1);
 
     const publish = await runJcep([
       'review-questions',

@@ -35,6 +35,9 @@ const baseURL = `http://localhost:${port}`;
  */
 export default defineConfig({
   testDir: '.',
+  /* Purge e2e residue before the first test and after the last one. */
+  globalSetup: './global-setup.ts',
+  globalTeardown: './global-teardown.ts',
   /* Run tests in files in parallel */
   fullyParallel: true,
   /* Fail the build on CI if you accidentally left test.only in the source code. */

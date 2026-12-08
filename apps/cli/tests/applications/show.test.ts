@@ -19,6 +19,7 @@ import { createFakeCredentialStore } from '../support/fakeCredentialStore';
 
 const ACTIVE_DETAIL = [
   'Application ID    jd7fag745s4vf4jhbsxcapk2r58k5a3x',
+  'Member ID         M00001',
   'Status            Active',
   'Full name         Jane Tan',
   'Contact number    +65 9123 4567',
@@ -75,6 +76,7 @@ describe('applications show: success', () => {
       command: 'applications.show',
       data: {
         applicationId: ACTIVE_2026_ID,
+        memberId: 'M00001',
         fullName: 'Jane Tan',
         contactNumber: '+65 9123 4567',
         submittedAt: Date.UTC(2026, 10, 29, 14, 5),
@@ -92,6 +94,7 @@ describe('applications show: success', () => {
     });
     expect(Object.keys((envelope as { data: object }).data)).toEqual([
       'applicationId',
+      'memberId',
       'fullName',
       'contactNumber',
       'submittedAt',

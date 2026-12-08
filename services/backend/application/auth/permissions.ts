@@ -20,6 +20,7 @@ const permissions = {
   'reviews:manage': { description: 'Manage JCEP review forms (generate, list, configure)' },
   'rotations:manage': { description: 'Manage JCEP rotations and participants' },
   'applications:manage': { description: 'View and manage JCEP application submissions' },
+  'directory:manage': { description: 'View and manage the JCEP contact directory' },
 } as const;
 
 export type Permission = keyof typeof permissions;
@@ -31,6 +32,7 @@ export const AUTH_PROVIDER_MANAGE_PERMISSION = 'auth:provider:manage' as const s
 export const REVIEWS_MANAGE_PERMISSION = 'reviews:manage' as const satisfies Permission;
 export const ROTATIONS_MANAGE_PERMISSION = 'rotations:manage' as const satisfies Permission;
 export const APPLICATIONS_MANAGE_PERMISSION = 'applications:manage' as const satisfies Permission;
+export const DIRECTORY_MANAGE_PERMISSION = 'directory:manage' as const satisfies Permission;
 
 export const INVITES_MANAGE_PERMISSION = 'invites:manage' as const satisfies Permission;
 

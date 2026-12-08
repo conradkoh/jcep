@@ -254,7 +254,16 @@ function takeFlag(
     result.flags.set(name, true);
     return 1;
   }
-  return takeValue(argv, index, name, inline, ctx, result);
+  return takeValue(argv, index, name, inline, flagSpec, ctx, result);
+}
+
+/** A repeated flag joins its values; every other flag keeps the last one. */
+function storeValue(result: ScanResult, name: string, value: string, repeatable: boolean): void {
+  const previous = result.flags.get(name);
+  result.flags.set(
+    name,
+    repeatable && typeof previous === 'string' ? `${previous},${value}` : value
+  );
 }
 
 /** A value flag takes `=value`, or the next token when that token is a plain value. */
@@ -264,11 +273,12 @@ function takeValue(
   index: number,
   name: string,
   inline: string | undefined,
+  flagSpec: { repeatable?: true },
   ctx: ScanContext,
   result: ScanResult
 ): number | CliFailure {
   if (inline !== undefined) {
-    result.flags.set(name, inline);
+    storeValue(result, name, inline, flagSpec.repeatable === true);
     return 1;
   }
   const nextIndex = index + 1;
@@ -281,7 +291,7 @@ function takeValue(
   if (!nextIsValue) {
     return new CliFailure('USAGE_INVALID_ARGUMENT', usageFlagNeedsValue(name, ctx.module.name));
   }
-  result.flags.set(name, next);
+  storeValue(result, name, next, flagSpec.repeatable === true);
   return 2;
 }
 

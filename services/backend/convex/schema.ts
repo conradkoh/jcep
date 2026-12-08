@@ -2,6 +2,11 @@ import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
 import { REFERENCE_SEED_KEY } from './migrationData/auditedDataV1';
+import {
+  contactRoleValidator,
+  contactStageValidator,
+  contactStatusValidator,
+} from '../application/directory/contract';
 import { lifecycleValidator } from '../application/lifecycle';
 import { ageGroupValidator } from '../application/programme/ageGroups';
 import { programmeApplicationCopyValidator } from '../application/programme/applicationContent';
@@ -160,7 +165,8 @@ export default defineSchema({
     .index('by_username', ['username'])
     .index('by_email', ['email'])
     .index('by_name', ['name'])
-    .index('by_googleId', ['google.id']),
+    .index('by_googleId', ['google.id'])
+    .searchIndex('search_name', { searchField: 'name', filterFields: ['type'] }),
 
   /**
    * User sessions for authentication and state management.
@@ -311,6 +317,10 @@ export default defineSchema({
     buddyName: v.string(), // Buddy's display name
     juniorCommanderUserId: v.union(v.id('users'), v.null()), // Null if JC not registered
     juniorCommanderName: v.string(), // JC's display name
+    /** Link to the Junior Commander contact. Absent on legacy forms. */
+    juniorCommanderContactId: v.optional(v.id('contacts')),
+    /** Link to the buddy contact (always a commander when written). Absent on legacy forms. */
+    buddyContactId: v.optional(v.id('contacts')),
     ageGroup: v.union(v.literal('RK'), v.literal('DR'), v.literal('AR'), v.literal('ER')), // Age group rotation
     evaluationDate: v.number(), // Timestamp of evaluation
     rotationId: v.optional(v.id('rotations')),
@@ -416,7 +426,11 @@ export default defineSchema({
     .index('by_status', ['status'])
     .index('by_buddy_access_token', ['buddyAccessToken'])
     .index('by_jc_access_token', ['jcAccessToken'])
-    .index('by_rotation', ['rotationId']),
+    .index('by_rotation', ['rotationId'])
+    .index('by_jc_contact', ['juniorCommanderContactId'])
+    .index('by_buddy_contact', ['buddyContactId'])
+    .index('by_year_and_jc_contact', ['rotationYear', 'juniorCommanderContactId'])
+    .index('by_year_and_buddy_contact', ['rotationYear', 'buddyContactId']),
 
   /**
    * JCEP Application Forms for public application submissions.
@@ -430,6 +444,8 @@ export default defineSchema({
     /** Programme copy revision the applicant assented to; absent means generation 1 (design A15). */
     programmeContentGeneration: v.optional(v.number()),
     userId: v.optional(v.union(v.id('users'), v.null())), // User who submitted (if logged in)
+    /** Contact directory row created or reused for this submission (P1). */
+    contactId: v.optional(v.id('contacts')),
 
     // Section 2: Personal Particulars
     fullName: v.string(),
@@ -456,7 +472,173 @@ export default defineSchema({
   })
     .index('by_submission_year', ['submissionYear'])
     .index('by_submitted_at', ['submittedAt'])
-    .index('by_year_and_submitted', ['submissionYear', 'submittedAt']),
+    .index('by_year_and_submitted', ['submissionYear', 'submittedAt'])
+    .index('by_contact', ['contactId', 'submittedAt']),
+
+  /**
+   * Contact directory: one immutable person record per member.
+   * `memberId` is issued once and never patched; identity never comes from name, phone or email.
+   * Archived contacts stay readable. Merged contacts point at their survivor.
+   */
+  contacts: defineTable({
+    memberId: v.string(),
+    displayName: v.string(),
+    nameKey: v.string(),
+    phoneDisplay: v.optional(v.string()),
+    phoneNormalized: v.optional(v.string()),
+    phoneLast4: v.optional(v.string()),
+    email: v.optional(v.string()),
+    emailNormalized: v.optional(v.string()),
+    birthYear: v.optional(v.number()),
+    status: contactStatusValidator,
+    stage: contactStageValidator,
+    userId: v.optional(v.id('users')),
+    mergedIntoContactId: v.optional(v.id('contacts')),
+    createdAt: v.number(),
+    createdBy: v.optional(v.id('users')),
+    updatedAt: v.number(),
+  })
+    .index('by_member_id', ['memberId'])
+    .index('by_user', ['userId'])
+    .index('by_status_name', ['status', 'nameKey'])
+    .index('by_status_stage_name', ['status', 'stage', 'nameKey'])
+    .index('by_name_key', ['nameKey'])
+    .index('by_phone', ['phoneNormalized'])
+    .index('by_phone_last4', ['phoneLast4'])
+    .index('by_email', ['emailNormalized'])
+    .searchIndex('search_display_name', {
+      searchField: 'displayName',
+      filterFields: ['status', 'stage'],
+    }),
+
+  /** One row per deployment; allocates member IDs inside the writing transaction. */
+  contactMemberIdCounter: defineTable({
+    key: v.literal('member'),
+    lastIssued: v.number(),
+  }).index('by_key', ['key']),
+
+  /** Role history for contacts. A role with no `endedAt` is open. */
+  contactRoles: defineTable({
+    contactId: v.id('contacts'),
+    role: contactRoleValidator,
+    startedAt: v.number(),
+    endedAt: v.optional(v.number()),
+    source: v.union(
+      v.literal('application'),
+      v.literal('candidate'),
+      v.literal('rotation'),
+      v.literal('promotion'),
+      v.literal('backfill')
+    ),
+    sourceRef: v.optional(v.string()),
+    createdBy: v.optional(v.id('users')),
+  })
+    .index('by_contact_role', ['contactId', 'role'])
+    .index('by_role_contact', ['role', 'contactId']),
+
+  /**
+   * Tags held by a contact: one row per tag and time span.
+   * A row with no `endedAt` is active. At most one active row exists per
+   * (contactId, namespace, value); a removed row stays as history.
+   * A tag is a label: it never changes a role, a stage, a status or a permission.
+   */
+  contactTags: defineTable({
+    contactId: v.id('contacts'),
+    namespace: v.string(),
+    value: v.string(),
+    startedAt: v.number(),
+    startedBy: v.optional(v.id('users')),
+    endedAt: v.optional(v.number()),
+    endedBy: v.optional(v.id('users')),
+  })
+    .index('by_contact_active', ['contactId', 'endedAt', 'namespace', 'value'])
+    .index('by_namespace_value_active', ['namespace', 'value', 'endedAt', 'contactId']),
+
+  /** Directional duplicate hints. Each pair stores both directions. */
+  contactDuplicateSuggestions: defineTable({
+    contactId: v.id('contacts'),
+    matchedContactId: v.id('contacts'),
+    reasons: v.array(v.union(v.literal('name'), v.literal('phone'), v.literal('email'))),
+    status: v.union(v.literal('open'), v.literal('dismissed'), v.literal('merged')),
+    createdAt: v.number(),
+    resolvedAt: v.optional(v.number()),
+    resolvedBy: v.optional(v.id('users')),
+  })
+    .index('by_contact_status', ['contactId', 'status'])
+    .index('by_pair', ['contactId', 'matchedContactId'])
+    .index('by_status', ['status']),
+
+  /**
+   * Merge lineage. One row per merge, kept for ever so unmerge can reverse exactly
+   * the rows the merge moved. `moved` stores row ids, never a query.
+   */
+  contactMerges: defineTable({
+    sourceContactId: v.id('contacts'),
+    survivorContactId: v.id('contacts'),
+    status: v.union(v.literal('merged'), v.literal('undone')),
+    sourceStatusBefore: v.union(v.literal('active'), v.literal('archived')),
+    moved: v.object({
+      applicationIds: v.array(v.id('jcepApplications')),
+      participantIds: v.array(v.id('rotationParticipants')),
+      historyIds: v.array(v.id('contactRotationHistory')),
+      jcFormIds: v.array(v.id('reviewForms')),
+      buddyFormIds: v.array(v.id('reviewForms')),
+      candidateRowIds: v.array(v.id('programmeCandidates')),
+      roleIds: v.array(v.id('contactRoles')),
+      /**
+       * Source role rows the survivor already held open for the same role. They never move,
+       * so unmerge needs no restore step for them. Recorded for lineage and audit.
+       */
+      droppedRoleIds: v.optional(v.array(v.id('contactRoles'))),
+      /** Source tag rows the survivor already held active. They stay on the source. */
+      droppedTagIds: v.optional(v.array(v.id('contactTags'))),
+      /** Source tag rows the merge moved to the survivor. Unmerge returns them. */
+      tagIds: v.optional(v.array(v.id('contactTags'))),
+      userId: v.optional(v.id('users')),
+    }),
+    mergedAt: v.number(),
+    mergedBy: v.id('users'),
+    undoneAt: v.optional(v.number()),
+    undoneBy: v.optional(v.id('users')),
+  })
+    .index('by_source', ['sourceContactId', 'mergedAt'])
+    .index('by_survivor', ['survivorContactId', 'mergedAt']),
+
+  /** Insert-only audit log. Only `appendAudit` in `convex/directory/store.ts` writes here. */
+  contactAuditEntries: defineTable({
+    contactId: v.id('contacts'),
+    action: v.union(
+      v.literal('create'),
+      v.literal('update'),
+      v.literal('archive'),
+      v.literal('unarchive'),
+      v.literal('role_add'),
+      v.literal('role_end'),
+      v.literal('link_account'),
+      v.literal('unlink_account'),
+      v.literal('merge'),
+      v.literal('unmerge'),
+      v.literal('link_application'),
+      v.literal('link_participant'),
+      v.literal('end_participant'),
+      v.literal('link_review_form'),
+      v.literal('candidate_sync'),
+      v.literal('tag_add'),
+      v.literal('tag_remove'),
+      v.literal('duplicate_dismiss')
+    ),
+    actorKind: v.union(v.literal('user'), v.literal('public_application'), v.literal('system')),
+    actorUserId: v.optional(v.id('users')),
+    at: v.number(),
+    changes: v.array(
+      v.object({
+        field: v.string(),
+        before: v.union(v.string(), v.number(), v.boolean(), v.null()),
+        after: v.union(v.string(), v.number(), v.boolean(), v.null()),
+      })
+    ),
+    relatedId: v.optional(v.string()),
+  }).index('by_contact_at', ['contactId', 'at']),
 
   /**
    * JCEP Rotations — first-class evaluation cycles.
@@ -479,20 +661,48 @@ export default defineSchema({
    */
   rotationParticipants: defineTable({
     rotationId: v.id('rotations'),
-    applicationId: v.id('jcepApplications'),
+    applicationId: v.optional(v.id('jcepApplications')),
+    contactId: v.optional(v.id('contacts')),
     fullName: v.string(),
-    ageGroup: v.union(v.literal('RK'), v.literal('DR'), v.literal('AR'), v.literal('ER')),
+    ageGroup: ageGroupValidator,
     addedAt: v.number(),
     addedBy: v.id('users'),
   })
     .index('by_rotation', ['rotationId'])
     .index('by_rotation_and_application', ['rotationId', 'applicationId'])
-    .index('by_application', ['applicationId']),
+    .index('by_application', ['applicationId'])
+    .index('by_contact', ['contactId'])
+    .index('by_rotation_and_contact', ['rotationId', 'contactId']),
 
   /**
-   * Programme candidate directory.
-   * Read by the operator `programme-candidates` CLI commands and the legacy candidate queries.
+   * One row per participant placement, keep-forever history.
+   * `participantId` may point to a deleted `rotationParticipants` row after removal; that is
+   * expected. Readers treat a missing participant as history only.
+   */
+  contactRotationHistory: defineTable({
+    contactId: v.id('contacts'),
+    rotationId: v.id('rotations'),
+    participantId: v.id('rotationParticipants'),
+    rotationYear: v.number(),
+    rotationSlot: v.number(),
+    ageGroup: ageGroupValidator,
+    applicationId: v.optional(v.id('jcepApplications')),
+    startedAt: v.number(),
+    startedBy: v.id('users'),
+    endedAt: v.optional(v.number()),
+    endedBy: v.optional(v.id('users')),
+    endReason: v.optional(v.union(v.literal('removed'), v.literal('moved'))),
+  })
+    .index('by_contact_started', ['contactId', 'startedAt'])
+    .index('by_participant', ['participantId'])
+    .index('by_rotation', ['rotationId']),
+
+  /**
+   * Programme candidate directory. One row per candidate, keyed by the server-issued `candidateId`.
+   * `contactId` links the candidate to its contact; identity and name live on the row.
+   * Batch assignment lives in `programmeCandidateMemberships`, never in a birth year here.
    * Active rows are ordered by birth year descending, then candidate id descending.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
    */
   programmeCandidates: defineTable({
     candidateId: v.string(),
@@ -500,18 +710,53 @@ export default defineSchema({
     birthYear: v.number(),
     revision: v.number(),
     deleted: v.boolean(),
+    contactId: v.optional(v.id('contacts')),
   })
     .index('by_candidate_id', ['candidateId'])
-    .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId']),
+    .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId'])
+    .index('by_contact', ['contactId']),
 
   /**
-   * Active candidate count per birth year — the projection the directory keeps transactionally.
-   * Read by the candidate write path; ordered by birth year.
+   * One row per deployment; allocates candidate ids inside the writing transaction.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
+   */
+  programmeCandidateIdCounter: defineTable({
+    key: v.literal('candidate'),
+    lastIssued: v.number(),
+  }).index('by_key', ['key']),
+
+  /**
+   * The batch catalogue: one row per known JCEP batch year. It holds no counts.
+   * Phase A keeps the two legacy fields optional; a later package narrows them.
+   * `birthYear` and `activeCount` are the pre-membership projection. Only the one-time
+   * conversion migration reads them.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
    */
   programmeCandidateBatches: defineTable({
-    birthYear: v.number(),
-    activeCount: v.number(),
-  }).index('by_birth_year', ['birthYear']),
+    batchYear: v.optional(v.number()),
+    /** @deprecated legacy projection; read only by `convertCandidateBatches`. */
+    birthYear: v.optional(v.number()),
+    /** @deprecated legacy projection; read only by `convertCandidateBatches`. */
+    activeCount: v.optional(v.number()),
+  })
+    .index('by_batch_year', ['batchYear'])
+    .index('by_birth_year', ['birthYear']),
+
+  /**
+   * One row per candidate and batch year. An open row has no `endedAt`.
+   * Membership is explicit, so a birth-year edit never moves a candidate.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
+   */
+  programmeCandidateMemberships: defineTable({
+    candidateRowId: v.id('programmeCandidates'),
+    batchYear: v.number(),
+    startedAt: v.number(),
+    startedBy: v.optional(v.id('users')),
+    endedAt: v.optional(v.number()),
+    endedBy: v.optional(v.id('users')),
+  })
+    .index('by_candidate_active', ['candidateRowId', 'endedAt', 'batchYear'])
+    .index('by_batch_active', ['batchYear', 'endedAt', 'candidateRowId']),
 
   /**
    * Age-group display catalogue — one row per protocol code (design A4/A5, C1).

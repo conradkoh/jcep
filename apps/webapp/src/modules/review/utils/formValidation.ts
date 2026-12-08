@@ -26,12 +26,12 @@ export function validateParticulars(data: Partial<CreateReviewFormParams>): Vali
     errors.push('Rotation year must be between 2020 and 2100');
   }
 
-  if (!data.buddyName || data.buddyName.trim().length === 0) {
-    errors.push('Buddy name is required');
+  if (!data.buddyContactId) {
+    errors.push('Buddy contact is required');
   }
 
-  if (!data.juniorCommanderName || data.juniorCommanderName.trim().length === 0) {
-    errors.push('Junior Commander name is required');
+  if (!data.juniorCommanderContactId) {
+    errors.push('Junior Commander contact is required');
   }
 
   if (!data.ageGroup) {

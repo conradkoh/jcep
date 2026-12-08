@@ -61,13 +61,7 @@ export const candidateSeedRows: readonly SeedCandidate[] = [
   { candidateId: 'cand-020', fullName: 'Raeanne Cheong', birthYear: 2005 },
 ];
 
-/** The active count per birth year the seed rows must reproduce: 13 / 5 / 6 / 8. */
-export const candidateSeedCountsByBirthYear: ReadonlyMap<number, number> = new Map([
-  [2005, 13],
-  [2006, 5],
-  [2007, 6],
-  [2008, 8],
-]);
+/** The catalogued batch years are derived once by the identity runner, not frozen here. */
 
 export interface SeedAgeGroupOption {
   code: AgeGroup;

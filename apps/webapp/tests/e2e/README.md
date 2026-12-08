@@ -27,6 +27,8 @@ cd apps/webapp && pnpm e2e
 tests/e2e/
   README.md
   playwright.config.ts
+  global-setup.ts          # pre-run purge (clean slate)
+  global-teardown.ts       # post-run purge (also after failures)
   tsconfig.json
   fixtures/
     auth.fixture.ts        # authenticatedPage fixture (anonymous login)
@@ -36,6 +38,9 @@ tests/e2e/
     upstream-flows.ts      # registry of upstream-owned routes (regression baseline)
     env.ts                 # shared .env.local reader
     convex-client.ts       # ConvexHttpClient wrapper (promoteSessionToSystemAdmin)
+    deploy-retry.ts        # retry a missing-function deploy race
+    e2e-data.ts            # createE2eContact: the only way a spec creates a contact
+    e2e-purge.ts           # purge client, run lock and blocked-row formatter
     seed-guard.ts          # fail-fast guard when E2E_SEEDING_ENABLED is missing
   pages/
     base.page.ts           # shared BasePage (do not modify)
@@ -98,6 +103,63 @@ cd services/backend && npx convex env set E2E_SEEDING_ENABLED true
 - **Never set `E2E_SEEDING_ENABLED` on production deployments** — local/dev only.
 - The mutation is safe by default: when the env var is missing it throws `FORBIDDEN`.
 - If the env var is missing, the `systemAdminPage` fixture fails fast with actionable setup instructions (`support/seed-guard.ts`).
+
+## E2E Data Purge
+
+The suite writes to a shared dev deployment. A dev-gated purge removes its residue before
+the first test and after the last test.
+
+- `globalSetup` runs the purge with `dryRun: false` before the first test.
+- `globalTeardown` runs it after the last test, including after a failing test and one SIGINT.
+- Playwright cannot run teardown after SIGTERM or SIGKILL, so the pre-run purge is the
+  clean-slate guarantee.
+- The lifecycle fails with one line per blocked row. A blocked row is a real relationship:
+  a linked account, a merged contact, a mixed merge, or a form linked to a real contact. A
+  form that stays keeps its contact and the contact's dependents, so the pair stays readable.
+- A merge row is deleted only when both endpoints are deleted by the run. A row whose other
+  endpoint survives is kept, so unmerge keeps its lineage.
+- A lock file `jcep-e2e-purge.lock` in the OS temp directory stops two local runs from
+  interleaving. A lock whose recorded pid no longer exists, or one older than two hours, is
+  stale and replaced. The lock does not cover a second machine.
+
+The purge identifies e2e rows by content:
+
+- Contacts: name key in `[e2e , e2e!)` and `createdAt` on or after `2026-12-06T00:00:00Z`.
+- Forms: `E2E ` in the Junior Commander or buddy name, created on or after
+  `2026-12-02T00:00:00Z`, with no contact link. A form created before that instant survives.
+- Duplicate hints: one side is an e2e contact or no longer exists.
+- Tags: exactly `jcep_batch:2099`, with the audit rows that recorded it. The phase pages
+  past 200 rows, so a dry-run count equals the real delete count.
+
+One-off commands, from `services/backend`:
+
+```bash
+# Inventory: deletes nothing
+npx convex run e2e:purgeE2eData '{}'
+
+# Delete
+npx convex run e2e:purgeE2eData '{"dryRun":false}'
+```
+
+Post-cleanup baseline on `precious-ant-130`: contacts 40, contactRoles 41, contactTags 34,
+contactAuditEntries 60, contactDuplicateSuggestions 2, contactMerges 1,
+contactRotationHistory 3, rotationParticipants 3, rotations 1, jcepApplications 4,
+reviewForms 6, programmeCandidates 33, programmeCandidateMemberships 34.
+
+- **Never set `E2E_SEEDING_ENABLED` on production.** The gate is the only boundary; every
+  purge entry point throws `FORBIDDEN` when the gate is off.
+
+### Create every e2e contact with `createE2eContact`
+
+A spec must create its contacts through `support/e2e-data.ts`:
+
+```ts
+const subject = await createE2eContact(client, sessionId, 'Tag Subject');
+```
+
+The helper prefixes the label with `E2E `, which is the purge's identification rule. Never
+call `api.directory.contacts.createContact` directly with another name, and never write to a
+seeded contact such as `list.items[0]`.
 
 ## Auth & Admin Fixtures
 

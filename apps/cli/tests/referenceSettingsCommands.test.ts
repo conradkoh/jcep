@@ -86,7 +86,6 @@ function createHarness(options: { state?: FakeServerState } = {}): Harness {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     ageGroupOptions: seededAgeGroups(),
     referenceWritesEnabled: true,
     unknownSessionReason: 'session_not_found',
@@ -255,7 +254,6 @@ describe('age-groups: writes', () => {
         sessions: { [SESSION_ID]: OPERATOR },
         codes: {},
         applications: [],
-        candidates: [],
         ageGroupOptions: seededAgeGroups(),
         referenceWritesEnabled: false,
         unknownSessionReason: 'session_not_found',
@@ -324,7 +322,6 @@ function settingsState(): FakeServerState {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     ageGroupOptions: seededAgeGroups(),
     programmeSchedules: [
       {

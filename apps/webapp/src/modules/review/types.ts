@@ -57,6 +57,10 @@ export interface ReviewForm {
   buddyName: string;
   juniorCommanderUserId: Id<'users'> | null; // Null if JC is not a registered user
   juniorCommanderName: string;
+  juniorCommanderContactId?: Id<'contacts'> | null;
+  buddyContactId?: Id<'contacts'> | null;
+  juniorCommanderMemberId?: string | null;
+  buddyMemberId?: string | null;
   ageGroup: AgeGroup;
   evaluationDate: number; // timestamp
   rotationId?: Id<'rotations'>;
@@ -102,6 +106,9 @@ export interface ReviewForm {
   // Archive metadata (admin feature)
   archivedAt?: number | null;
   archivedBy?: Id<'users'> | null;
+
+  /** Signed-in access result. Token reads never carry this field. */
+  viewerAccess?: { isAdmin: boolean; isBuddy: boolean; isJC: boolean };
 }
 
 // Hook return types
@@ -133,9 +140,9 @@ export interface CreateReviewFormParams {
   rotationYear: number;
   rotationNumber: number; // 1-4
   buddyUserId: Id<'users'> | null;
-  buddyName: string;
+  buddyContactId: Id<'contacts'>;
   juniorCommanderUserId: Id<'users'> | null;
-  juniorCommanderName: string;
+  juniorCommanderContactId?: Id<'contacts'>;
   ageGroup: AgeGroup;
   evaluationDate: number;
   rotationId?: Id<'rotations'>;

@@ -70,7 +70,7 @@ describe('ReviewManagementParticipantListItem', () => {
     expect(screen.getByText('Buddy Sections')).toBeInTheDocument();
     expect(screen.getByText('JC Sections')).toBeInTheDocument();
     expect(screen.getByText('Visibility')).toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(5);
+    expect(screen.getAllByText('—')).toHaveLength(6);
     expect(screen.getByText('No form')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /generate review form/i })).toBeInTheDocument();
   });
@@ -81,6 +81,10 @@ describe('ReviewManagementParticipantListItem', () => {
       buddyAccessToken: 'btoken',
       jcAccessToken: 'jtoken',
       buddyName: 'Buddy Smith',
+      buddyContactId: 'c2' as never,
+      buddyMemberId: 'M00034',
+      juniorCommanderContactId: 'c1' as never,
+      juniorCommanderMemberId: 'M00012',
       buddyEvaluation: null,
       jcReflection: null,
       jcFeedback: null,
@@ -105,8 +109,11 @@ describe('ReviewManagementParticipantListItem', () => {
     );
 
     expect(screen.getByText('Alice Tan')).toBeInTheDocument();
+    expect(screen.getByText('Member')).toBeInTheDocument();
+    expect(screen.getByText('M00012')).toBeInTheDocument();
     expect(screen.getAllByText('Buddy')).toHaveLength(2);
     expect(screen.getByText('Buddy Smith')).toBeInTheDocument();
+    expect(screen.getByText('M00034')).toBeInTheDocument();
     expect(screen.getByText('Age Group')).toBeInTheDocument();
     expect(screen.getByText('Next Rotation Preference')).toBeInTheDocument();
     expect(screen.getByText('Pending')).toBeInTheDocument();
@@ -118,6 +125,33 @@ describe('ReviewManagementParticipantListItem', () => {
     expect(screen.getByRole('button', { name: /jc/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /view/i })).toHaveAttribute('href', GENERATE_VIEW_HREF);
     expect(getFormHref).toHaveBeenCalledWith('f1');
+  });
+
+  it('marks a recorded buddy with no contact link', () => {
+    const mockForm = {
+      _id: 'f1' as never,
+      buddyAccessToken: 'btoken',
+      jcAccessToken: 'jtoken',
+      buddyName: 'Legacy Buddy',
+      buddyContactId: null,
+      buddyMemberId: null,
+      juniorCommanderMemberId: null,
+      juniorCommanderName: 'Alice Tan',
+      nextRotationPreference: null,
+    } as unknown as ReviewForm;
+
+    render(
+      <ReviewManagementParticipantListItem
+        participant={mockParticipant}
+        form={mockForm}
+        onGenerate={vi.fn()}
+        ageGroupOptions={AGE_GROUP_OPTIONS}
+        getFormHref={() => GENERATE_VIEW_HREF}
+      />
+    );
+
+    expect(screen.getByText('Legacy Buddy')).toBeInTheDocument();
+    expect(screen.getByText('Not linked')).toBeInTheDocument();
   });
 
   it('renders next rotation preference label when set', () => {

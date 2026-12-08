@@ -6,7 +6,7 @@ Status: accepted (product decision by the user)
 
 A review form access link is a bearer credential. Anyone who holds the link can open and fill the form. Participants need no account and no login.
 
-JC (Junior Commander) and buddy names are entered by hand in the form. The system does not check them against an account.
+An administrator creates every review form. Creation needs the `reviews:manage` permission. The administrator picks the Junior Commander contact and the buddy commander contact from the contact directory. The form records both contact links, and the recorded names come from the directory. A participant still fills the form with only the link. The system does not check a name or a contact against an account at fill time.
 
 This model matches sharing an open Google Doc. JCs and buddies can enter their details just by having the link.
 
@@ -16,6 +16,8 @@ This model matches sharing an open Google Doc. JCs and buddies can enter their d
 - Hook: `apps/webapp/src/modules/review/hooks/useReviewFormAccess.ts`
 - Endpoints: `getReviewFormByToken` and the `*ByToken` mutations in `services/backend/convex/reviewForms.ts`
 - Token check helper: `_validateTokenAccess` in `services/backend/convex/reviewForms.ts`
+- Creation page: `apps/webapp/src/app/app/review/create/page.tsx`
+- Creation mutation: `createReviewForm` in `services/backend/convex/reviewForms.ts`
 
 ## Accepted by design
 
@@ -24,9 +26,14 @@ These two behaviours are intended. Do not report them as defects.
 1. The form read endpoints return both role tokens (buddy and JC). Reason: a link holder already holds a bearer credential for the form. The tokens add no new trust boundary under this model.
 2. A link holder can see the other participant's submitted state. Reason: both participants work on one shared form, as in a shared document.
 
-## Open question (not covered by this decision)
+## Settled: form creation needs `reviews:manage`
 
-The `createReviewForm` permission for managed rotation slots is undecided. This note does not accept or reject it. Ask the user before you change it.
+This section replaces an earlier open question. The coordinator decided on 2026-12-06 that every creation path needs `reviews:manage`.
+
+- `createReviewForm` refuses a caller without `reviews:manage` on every path.
+- Every new form records the Junior Commander contact and a buddy contact with the commander stage.
+- Self-service creation by other signed-in users is removed. A directory-only self-service flow needs a later product decision.
+- The bearer-link access model above does not change.
 
 ## Guidance for future reviewers
 

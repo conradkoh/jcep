@@ -1,6 +1,5 @@
 'use client';
 
-import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { ChevronDown, ChevronUp, Users } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -16,6 +15,7 @@ import {
 
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
+// fallow-ignore-next-line code-duplication
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,27 +28,27 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { CommanderPicker } from '@/modules/directory/components/CommanderPicker';
+import { ContactPicker } from '@/modules/directory/components/ContactPicker';
+import type { ContactPickerRow } from '@/modules/directory/types';
 import { AgeGroupSelect } from '@/modules/jcep/components/AgeGroupSelect';
 
-type UserRole = 'buddy' | 'jc';
-
 interface ReviewFormCreateProps {
-  currentUserId: Id<'users'>;
   /** Path to navigate to after successful creation. Defaults to `/app/review`. */
   redirectTo?: string;
 }
 
-export function ReviewFormCreate({
-  currentUserId,
-  redirectTo = '/app/review',
-}: ReviewFormCreateProps) {
+/**
+ * Admin review-form creation. The host page guards `reviews:manage`. Both people come from the
+ * contact directory, so the form records the directory links and snapshots the directory names.
+ */
+export function ReviewFormCreate({ redirectTo = '/app/review' }: ReviewFormCreateProps) {
   const router = useRouter();
   const createForm = useCreateReviewForm();
 
   const currentYear = new Date().getFullYear();
-  const [myRole, setMyRole] = useState<UserRole>('buddy');
-  const [buddyName, setBuddyName] = useState('');
-  const [jcName, setJcName] = useState('');
+  const [buddy, setBuddy] = useState<ContactPickerRow | null>(null);
+  const [juniorCommander, setJuniorCommander] = useState<ContactPickerRow | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -58,15 +58,10 @@ export function ReviewFormCreate({
   const [ageGroup, setAgeGroup] = useState<AgeGroup | ''>('RK');
   const [evaluationDate, setEvaluationDate] = useState<Date>(new Date());
 
-  const canCreate = buddyName.trim() && jcName.trim();
+  const canCreate = buddy !== null && juniorCommander !== null;
 
   const handleCreate = async () => {
-    if (!buddyName.trim()) {
-      toast.error('Please enter Buddy name');
-      return;
-    }
-    if (!jcName.trim()) {
-      toast.error('Please enter Junior Commander name');
+    if (buddy === null || juniorCommander === null) {
       return;
     }
     if (!ageGroup) {
@@ -79,10 +74,10 @@ export function ReviewFormCreate({
       await createForm({
         rotationYear,
         rotationNumber,
-        buddyUserId: myRole === 'buddy' ? currentUserId : null,
-        buddyName: buddyName.trim(),
-        juniorCommanderUserId: myRole === 'jc' ? currentUserId : null,
-        juniorCommanderName: jcName.trim(),
+        buddyUserId: null,
+        buddyContactId: buddy.contactId,
+        juniorCommanderUserId: null,
+        juniorCommanderContactId: juniorCommander.contactId,
         ageGroup,
         evaluationDate: evaluationDate.getTime(),
       });
@@ -103,60 +98,19 @@ export function ReviewFormCreate({
         </div>
         <h1 className="text-2xl font-bold text-foreground">Create Review Form</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Enter the names of the Buddy and Junior Commander
+          Choose the buddy and the junior commander from the contact directory
         </p>
       </div>
 
       <div className="space-y-4 rounded-lg border border-border bg-card p-6">
-        <div>
-          <Label className="text-sm font-medium text-foreground">I am the...</Label>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              variant={myRole === 'buddy' ? 'default' : 'outline'}
-              className="w-full"
-              onClick={() => setMyRole('buddy')}
-            >
-              Buddy
-            </Button>
-            <Button
-              type="button"
-              variant={myRole === 'jc' ? 'default' : 'outline'}
-              className="w-full"
-              onClick={() => setMyRole('jc')}
-            >
-              Junior Commander
-            </Button>
-          </div>
+        <div className="space-y-2">
+          <Label className="text-sm font-medium text-foreground">Buddy</Label>
+          <CommanderPicker value={buddy} onChange={setBuddy} />
         </div>
 
-        <div>
-          <Label htmlFor="buddyName" className="text-sm font-medium text-foreground">
-            Buddy Name {myRole === 'buddy' && <span className="text-muted-foreground">(You)</span>}
-          </Label>
-          <Input
-            id="buddyName"
-            value={buddyName}
-            onChange={(e) => setBuddyName(e.target.value)}
-            placeholder="Enter Buddy's name"
-            className="mt-1"
-            autoFocus={myRole === 'jc'}
-          />
-        </div>
-
-        <div>
-          <Label htmlFor="jcName" className="text-sm font-medium text-foreground">
-            Junior Commander Name{' '}
-            {myRole === 'jc' && <span className="text-muted-foreground">(You)</span>}
-          </Label>
-          <Input
-            id="jcName"
-            value={jcName}
-            onChange={(e) => setJcName(e.target.value)}
-            placeholder="Enter Junior Commander's name"
-            className="mt-1"
-            autoFocus={myRole === 'buddy'}
-          />
+        <div className="space-y-2">
+          <Label className="text-sm font-medium text-foreground">Junior Commander</Label>
+          <ContactPicker mode="directory" value={juniorCommander} onChange={setJuniorCommander} />
         </div>
 
         <Collapsible open={showAdvanced} onOpenChange={setShowAdvanced}>

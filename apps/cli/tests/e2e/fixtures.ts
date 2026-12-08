@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { sampleApplications } from '../support/applicationFixtures';
 import { createEmptyFakeState } from '../support/fakeBackend';
 import type {
-  FakeCandidate,
+  FakeContact,
   FakeContract,
   FakeIdentity,
   FakeQuestionBank,
@@ -22,23 +22,33 @@ export const E2E_IDENTITY: FakeIdentity = {
   name: 'Jane Tan',
   accessLevel: 'user',
   authMethod: 'login_code',
-  permissions: ['applications:manage'],
+  permissions: ['applications:manage', 'directory:manage'],
 };
 
-export function e2eCandidates(): FakeCandidate[] {
+/** Contacts that hold the candidate role and a JCEP batch tag. */
+export function e2eContacts(): FakeContact[] {
+  const contact = (memberId: string, displayName: string, birthYear: number, year: number) => ({
+    contactId: `contact-${memberId.toLowerCase()}`,
+    memberId,
+    displayName,
+    birthYear,
+    status: 'active' as const,
+    roles: [{ role: 'candidate', startedAt: 1 }],
+    tags: [{ namespace: 'jcep_batch', value: String(year), startedAt: 1 }],
+  });
   return [
-    { id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1, deleted: false },
-    { id: 'cand-039', fullName: 'Shi En', birthYear: 2008, revision: 1, deleted: false },
-    { id: 'cand-032', fullName: 'Joyce Tan', birthYear: 2008, revision: 1, deleted: false },
+    contact('M00008', 'Grace Chan', 2005, 2024),
+    contact('M00039', 'Shi En', 2008, 2027),
+    contact('M00032', 'Joyce Tan', 2008, 2027),
   ];
 }
 
 export function e2eContracts(): FakeContract[] {
   return [
     {
-      id: 'candidate-batch',
-      title: 'Candidate batch year rule',
-      value: { offset: 19 },
+      id: 'rotation-calendar',
+      title: 'Rotation calendar defaults',
+      value: { monthDefaults: [1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3] },
     },
   ];
 }
@@ -75,7 +85,7 @@ export function e2eServerState(): FakeServerState {
     ...createEmptyFakeState(),
     codes: { [E2E_PLAIN_CODE]: { outcome: 'grant', identity: E2E_IDENTITY } },
     applications: sampleApplications(),
-    candidates: e2eCandidates(),
+    contacts: e2eContacts(),
     contracts: e2eContracts(),
     questionBanks: e2eQuestionBanks(),
     referenceWritesEnabled: true,
