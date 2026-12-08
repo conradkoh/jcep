@@ -12,6 +12,7 @@ import {
 import { modules } from '../test.setup';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import { assertPurgeComplete } from './e2e';
 import schema from './schema';
 
 type TestDb = TestConvex<typeof schema>;
@@ -360,9 +361,13 @@ test('every internal purge page throws FORBIDDEN when env disabled', async () =>
   await expect(
     db.mutation(internal.e2e.purgeSuggestionPage, { cursor: null, dryRun: true })
   ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-  await expect(db.mutation(internal.e2e.purgeTagResidue, { dryRun: true })).rejects.toMatchObject({
-    data: { code: 'FORBIDDEN' },
-  });
+  await expect(
+    db.mutation(internal.e2e.purgeTagResidue, {
+      cursor: null,
+      dryRun: true,
+      auditedContactIds: [],
+    })
+  ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
 });
 
 test('purgeE2eData is a dry run by default and deletes nothing', async () => {
@@ -730,4 +735,45 @@ test('purgeE2eData keeps a merge row while its blocked source survives', async (
       .take(10)
   );
   expect(mergeRows).toHaveLength(1);
+});
+
+test('purgeE2eData reports E2E_PURGE_INCOMPLETE when residue remains', () => {
+  let error: unknown;
+  try {
+    assertPurgeComplete(countsOf({ contacts: 2, contactTags: 1 }));
+  } catch (caught) {
+    error = caught;
+  }
+
+  expect(error).toMatchObject({
+    data: {
+      code: 'E2E_PURGE_INCOMPLETE',
+      message: 'e2e purge left 3 rows',
+      counts: countsOf({ contacts: 2, contactTags: 1 }),
+    },
+  });
+  expect(() => assertPurgeComplete(countsOf({}))).not.toThrow();
+});
+
+test('purgeE2eData pages the tag residue past one page', async () => {
+  vi.stubEnv('E2E_SEEDING_ENABLED', 'true');
+  const db = freshDb();
+  for (let index = 0; index < 250; index += 1) {
+    const realId = await seedContact(db, {
+      memberId: `M4${String(index).padStart(4, '0')}`,
+      displayName: `Real Tag Owner ${index}`,
+      createdAt: BEFORE_EPOCH,
+    });
+    await seedTag(db, realId, '2099', AFTER_EPOCH);
+    await seedAudit(db, realId, 'tag_add', E2E_TAG);
+  }
+
+  const inventory = await db.action(api.e2e.purgeE2eData, {});
+  const result = await db.action(api.e2e.purgeE2eData, { dryRun: false });
+
+  expect(inventory.counts).toEqual(result.counts);
+  expect(result.counts).toEqual(countsOf({ contactTags: 250, contactAuditEntries: 250 }));
+  expect(result.batches).toBeGreaterThan(3);
+  const remaining = await db.run((ctx) => ctx.db.query('contactTags').take(500));
+  expect(remaining).toEqual([]);
 });

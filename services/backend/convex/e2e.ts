@@ -50,22 +50,16 @@ const CONTACT_PAGE_SIZE = 50;
 const FORM_PAGE_SIZE = 200;
 /** Duplicate hints per page. The table has no index on `matchedContactId`. */
 const SUGGESTION_PAGE_SIZE = 500;
-/** Tag rows the residue phase reads and deletes per call. */
+/** Tag residue rows per page. */
 const MAX_TAG_RESIDUE_ROWS = 200;
-/** Tag residue calls the action may make; 10 × 200 rows is far above the known residue. */
-const TAG_RESIDUE_CALLS = 10;
 /** Global batch cap: a cursor that never advances must not loop for ever. */
 const MAX_BATCHES = 200;
-/** Rows one dependent drain deletes per inner transaction step. */
+/** Rows one dependent drain deletes or scans per batch. */
 const DRAIN_BATCH_SIZE = 200;
 /** Rows a dry-run drain counts; a contact holds far fewer rows on every edge. */
 const DRY_RUN_SCAN_LIMIT = 1_000;
 /** Candidate rows read for one contact. A contact holds one frozen candidate row at most. */
 const CANDIDATE_ROWS_LIMIT = 100;
-/** Audit rows read for one contact during the tag phase, newest first. */
-const TAG_AUDIT_SCAN_LIMIT = 500;
-/** Distinct contacts one tag residue call scans for matching audits. */
-const TAG_AUDIT_CONTACTS_LIMIT = 40;
 /** Merge rows read per side for one contact. A contact has one or two merge rows. */
 const MERGE_ROWS_LIMIT = 20;
 /** Forms read per contact edge. A contact is linked to a handful of forms. */
@@ -79,9 +73,9 @@ interface PurgePage {
   blocked: PurgeBlock[];
 }
 
-/** The tag residue phase has no cursor: it takes the first rows of one index range. */
-interface TagResidueResult {
-  counts: PurgeCounts;
+/** A tag page also names the contacts whose audits it scanned, so later pages skip them. */
+interface TagResiduePage extends PurgePage {
+  auditedContactIds: Id<'contacts'>[];
 }
 
 /** Throwing gate shared by the action and every internal mutation. */
@@ -137,22 +131,32 @@ export const purgeE2eData = action({
     if (dryRun) return result;
 
     const verify = await runPurge(ctx, true);
-    const remaining = sumPurgeCounts(verify.counts);
-    if (remaining > 0) {
-      throw new ConvexError({
-        code: 'E2E_PURGE_INCOMPLETE',
-        message: `e2e purge left ${remaining} rows`,
-        counts: verify.counts,
-      });
-    }
+    assertPurgeComplete(verify.counts);
     return result;
   },
 });
 
+/** Throw `E2E_PURGE_INCOMPLETE` when the verification pass still finds a deletable row. */
+export function assertPurgeComplete(counts: PurgeCounts): void {
+  const remaining = sumPurgeCounts(counts);
+  if (remaining === 0) return;
+  throw new ConvexError({
+    code: 'E2E_PURGE_INCOMPLETE',
+    message: `e2e purge left ${remaining} rows`,
+    counts,
+  });
+}
+
 /** Throw when a page cannot advance, so a bad cursor never loops for ever. */
 function nextCursor(page: PurgePage, cursor: string | null, batches: number): string {
-  if (page.continueCursor === cursor || batches > MAX_BATCHES) {
+  if (page.continueCursor === cursor) {
     throw new ConvexError({ code: 'E2E_PURGE_STALLED', message: 'purge cursor did not advance' });
+  }
+  if (batches >= MAX_BATCHES) {
+    throw new ConvexError({
+      code: 'E2E_PURGE_STALLED',
+      message: `purge stopped at the ${MAX_BATCHES}-batch cap; run it again to continue`,
+    });
   }
   return page.continueCursor;
 }
@@ -181,10 +185,23 @@ async function runPurge(ctx: ActionCtx, dryRun: boolean): Promise<PurgeE2eResult
   await runPages((pageArgs) => ctx.runMutation(internal.e2e.purgeContactPage, pageArgs));
   await runPages((pageArgs) => ctx.runMutation(internal.e2e.purgeOrphanFormPage, pageArgs));
   await runPages((pageArgs) => ctx.runMutation(internal.e2e.purgeSuggestionPage, pageArgs));
-  for (let call = 0; call < TAG_RESIDUE_CALLS; call += 1) {
-    const part: TagResidueResult = await ctx.runMutation(internal.e2e.purgeTagResidue, { dryRun });
-    addPurgeCounts(counts, part.counts);
-    if (dryRun || part.counts.contactTags === 0) break;
+
+  // The tag phase carries the contacts whose audits it already scanned, so a contact that
+  // spans two pages is counted once and its audits are not orphaned.
+  let tagCursor: string | null = null;
+  const auditedContactIds: Id<'contacts'>[] = [];
+  for (;;) {
+    const page: TagResiduePage = await ctx.runMutation(internal.e2e.purgeTagResidue, {
+      cursor: tagCursor,
+      dryRun,
+      auditedContactIds,
+    });
+    batches += 1;
+    addPurgeCounts(counts, page.counts);
+    blocked.push(...page.blocked);
+    auditedContactIds.push(...page.auditedContactIds);
+    if (page.isDone) break;
+    tagCursor = nextCursor(page, tagCursor, batches);
   }
 
   return { dryRun, batches, counts, blocked: dedupeBlocks(blocked) };
@@ -824,51 +841,86 @@ function isTagResidueAudit(audit: Doc<'contactAuditEntries'>): boolean {
   );
 }
 
-/** Delete the tag audits that recorded the exact e2e tag on one contact. */
-async function deleteResidueAudits(
+/** Running tally for one contact's audit scan. */
+interface ResidueAuditScan {
+  found: number;
+  ids: Id<'contactAuditEntries'>[];
+  seen: Set<string>;
+}
+
+/** Take one descending batch of a contact's audits after an optional `at` boundary. */
+async function takeAuditBatch(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  boundary: number | null
+): Promise<Doc<'contactAuditEntries'>[]> {
+  return await ctx.db
+    .query('contactAuditEntries')
+    .withIndex('by_contact_at', (q) =>
+      boundary === null
+        ? q.eq('contactId', contactId)
+        : q.eq('contactId', contactId).lte('at', boundary)
+    )
+    .order('desc')
+    .take(DRAIN_BATCH_SIZE);
+}
+
+/** Mark one audit as seen and count it when it records the exact e2e tag. */
+function markAudit(
+  scan: ResidueAuditScan,
+  audit: Doc<'contactAuditEntries'>,
+  dryRun: boolean
+): void {
+  scan.seen.add(audit._id);
+  if (!isTagResidueAudit(audit)) return;
+  scan.found += 1;
+  if (!dryRun) scan.ids.push(audit._id);
+}
+
+/** Mark a batch and return how many rows in it were new, so a repeated tie group stops. */
+function markAuditBatch(
+  scan: ResidueAuditScan,
+  rows: Doc<'contactAuditEntries'>[],
+  dryRun: boolean
+): number {
+  let fresh = 0;
+  for (const audit of rows) {
+    if (scan.seen.has(audit._id)) continue;
+    markAudit(scan, audit, dryRun);
+    fresh += 1;
+  }
+  return fresh;
+}
+
+/** True when the scan has read the contact's last audit or cannot advance. */
+function auditScanIsDone(rows: Doc<'contactAuditEntries'>[], fresh: number): boolean {
+  return rows.length < DRAIN_BATCH_SIZE || fresh === 0;
+}
+
+/**
+ * Count or delete every tag audit on one contact.
+ *
+ * The function already paginates the tag rows, and Convex allows one `.paginate()` per
+ * execution, so this scan walks the contact's `at` keys in descending batches. A dry run and
+ * a real run read the same rows. Matching ids are deleted after the scan finishes.
+ */
+async function drainResidueAudits(
   ctx: MutationCtx,
   contactId: Id<'contacts'>,
   dryRun: boolean
 ): Promise<number> {
-  let deleted = 0;
-  const audits = await ctx.db
-    .query('contactAuditEntries')
-    .withIndex('by_contact_at', (q) => q.eq('contactId', contactId))
-    .order('desc')
-    .take(TAG_AUDIT_SCAN_LIMIT);
-  for (const audit of audits) {
-    if (!isTagResidueAudit(audit)) continue;
-    deleted += await deleteOrCount(ctx, 'contactAuditEntries', audit._id, dryRun);
+  const scan: ResidueAuditScan = { found: 0, ids: [], seen: new Set() };
+  let boundary: number | null = null;
+  for (;;) {
+    const rows = await takeAuditBatch(ctx, contactId, boundary);
+    const fresh = markAuditBatch(scan, rows, dryRun);
+    if (auditScanIsDone(rows, fresh)) break;
+    boundary = Math.min(...rows.map((row) => row.at));
   }
-  return deleted;
+  for (const id of scan.ids) await ctx.db.delete('contactAuditEntries', id);
+  return scan.found;
 }
 
-/** Scan a bounded number of distinct contacts for tag audits. */
-async function deleteResidueAuditsForContacts(
-  ctx: MutationCtx,
-  contactIds: Set<Id<'contacts'>>,
-  dryRun: boolean
-): Promise<number> {
-  let deleted = 0;
-  let scanned = 0;
-  for (const contactId of contactIds) {
-    if (scanned >= TAG_AUDIT_CONTACTS_LIMIT) break;
-    scanned += 1;
-    deleted += await deleteResidueAudits(ctx, contactId, dryRun);
-  }
-  return deleted;
-}
-
-/**
- * Delete the `jcep_batch:2099` tag rows and the audits that recorded them.
- *
- * The tag spec used to write this value to the first seeded contact and now writes it to a
- * contact it creates. The rows can sit on a real contact, so this phase identifies the exact
- * value and never touches another tag. A row on an e2e contact belongs to that contact's
- * cascade, so this phase skips it: the contact cascade deletes it in a real run, and the skip
- * keeps the dry-run count equal to the real delete count. Audits are read newest first and
- * bounded; the residue is recent and sits on one contact.
- */
 /** Keep the tag rows a real or missing contact owns; skip rows an e2e contact cascade owns. */
 async function ownedTagResidue(
   ctx: MutationCtx,
@@ -885,28 +937,55 @@ async function ownedTagResidue(
   return { owned, contactIds };
 }
 
+/**
+ * Delete the `jcep_batch:2099` tag rows and the audits that recorded them.
+ *
+ * The tag spec used to write this value to the first seeded contact and now writes it to a
+ * contact it creates. The rows can sit on a real contact, so this phase identifies the exact
+ * value and never touches another tag. A row on an e2e contact belongs to that contact's
+ * cascade, so this phase skips it: the contact cascade deletes it in a real run, and the skip
+ * keeps the dry-run count equal to the real delete count.
+ *
+ * The page carries a cursor like every other phase. It also returns the contacts whose audits
+ * it scanned, and the action passes them back, so a contact that spans two pages is counted
+ * once and its audits are never orphaned. The rule stays exact and never widens to another
+ * year or namespace. Accepted risk: `2099` is valid product input, so a real contact could
+ * hold it. The dry run lists the rows.
+ */
 export const purgeTagResidue = internalMutation({
-  args: { dryRun: v.boolean() },
-  handler: async (ctx, args): Promise<TagResidueResult> => {
+  args: {
+    cursor: v.union(v.string(), v.null()),
+    dryRun: v.boolean(),
+    auditedContactIds: v.array(v.id('contacts')),
+  },
+  handler: async (ctx, args): Promise<TagResiduePage> => {
     requireE2eSeedingEnabled();
-    const counts = emptyPurgeCounts();
-    const rows = await ctx.db
+    const page = await ctx.db
       .query('contactTags')
       .withIndex('by_namespace_value_active', (q) =>
         q.eq('namespace', BATCH_NAMESPACE).eq('value', E2E_BATCH_YEAR)
       )
-      .take(MAX_TAG_RESIDUE_ROWS);
+      .paginate({ numItems: MAX_TAG_RESIDUE_ROWS, cursor: args.cursor });
 
-    const { owned, contactIds } = await ownedTagResidue(ctx, rows);
-    counts.contactAuditEntries += await deleteResidueAuditsForContacts(
-      ctx,
-      contactIds,
-      args.dryRun
-    );
+    const counts = emptyPurgeCounts();
+    const { owned, contactIds } = await ownedTagResidue(ctx, page.page);
+    const audited = new Set(args.auditedContactIds);
+    const auditedContactIds: Id<'contacts'>[] = [];
+    for (const contactId of contactIds) {
+      if (audited.has(contactId)) continue;
+      counts.contactAuditEntries += await drainResidueAudits(ctx, contactId, args.dryRun);
+      auditedContactIds.push(contactId);
+    }
 
     for (const row of owned) {
       counts.contactTags += await deleteOrCount(ctx, 'contactTags', row._id, args.dryRun);
     }
-    return { counts };
+    return {
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+      counts,
+      blocked: [],
+      auditedContactIds,
+    };
   },
 });
