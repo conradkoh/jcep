@@ -89,7 +89,7 @@ function InlineSelect({
       value={value === '' ? ANY : value}
       onValueChange={(next) => onChange(next === null || next === ANY ? '' : next)}
     >
-      <SelectTrigger id={id} className="w-full lg:w-[150px]">
+      <SelectTrigger id={id} className="w-[150px]">
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
@@ -242,9 +242,9 @@ export function DirectoryListPage() {
         </DropdownMenu>
       </header>
 
-      <Card className="p-3">
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-          <div className="relative min-w-0 flex-1 lg:max-w-[360px]">
+      <Card className="gap-2 p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative order-1 w-full min-w-0 sm:w-auto sm:max-w-[360px] sm:grow sm:basis-[220px]">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               placeholder="Search name, member ID, phone or email"
@@ -253,26 +253,31 @@ export function DirectoryListPage() {
               className="pl-10"
             />
           </div>
-          <div className="hidden items-center gap-2 lg:flex">
-            <InlineSelect
-              id="inline-stage"
-              placeholder="Any stage"
-              value={filterValues.stage}
-              options={STAGE_OPTIONS}
-              onChange={(stage) => setFilterValues((previous) => ({ ...previous, stage }))}
-            />
-            <InlineSelect
-              id="inline-status"
-              placeholder="Active"
-              value={filterValues.status}
-              options={[
-                { value: 'archived', label: 'Archived' },
-                { value: 'merged', label: 'Merged' },
-              ]}
-              onChange={(status) => setFilterValues((previous) => ({ ...previous, status }))}
-            />
+
+          <div className="order-3 flex w-full basis-full flex-wrap items-center gap-2 xl:order-2 xl:w-auto xl:basis-auto">
+            <div className="hidden items-center gap-2 sm:flex">
+              <InlineSelect
+                id="inline-stage"
+                placeholder="Any stage"
+                value={filterValues.stage}
+                options={STAGE_OPTIONS}
+                onChange={(stage) => setFilterValues((previous) => ({ ...previous, stage }))}
+              />
+              <InlineSelect
+                id="inline-status"
+                placeholder="Active"
+                value={filterValues.status}
+                options={[
+                  { value: 'archived', label: 'Archived' },
+                  { value: 'merged', label: 'Merged' },
+                ]}
+                onChange={(status) => setFilterValues((previous) => ({ ...previous, status }))}
+              />
+            </div>
+            <DirectoryBatchFilter selected={batchYears} onSelectedChange={setBatchYears} />
           </div>
-          <div className="flex items-center gap-2 lg:ml-auto">
+
+          <div className="order-2 flex w-full items-center gap-2 sm:ml-auto sm:w-auto xl:order-3">
             <Button
               variant="outline"
               onClick={() => {
@@ -285,24 +290,27 @@ export function DirectoryListPage() {
               <span className="hidden lg:inline">More filters</span>
               {activeCount > 0 && <Badge variant="secondary">{activeCount}</Badge>}
             </Button>
-            <Button className="flex-1 lg:flex-none" onClick={() => setCreateOpen(true)}>
+            <Button className="flex-1 sm:flex-none" onClick={() => setCreateOpen(true)}>
               <Plus className="size-4" />
               Create Contact
             </Button>
           </div>
         </div>
 
-        <DirectoryBatchFilter selected={batchYears} onSelectedChange={setBatchYears} />
-
-        <div className="hidden flex-wrap items-center gap-2 pt-3 lg:flex">
-          {chips.map((chip) => (
-            <FilterChip
-              key={chip.key}
-              label={chip.label}
-              onRemove={() => setFilterValues((previous) => ({ ...previous, [chip.key]: '' }))}
-            />
-          ))}
-        </div>
+        {chips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
+            {chips.map((chip) => (
+              <FilterChip
+                key={chip.key}
+                label={chip.label}
+                onRemove={() => setFilterValues((previous) => ({ ...previous, [chip.key]: '' }))}
+              />
+            ))}
+            <Button variant="ghost" size="sm" className="ml-auto" onClick={clearAll}>
+              Clear all
+            </Button>
+          </div>
+        )}
       </Card>
 
       <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>

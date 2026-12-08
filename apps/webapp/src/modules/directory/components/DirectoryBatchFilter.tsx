@@ -40,13 +40,7 @@ export function DirectoryBatchFilter(props: DirectoryBatchFilterProps) {
 function BatchFilterControl({ selected, onSelectedChange }: DirectoryBatchFilterProps) {
   const { values, isLoading } = useTagValues();
 
-  if (isLoading) {
-    return (
-      <div className="flex flex-wrap items-center gap-2 pt-3">
-        <Skeleton className="h-9 w-full sm:w-[200px]" />
-      </div>
-    );
-  }
+  if (isLoading) return <Skeleton className="h-9 w-full sm:w-[250px]" />;
   if (!values || values.length === 0) return null;
 
   const toggle = (year: string) => {
@@ -57,7 +51,7 @@ function BatchFilterControl({ selected, onSelectedChange }: DirectoryBatchFilter
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 pt-3">
+    <>
       <Label
         htmlFor="batch-filter"
         className="whitespace-nowrap text-sm font-medium text-foreground"
@@ -69,7 +63,7 @@ function BatchFilterControl({ selected, onSelectedChange }: DirectoryBatchFilter
           id="batch-filter"
           className={cn(
             buttonVariants({ variant: 'outline' }),
-            'min-w-0 flex-1 justify-between sm:w-[200px] sm:flex-none'
+            'min-w-0 flex-1 justify-between sm:w-[170px] sm:flex-none'
           )}
         >
           {formatBatchSelection(selected)}
@@ -96,7 +90,7 @@ function BatchFilterControl({ selected, onSelectedChange }: DirectoryBatchFilter
           </div>
         </PopoverContent>
       </Popover>
-    </div>
+    </>
   );
 }
 
