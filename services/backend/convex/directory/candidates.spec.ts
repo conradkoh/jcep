@@ -180,6 +180,50 @@ describe('contact-based programme candidates', () => {
     expect(none.memberId).not.toBe(older.memberId);
   });
 
+  test('accepts a batch year to 9999 in create and list and refuses 999 or 10000', async () => {
+    const { sessionId } = await admin();
+    const created = await t.mutation(api.directory.candidates.createCandidate, {
+      sessionId,
+      fullName: 'Future Batch',
+      birthYear: 2005,
+      batchYears: [2500],
+    });
+    expect(created.batchYears).toEqual([2500]);
+
+    const listed = await t.query(api.directory.candidates.listCandidates, {
+      sessionId,
+      batchYear: 2500,
+      paginationOpts: page,
+    });
+    expect(listed.items.map((row) => row.memberId)).toEqual([created.memberId]);
+
+    for (const year of [999, 10000]) {
+      await expect(
+        t.query(api.directory.candidates.listCandidates, {
+          sessionId,
+          batchYear: year,
+          paginationOpts: page,
+        })
+      ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+      await expect(
+        t.mutation(api.directory.candidates.createCandidate, {
+          sessionId,
+          fullName: 'Bad Batch',
+          birthYear: 2005,
+          batchYears: [year],
+        })
+      ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+    }
+
+    await expect(
+      t.mutation(api.directory.candidates.createCandidate, {
+        sessionId,
+        fullName: 'Birth Year Too Late',
+        birthYear: 2500,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+  });
+
   test('updates identity and replaces tags, keeping removed rows', async () => {
     const { sessionId } = await admin();
     const created = await t.mutation(api.directory.candidates.createCandidate, {

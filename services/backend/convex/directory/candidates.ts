@@ -29,6 +29,8 @@ import {
   BATCH_NAMESPACE,
   batchTag,
   batchYearsOf,
+  MAX_BATCH_YEAR,
+  MIN_BATCH_YEAR,
   normalizeBatchYearTags,
   type ParsedTag,
 } from '../../application/directory/tags';
@@ -149,7 +151,7 @@ export const createCandidate = mutation({
       throw invalidReferenceInput('A new candidate needs a name and a birth year');
     }
     const fullName = validateFullName(args.fullName);
-    const birthYear = yearOrThrow(args.birthYear);
+    const birthYear = birthYearOrThrow(args.birthYear);
     const inserted = await insertContact(ctx, {
       displayName: fullName,
       birthYear,
@@ -194,7 +196,7 @@ export const updateCandidate = mutation({
     const roles = await candidateRoleRows(ctx, contact._id);
     if (roles.length === 0) throw referenceRowNotFound('Not a candidate');
     const fullName = args.fullName === undefined ? undefined : validateFullName(args.fullName);
-    const birthYear = args.birthYear === undefined ? undefined : yearOrThrow(args.birthYear);
+    const birthYear = args.birthYear === undefined ? undefined : birthYearOrThrow(args.birthYear);
     const tags = args.batchYears === undefined ? undefined : batchTagsOf(args.batchYears);
     const updated = await applyContactUpdate(
       ctx,
@@ -242,16 +244,24 @@ function compareCandidates(left: Doc<'contacts'>, right: Doc<'contacts'>): numbe
   return byName !== 0 ? byName : left.memberId.localeCompare(right.memberId);
 }
 
-function parseBatchTag(year: number): ParsedTag {
-  return parseTagOrThrow(batchTag(yearOrThrow(year)));
-}
-
-/** A batch year for one call: `INVALID_INPUT` for a non-integer or an out-of-range year. */
-function yearOrThrow(year: number): number {
-  if (!Number.isInteger(year) || year < MIN_BIRTH_YEAR || year > MAX_BIRTH_YEAR) {
+/** A batch year for one call: `INVALID_INPUT` outside the registry's batch range. */
+function batchYearOrThrow(year: number): number {
+  if (!Number.isInteger(year) || year < MIN_BATCH_YEAR || year > MAX_BATCH_YEAR) {
     throw invalidReferenceInput('Invalid batch year');
   }
   return year;
+}
+
+/** A birth year for one call: `INVALID_INPUT` outside the birth-year range. */
+function birthYearOrThrow(year: number): number {
+  if (!Number.isInteger(year) || year < MIN_BIRTH_YEAR || year > MAX_BIRTH_YEAR) {
+    throw invalidReferenceInput('Invalid birth year');
+  }
+  return year;
+}
+
+function parseBatchTag(year: number): ParsedTag {
+  return parseTagOrThrow(batchTag(batchYearOrThrow(year)));
 }
 
 /** Batch values to store. An empty list yields no tags; an invalid year is `INVALID_INPUT`. */
