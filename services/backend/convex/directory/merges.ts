@@ -3,6 +3,8 @@
  *
  * A merge moves every identity record from a retired contact to a survivor inside one
  * transaction and stores the moved row ids, so unmerge can reverse exactly those rows.
+ * Tags move with the other identity rows, but duplicate active tags collapse and a move
+ * writes no tag audit entry.
  * A contact is never deleted; the retired member ID stays in the directory for ever.
  *
  * Every function requires `directory:manage`. Merge stays web-only (PRD D23).
@@ -45,7 +47,7 @@ interface ContactRecords {
   history: Doc<'contactRotationHistory'>[];
   jcForms: Doc<'reviewForms'>[];
   buddyForms: Doc<'reviewForms'>[];
-  candidates: Doc<'programmeCandidates'>[];
+  tags: Doc<'contactTags'>[];
   roles: Doc<'contactRoles'>[];
 }
 
@@ -71,9 +73,9 @@ async function loadRecords(ctx: MutationCtx, contactId: Id<'contacts'>): Promise
       .query('reviewForms')
       .withIndex('by_buddy_contact', (q) => q.eq('buddyContactId', contactId))
       .take(RECORD_READ_LIMIT),
-    candidates: await ctx.db
-      .query('programmeCandidates')
-      .withIndex('by_contact', (q) => q.eq('contactId', contactId))
+    tags: await ctx.db
+      .query('contactTags')
+      .withIndex('by_contact_active', (q) => q.eq('contactId', contactId))
       .take(RECORD_READ_LIMIT),
     roles: await ctx.db
       .query('contactRoles')
@@ -89,7 +91,7 @@ function recordCount(records: ContactRecords): number {
     records.history.length +
     records.jcForms.length +
     records.buddyForms.length +
-    records.candidates.length +
+    records.tags.length +
     records.roles.length
   );
 }
@@ -179,7 +181,6 @@ async function assertMergeCompatible(
   survivorRecords: ContactRecords
 ): Promise<void> {
   assertDifferentAccounts(source, survivor);
-  assertOneActiveCandidate(sourceRecords, survivorRecords);
   await assertNoSharedRotation(ctx, sourceRecords, survivorRecords);
   assertNoOppositeFormRoles(sourceRecords, survivorRecords);
 }
@@ -217,6 +218,33 @@ function partitionSourceRoles(
   return { movedRoleIds, droppedRoleIds };
 }
 
+/**
+ * Split the source tag rows into the rows that move and the rows the survivor already holds
+ * active. A dropped row stays on the retired source, so a tag never has two active rows after
+ * a merge. The dropped ids are recorded in the lineage, and unmerge needs no restore for them.
+ */
+function partitionSourceTags(
+  sourceTags: Doc<'contactTags'>[],
+  survivorTags: Doc<'contactTags'>[]
+): { movedTagIds: Id<'contactTags'>[]; droppedTagIds: Id<'contactTags'>[] } {
+  const open = new Set(
+    survivorTags
+      .filter((row) => row.endedAt === undefined)
+      .map((row) => `${row.namespace}:${row.value}`)
+  );
+  const movedTagIds: Id<'contactTags'>[] = [];
+  const droppedTagIds: Id<'contactTags'>[] = [];
+  for (const row of sourceTags) {
+    if (row.endedAt === undefined && open.has(`${row.namespace}:${row.value}`)) {
+      droppedTagIds.push(row._id);
+      continue;
+    }
+    movedTagIds.push(row._id);
+    if (row.endedAt === undefined) open.add(`${row.namespace}:${row.value}`);
+  }
+  return { movedTagIds, droppedTagIds };
+}
+
 /** The account link moves only when the survivor has none. */
 function movedRecords(
   source: Doc<'contacts'>,
@@ -228,15 +256,21 @@ function movedRecords(
     sourceRecords.roles,
     survivorRecords.roles
   );
+  const { movedTagIds, droppedTagIds } = partitionSourceTags(
+    sourceRecords.tags,
+    survivorRecords.tags
+  );
   return {
     applicationIds: sourceRecords.applications.map((row) => row._id),
     participantIds: sourceRecords.participants.map((row) => row._id),
     historyIds: sourceRecords.history.map((row) => row._id),
     jcFormIds: sourceRecords.jcForms.map((row) => row._id),
     buddyFormIds: sourceRecords.buddyForms.map((row) => row._id),
-    candidateRowIds: sourceRecords.candidates.map((row) => row._id),
+    candidateRowIds: [],
     roleIds: movedRoleIds,
     droppedRoleIds,
+    tagIds: movedTagIds,
+    droppedTagIds,
     userId:
       source.userId !== undefined && survivor.userId === undefined ? source.userId : undefined,
   };
@@ -245,16 +279,6 @@ function movedRecords(
 function assertDifferentAccounts(source: Doc<'contacts'>, survivor: Doc<'contacts'>): void {
   if (source.userId && survivor.userId && source.userId !== survivor.userId) {
     throw referenceConflict('Both contacts have different accounts');
-  }
-}
-
-function assertOneActiveCandidate(
-  sourceRecords: ContactRecords,
-  survivorRecords: ContactRecords
-): void {
-  const hasCandidate = (records: ContactRecords) => records.candidates.some((row) => !row.deleted);
-  if (hasCandidate(sourceRecords) && hasCandidate(survivorRecords)) {
-    throw referenceConflict('Both contacts are programme candidates');
   }
 }
 
@@ -308,11 +332,11 @@ async function moveSourceRecords(
   for (const row of records.buddyForms) {
     await ctx.db.patch('reviewForms', row._id, { buddyContactId: survivorId });
   }
-  for (const row of records.candidates) {
-    await ctx.db.patch('programmeCandidates', row._id, { contactId: survivorId });
-  }
   for (const id of moved.roleIds) {
     await ctx.db.patch('contactRoles', id, { contactId: survivorId });
+  }
+  for (const id of moved.tagIds ?? []) {
+    await ctx.db.patch('contactTags', id, { contactId: survivorId });
   }
 }
 
@@ -488,6 +512,12 @@ async function restoreMovedRecords(
     const row = await ctx.db.get('contactRoles', id);
     if (row?.contactId === survivorId) {
       await ctx.db.patch('contactRoles', id, { contactId: sourceId });
+    }
+  }
+  for (const id of moved.tagIds ?? []) {
+    const row = await ctx.db.get('contactTags', id);
+    if (row?.contactId === survivorId) {
+      await ctx.db.patch('contactTags', id, { contactId: sourceId });
     }
   }
 }

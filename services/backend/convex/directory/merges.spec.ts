@@ -15,6 +15,9 @@ afterEach(async () => {
     for (const row of await ctx.db.query('contactMerges').collect()) {
       await ctx.db.delete('contactMerges', row._id);
     }
+    for (const row of await ctx.db.query('contactTags').collect()) {
+      await ctx.db.delete('contactTags', row._id);
+    }
     for (const row of await ctx.db.query('contactAuditEntries').collect()) {
       await ctx.db.delete('contactAuditEntries', row._id);
     }
@@ -133,7 +136,7 @@ describe('contact merge and unmerge', () => {
     const candidate = await t.run((ctx) =>
       ctx.db.get('programmeCandidates', sourceRig.candidateId)
     );
-    expect(candidate?.contactId).toBe(survivor.contactId);
+    expect(candidate?.contactId).toBe(sourceRig.sourceContactId);
 
     const survivorRoles = await t.run((ctx) =>
       ctx.db
@@ -799,6 +802,131 @@ describe('contact merge and unmerge', () => {
     });
     expect(secondRecord?.applications.map((row) => row.applicationId)).toEqual([applicationId]);
     expect(secondRecord?.status).toBe('active');
+  });
+
+  describe('tag movement', () => {
+    async function taggedContact(sessionId: SessionId, year: string) {
+      const created = await t.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: `Tagged ${year}`,
+      });
+      await t.mutation(api.directory.tags.addContactTag, {
+        sessionId,
+        contact: created.memberId,
+        tag: `jcep_batch:${year}`,
+      });
+      return created;
+    }
+
+    async function tagsOf(memberId: string): Promise<string[]> {
+      const record = await t.query(api.directory.contacts.getContactRecord, {
+        sessionId: (await admin()).sessionId,
+        contact: memberId,
+      });
+      return record?.tags.map((row) => `${row.namespace}:${row.value}`) ?? [];
+    }
+
+    test('moves tagged contacts and returns each original tag on unmerge', async () => {
+      const { sessionId } = await admin();
+      const source = await taggedContact(sessionId, '2027');
+      const survivor = await taggedContact(sessionId, '2028');
+      const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: source.memberId,
+        survivor: survivor.memberId,
+      });
+      expect(await tagsOf(survivor.memberId)).toEqual(['jcep_batch:2027', 'jcep_batch:2028']);
+
+      await t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId });
+      expect(await tagsOf(source.memberId)).toEqual(['jcep_batch:2027']);
+      expect(await tagsOf(survivor.memberId)).toEqual(['jcep_batch:2028']);
+    });
+
+    test('collapses a duplicate active tag and records the dropped row', async () => {
+      const { sessionId } = await admin();
+      const source = await taggedContact(sessionId, '2027');
+      const survivor = await taggedContact(sessionId, '2027');
+      const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: source.memberId,
+        survivor: survivor.memberId,
+      });
+      expect(await tagsOf(survivor.memberId)).toEqual(['jcep_batch:2027']);
+      expect(await tagsOf(source.memberId)).toEqual(['jcep_batch:2027']);
+      const merge = await t.run((ctx) => ctx.db.get('contactMerges', mergeId));
+      expect(merge?.moved.droppedTagIds).toHaveLength(1);
+      expect(merge?.moved.tagIds).toHaveLength(0);
+    });
+
+    test('allows two contacts with an open candidate role to merge', async () => {
+      const { sessionId } = await admin();
+      const source = await t.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: 'Candidate One',
+      });
+      const survivor = await t.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: 'Candidate Two',
+      });
+      await t.run(async (ctx) => {
+        for (const contactId of [source.contactId, survivor.contactId]) {
+          await ctx.db.insert('contactRoles', {
+            contactId,
+            role: 'candidate',
+            startedAt: 1,
+            source: 'candidate',
+          });
+        }
+      });
+      const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: source.memberId,
+        survivor: survivor.memberId,
+      });
+      const record = await t.query(api.directory.contacts.getContactRecord, {
+        sessionId,
+        contact: survivor.memberId,
+      });
+      expect(
+        record?.roles.filter((row) => row.role === 'candidate' && row.endedAt === null)
+      ).toHaveLength(1);
+      await t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId });
+    });
+
+    test('moves an ended tag row and returns it on unmerge', async () => {
+      const { sessionId } = await admin();
+      const source = await taggedContact(sessionId, '2027');
+      const survivor = await t.mutation(api.directory.contacts.createContact, {
+        sessionId,
+        displayName: 'Ended Tag Survivor',
+      });
+      await t.mutation(api.directory.tags.removeContactTag, {
+        sessionId,
+        contact: source.memberId,
+        tag: 'jcep_batch:2027',
+      });
+      const { mergeId } = await t.mutation(api.directory.merges.mergeContacts, {
+        sessionId,
+        source: source.memberId,
+        survivor: survivor.memberId,
+      });
+      const afterMerge = await t.run(async (ctx) =>
+        ctx.db
+          .query('contactTags')
+          .withIndex('by_contact_active', (q) => q.eq('contactId', survivor.contactId))
+          .collect()
+      );
+      expect(afterMerge).toHaveLength(1);
+      expect(afterMerge[0]?.endedAt).toBeTypeOf('number');
+      await t.mutation(api.directory.merges.unmergeContacts, { sessionId, mergeId });
+      const afterUnmerge = await t.run(async (ctx) =>
+        ctx.db
+          .query('contactTags')
+          .withIndex('by_contact_active', (q) => q.eq('contactId', source.contactId))
+          .collect()
+      );
+      expect(afterUnmerge).toHaveLength(1);
+    });
   });
 });
 
