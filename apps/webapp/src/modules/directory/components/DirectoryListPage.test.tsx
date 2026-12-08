@@ -173,7 +173,7 @@ describe('DirectoryListPage', () => {
   it('sends the stage, review status, and account filters', async () => {
     fake.page = page([row(12)]);
     render(<DirectoryListPage />);
-    const moreFilters = screen.getAllByText('More filters').at(-1)?.closest('button');
+    const moreFilters = screen.getByText('More filters').closest('button');
     expect(moreFilters).not.toBeNull();
     await userEvent.click(moreFilters as HTMLElement);
     const dialog = await screen.findByRole('dialog');
@@ -184,6 +184,7 @@ describe('DirectoryListPage', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Submitted' }));
     await userEvent.click(selects[6]);
     await userEvent.click(await screen.findByRole('option', { name: 'Linked' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
     await waitFor(() => {
       const filters = fake.queries.map(
         (args) => (args as { filters: Record<string, unknown> }).filters
@@ -192,6 +193,48 @@ describe('DirectoryListPage', () => {
       expect(filters.some((item) => item.reviewStatus === 'submitted')).toBe(true);
       expect(filters.some((item) => item.hasAccount === true)).toBe(true);
     });
+  });
+
+  it('renders one advanced filter entry point inside the toolbar card', () => {
+    fake.page = page([row(12)]);
+    const { container } = render(<DirectoryListPage />);
+    const input = screen.getByPlaceholderText('Search name, member ID, phone or email');
+    const card = input.closest('[data-slot="card"]') as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(
+      within(card).getAllByPlaceholderText('Search name, member ID, phone or email')
+    ).toHaveLength(1);
+    expect(card.contains(document.getElementById('batch-filter'))).toBe(true);
+    expect(card.contains(screen.getByText('More filters'))).toBe(true);
+    expect(screen.queryAllByText('More filters')).toHaveLength(1);
+    expect(container.querySelectorAll('#batch-filter')).toHaveLength(1);
+    expect(container.querySelector('.hidden.lg\\:block')).toBeNull();
+  });
+
+  it('shows the chips row with Clear all and resets every filter', async () => {
+    fake.page = page([row(12)]);
+    render(<DirectoryListPage />);
+    const input = screen.getByPlaceholderText('Search name, member ID, phone or email');
+    fireEvent.change(input, { target: { value: 'Jane' } });
+
+    await userEvent.click(screen.getByText('More filters').closest('button') as HTMLElement);
+    const dialog = await screen.findByRole('dialog');
+    const selects = within(dialog).getAllByRole('combobox');
+    await userEvent.click(selects[2]);
+    await userEvent.click(await screen.findByRole('option', { name: 'Candidate' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
+    const chip = await screen.findByText('Role: Candidate');
+
+    await userEvent.click(document.getElementById('batch-filter') as HTMLElement);
+    await userEvent.click(await screen.findByRole('checkbox', { name: '2028' }));
+    await userEvent.keyboard('{Escape}');
+    expect(document.getElementById('batch-filter')).toHaveTextContent('2028');
+
+    const chipsRow = chip.closest('div') as HTMLElement;
+    await userEvent.click(within(chipsRow).getByRole('button', { name: 'Clear all' }));
+    expect(screen.queryByText('Role: Candidate')).toBeNull();
+    expect(document.getElementById('batch-filter')).toHaveTextContent('All');
+    expect(input).toHaveValue('');
   });
 
   it('confirms an archive before calling the mutation', async () => {

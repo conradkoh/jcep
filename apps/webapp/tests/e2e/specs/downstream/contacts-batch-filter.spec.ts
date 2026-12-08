@@ -96,4 +96,60 @@ test.describe('contact batch filter', { tag: TAG_DOWNSTREAM }, () => {
       expect(overflow).toBeLessThanOrEqual(0);
     });
   }
+
+  test('uses one filter entry point inside the toolbar at every width', async ({
+    systemAdminPage: page,
+  }) => {
+    test.setTimeout(90_000);
+    for (const width of VIEWPORT_WIDTHS) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/app/contacts');
+
+      const search = page.getByPlaceholder('Search name, member ID, phone or email');
+      await expect(search).toBeVisible();
+      const card = page.locator('[data-slot="card"]').filter({ has: search });
+      await expect(card).toHaveCount(1);
+
+      const filterEntry = page.getByRole('button', { name: /^(More filters|Filters)$/ });
+      await expect(filterEntry).toHaveCount(1);
+      await expect(card.getByRole('button', { name: /^(More filters|Filters)$/ })).toHaveCount(1);
+
+      const create = card.getByRole('button', { name: 'Create Contact' });
+      const searchBox = (await search.boundingBox()) as { y: number };
+      const createBox = (await create.boundingBox()) as { y: number };
+      if (width === 390) {
+        expect(createBox.y).toBeGreaterThan(searchBox.y + 16);
+      } else {
+        expect(Math.abs(createBox.y - searchBox.y)).toBeLessThanOrEqual(1);
+      }
+
+      const cardBox = (await card.boundingBox()) as { height: number };
+      const maxHeight = width === 390 ? 152 : width === 768 ? 108 : 64;
+      expect(cardBox.height).toBeLessThanOrEqual(maxHeight);
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      );
+      expect(overflow).toBeLessThanOrEqual(0);
+    }
+  });
+
+  test('shows the chips row with Clear all and resets the filter', async ({
+    systemAdminPage: page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/app/contacts');
+
+    await page.getByRole('button', { name: /^(More filters|Filters)$/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Role' }).click();
+    await page.getByRole('option', { name: 'Candidate' }).click();
+    await dialog.getByRole('button', { name: 'Apply' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    const chip = page.getByText('Role: Candidate');
+    await expect(chip).toBeVisible();
+    await page.getByRole('button', { name: 'Clear all' }).click();
+    await expect(chip).toHaveCount(0);
+  });
 });
