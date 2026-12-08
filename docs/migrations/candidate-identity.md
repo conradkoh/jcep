@@ -9,11 +9,12 @@ This runbook converts the frozen candidate snapshot into server-issued ids and e
 - One open membership row is created per active candidate, from the legacy birth-year rule.
 - `programmeCandidateBatches` becomes a catalogue of batch years; the legacy projection rows are removed.
 - The candidate contract loses its client-supplied id and gains `memberId`, `batchYears` and `endedBatches`.
+- Every migrated contact gains an open `candidate` role and one `jcep_batch` tag per membership. An active membership becomes an active tag; an ended membership becomes a removed tag with the same start and end times. The tag steps write no audit entry, and a rerun writes nothing.
 
 ## Order
 
 1. Merge to `master`. The deploy pushes the Phase A schema and then runs `pnpm migrate`.
-2. `pnpm migrate` runs `migrations:runAll`, which includes the five identity steps.
+2. `pnpm migrate` runs `migrations:runAll`, which includes the identity steps, the contact backfills, and the two tag steps appended after `backfillDuplicateSuggestions`.
 3. The migrate job waits until every step is done. Read `docs/migrations/deploy-migrations.md` for the wait and failure rules.
 
 ## Commands
@@ -32,7 +33,7 @@ The dry run runs one batch and then rolls it back. It prints `Error: Dry run att
 
 ## Migration window
 
-Until the membership step finishes, `listCandidateBatches` returns nothing and batch filters return nothing. The batch reads follow membership rows. The window closes when the deploy job finishes, or earlier when the last batch of the membership step commits.
+Until the tag step finishes, the batch values list is empty and the quick filter stays hidden. Batch reads follow `contactTags`. The window closes when the deploy job finishes, or earlier when the last batch of the tag step commits.
 
 ## Idempotency proof
 
@@ -48,4 +49,6 @@ Phase A keeps `birthYear` and `activeCount` as optional legacy fields on `progra
 
 ## Rollback
 
-There is no rollback. The change is additive: it adds a counter, contacts, memberships and catalogue rows without deleting candidate records. Do not delete membership rows to reverse the migration.
+There is no rollback for the identity steps. They are additive: they add a counter, contacts, memberships and catalogue rows without deleting candidate records. Do not delete membership rows to reverse the migration.
+
+The four legacy candidate tables are frozen after the contact-tag release. Product code no longer writes them. Read [candidate-tags.md](candidate-tags.md) for the one-release rollback window, the replay step and the separate approval needed to delete those tables.
