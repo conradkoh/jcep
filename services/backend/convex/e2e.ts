@@ -260,12 +260,6 @@ function isMergedContact(contact: Doc<'contacts'>): boolean {
   return contact.status === 'merged' || contact.mergedIntoContactId !== undefined;
 }
 
-/** True when the contact exists and belongs to the real set. */
-async function isRealContact(ctx: MutationCtx, contactId: Id<'contacts'>): Promise<boolean> {
-  const contact = await ctx.db.get('contacts', contactId);
-  return contact !== null && !isE2eContactRow(contact);
-}
-
 /** The other side of a merge row, from the point of view of one contact. */
 function otherMergeContactId(
   merge: Doc<'contactMerges'>,
@@ -275,20 +269,64 @@ function otherMergeContactId(
 }
 
 /**
- * The rows that stop a contact delete. A linked account, a merged contact and a merge with a
- * real other side are real-world relationships the purge must not break.
+ * True when a contact still exists after this run.
+ *
+ * A real row always survives. An e2e row survives when a block rule keeps it or a retained
+ * form needs it. A cycle of dependencies with no independent block is purgeable, so the
+ * visited set returns false on a revisit.
  */
+async function contactWillSurvive(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  seen: ReadonlySet<string>
+): Promise<boolean> {
+  const contact = await ctx.db.get('contacts', contactId);
+  if (contact === null) return false;
+  if (!isE2eContactRow(contact)) return true;
+  if (seen.has(contactId)) return false;
+  return await keptByRule(ctx, contact, new Set(seen).add(contactId));
+}
+
+/** True when a block rule or a retained form keeps an e2e contact. */
+async function keptByRule(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>,
+  seen: ReadonlySet<string>
+): Promise<boolean> {
+  return (
+    (await contactBlockReason(ctx, contact, seen)) !== null ||
+    (await hasRetainedForm(ctx, contact, seen))
+  );
+}
+
+/**
+ * The rows that stop a contact delete. A linked account, a merged contact and a merge with a
+ * contact that survives this run are real-world relationships the purge must not break.
+ */
+async function contactBlockReason(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>,
+  seen: ReadonlySet<string>
+): Promise<ContactBlockReason | null> {
+  if (contact.userId !== undefined) return 'linked_user';
+  if (isMergedContact(contact)) return 'merged';
+  return (await hasSurvivingMergePartner(ctx, contact._id, seen)) ? 'mixed_merge' : null;
+}
+
+/** Apply the contact block rules with a fresh visited set. */
 async function blockReason(
   ctx: MutationCtx,
   contact: Doc<'contacts'>
 ): Promise<ContactBlockReason | null> {
-  if (contact.userId !== undefined) return 'linked_user';
-  if (isMergedContact(contact)) return 'merged';
-  return (await hasRealMergePartner(ctx, contact._id)) ? 'mixed_merge' : null;
+  return await contactBlockReason(ctx, contact, new Set());
 }
 
-/** True when a merge row pairs this contact with a real contact. A missing partner is e2e. */
-async function hasRealMergePartner(ctx: MutationCtx, contactId: Id<'contacts'>): Promise<boolean> {
+/** True when a merge row pairs this contact with a contact that survives this run. */
+async function hasSurvivingMergePartner(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  seen: ReadonlySet<string>
+): Promise<boolean> {
   const asSource = await ctx.db
     .query('contactMerges')
     .withIndex('by_source', (q) => q.eq('sourceContactId', contactId))
@@ -298,7 +336,7 @@ async function hasRealMergePartner(ctx: MutationCtx, contactId: Id<'contacts'>):
     .withIndex('by_survivor', (q) => q.eq('survivorContactId', contactId))
     .take(MERGE_ROWS_LIMIT);
   for (const merge of [...asSource, ...asSurvivor]) {
-    if (await isRealContact(ctx, otherMergeContactId(merge, contactId))) return true;
+    if (await contactWillSurvive(ctx, otherMergeContactId(merge, contactId), seen)) return true;
   }
   return false;
 }
@@ -414,24 +452,11 @@ async function deleteContactCandidates(
 }
 
 /**
- * True when the contact phase will delete this contact: it is e2e and has no block reason.
- *
- * A merge row has two contacts, so a naive drain from both sides counts the same row twice in
- * a dry run. This check gives each merge row exactly one owner and keeps the dry-run count
- * equal to the real delete count.
- */
-async function isPurgeableContact(ctx: MutationCtx, contactId: Id<'contacts'>): Promise<boolean> {
-  const contact = await ctx.db.get('contacts', contactId);
-  if (contact === null || !isE2eContactRow(contact)) return false;
-  return (await blockReason(ctx, contact)) === null;
-}
-
-/**
  * Delete the merge rows a contact owns.
  *
- * The source owns a merge row while its source contact is purgeable. The survivor side owns
- * only a row whose source is gone or blocked: a block keeps the source, so the survivor must
- * not leave a row pointing at a deleted survivor.
+ * A merge row is deleted only when both endpoints are deleted by this run. The source page
+ * owns a row whose survivor is missing or purgeable. The survivor page owns only a row whose
+ * source is already gone, so a row that links two purgeable contacts is counted once.
  */
 async function deleteContactMerges(
   ctx: MutationCtx,
@@ -439,22 +464,45 @@ async function deleteContactMerges(
   dryRun: boolean,
   counts: PurgeCounts
 ): Promise<void> {
-  const asSource = await ctx.db
+  counts.contactMerges += await deleteSourceMergeRows(ctx, contactId, dryRun);
+  counts.contactMerges += await deleteSurvivorMergeRows(ctx, contactId, dryRun);
+}
+
+/** Delete the rows where this contact is the source and the survivor is also purged. */
+async function deleteSourceMergeRows(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  dryRun: boolean
+): Promise<number> {
+  const merges = await ctx.db
     .query('contactMerges')
     .withIndex('by_source', (q) => q.eq('sourceContactId', contactId))
     .take(MERGE_ROWS_LIMIT);
-  for (const merge of asSource) {
-    counts.contactMerges += await deleteOrCount(ctx, 'contactMerges', merge._id, dryRun);
+  let deleted = 0;
+  for (const merge of merges) {
+    if (await contactWillSurvive(ctx, merge.survivorContactId, new Set())) continue;
+    deleted += await deleteOrCount(ctx, 'contactMerges', merge._id, dryRun);
   }
+  return deleted;
+}
 
-  const asSurvivor = await ctx.db
+/** Delete the rows where this contact is the survivor and the source is already gone. */
+async function deleteSurvivorMergeRows(
+  ctx: MutationCtx,
+  contactId: Id<'contacts'>,
+  dryRun: boolean
+): Promise<number> {
+  const merges = await ctx.db
     .query('contactMerges')
     .withIndex('by_survivor', (q) => q.eq('survivorContactId', contactId))
     .take(MERGE_ROWS_LIMIT);
-  for (const merge of asSurvivor) {
-    if (await isPurgeableContact(ctx, merge.sourceContactId)) continue;
-    counts.contactMerges += await deleteOrCount(ctx, 'contactMerges', merge._id, dryRun);
+  let deleted = 0;
+  for (const merge of merges) {
+    const source = await ctx.db.get('contacts', merge.sourceContactId);
+    if (source !== null) continue;
+    deleted += await deleteOrCount(ctx, 'contactMerges', merge._id, dryRun);
   }
+  return deleted;
 }
 
 type FormAction = 'delete' | 'block' | 'skip';
@@ -522,6 +570,68 @@ async function deleteContactForms(
 }
 
 /**
+ * True when a form on either edge stays after this run, so its contact must stay too.
+ *
+ * A real link blocks the form. A buddy-edge form belongs to its Junior Commander until that
+ * contact is gone; while the owner survives, the buddy contact keeps the pair readable. A
+ * contact that stays because of this rule is not reported as a block: the form carries the
+ * reason.
+ */
+async function hasRetainedForm(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>,
+  seen: ReadonlySet<string>
+): Promise<boolean> {
+  return (
+    (await hasJcEdgeFormThatStays(ctx, contact)) ||
+    (await hasBuddyEdgeFormThatStays(ctx, contact, seen))
+  );
+}
+
+/** True when a form on the Junior Commander edge is blocked by a real link. */
+async function hasJcEdgeFormThatStays(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>
+): Promise<boolean> {
+  const forms = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_jc_contact', (q) => q.eq('juniorCommanderContactId', contact._id))
+    .take(CONTACT_FORM_ROWS_LIMIT);
+  for (const form of forms) {
+    if ((await blockOrDelete(ctx, form)) !== 'delete') return true;
+  }
+  return false;
+}
+
+/** True when a buddy-edge form belongs to a Junior Commander that survives this run. */
+async function hasBuddyEdgeFormThatStays(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>,
+  seen: ReadonlySet<string>
+): Promise<boolean> {
+  const forms = await ctx.db
+    .query('reviewForms')
+    .withIndex('by_buddy_contact', (q) => q.eq('buddyContactId', contact._id))
+    .take(CONTACT_FORM_ROWS_LIMIT);
+  for (const form of forms) {
+    if (await buddyEdgeFormStays(ctx, form, seen)) return true;
+  }
+  return false;
+}
+
+/** True when one buddy-edge form stays: a real block, or a Junior Commander that survives. */
+async function buddyEdgeFormStays(
+  ctx: MutationCtx,
+  form: Doc<'reviewForms'>,
+  seen: ReadonlySet<string>
+): Promise<boolean> {
+  const action = await buddyFormAction(ctx, form);
+  if (action === 'block') return true;
+  if (action !== 'skip' || form.juniorCommanderContactId === undefined) return false;
+  return await contactWillSurvive(ctx, form.juniorCommanderContactId, seen);
+}
+
+/**
  * Delete one e2e contact and every row that points at it, in dependency order.
  *
  * Every dependent row has exactly one owning contact phase, so a dry-run count equals the
@@ -569,6 +679,9 @@ export const purgeContactPage = internalMutation({
         blocked.push({ table: 'contacts', id: contact._id, label: contact.memberId, reason });
         continue;
       }
+      // A form that stays keeps its contact and the contact's dependents, so the pair and
+      // the form link stay readable. The form sweep reports the blocked form.
+      if (await hasRetainedForm(ctx, contact, new Set())) continue;
       await deleteContactCascade(ctx, contact, args.dryRun, counts, blocked);
     }
     return { isDone: page.isDone, continueCursor: page.continueCursor, counts, blocked };

@@ -114,7 +114,10 @@ the first test and after the last test.
 - Playwright cannot run teardown after SIGTERM or SIGKILL, so the pre-run purge is the
   clean-slate guarantee.
 - The lifecycle fails with one line per blocked row. A blocked row is a real relationship:
-  a linked account, a merged contact, a mixed merge, or a form linked to a real contact.
+  a linked account, a merged contact, a mixed merge, or a form linked to a real contact. A
+  form that stays keeps its contact and the contact's dependents, so the pair stays readable.
+- A merge row is deleted only when both endpoints are deleted by the run. A row whose other
+  endpoint survives is kept, so unmerge keeps its lineage.
 - A lock file `jcep-e2e-purge.lock` in the OS temp directory stops two local runs from
   interleaving. A lock older than two hours is stale and replaced. The lock does not cover
   a second machine.

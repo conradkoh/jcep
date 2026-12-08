@@ -647,3 +647,87 @@ test('purgeE2eData keeps a form created before the form epoch', async () => {
   await requireRow(db, 'reviewForms', oldFormId);
   await expect(db.run((ctx) => ctx.db.get('reviewForms', newFormId))).resolves.toBeNull();
 });
+
+test('purgeE2eData keeps an e2e buddy contact whose form links a real Junior Commander', async () => {
+  vi.stubEnv('E2E_SEEDING_ENABLED', 'true');
+  const db = freshDb();
+  const user = await seedUser(db);
+  const realJcId = await seedContact(db, {
+    memberId: 'M00013',
+    displayName: 'Anne Tay',
+    createdAt: BEFORE_EPOCH,
+  });
+  const buddyId = await seedContact(db, {
+    memberId: 'M10001',
+    displayName: 'E2E Buddy',
+    createdAt: AFTER_EPOCH,
+  });
+  const formId = await seedForm(db, {
+    createdBy: user,
+    juniorCommanderName: 'Anne Tay',
+    juniorCommanderContactId: realJcId,
+    buddyName: 'E2E Buddy',
+    buddyContactId: buddyId,
+  });
+
+  const inventory = await db.action(api.e2e.purgeE2eData, {});
+  const result = await db.action(api.e2e.purgeE2eData, { dryRun: false });
+
+  expect(inventory.counts).toEqual(result.counts);
+  expect(result.counts).toEqual(countsOf({}));
+  expect(result.blocked).toEqual([
+    expect.objectContaining({
+      table: 'reviewForms',
+      id: formId,
+      reason: 'linked_real_contact',
+    }),
+  ]);
+  await requireRow(db, 'contacts', buddyId);
+  await requireRow(db, 'contacts', realJcId);
+  await requireRow(db, 'reviewForms', formId);
+});
+
+test('purgeE2eData keeps a merge row while its blocked source survives', async () => {
+  vi.stubEnv('E2E_SEEDING_ENABLED', 'true');
+  const db = freshDb();
+  const user = await seedUser(db);
+  const survivorId = await seedContact(db, {
+    memberId: 'M10002',
+    displayName: 'E2E Survivor',
+    createdAt: AFTER_EPOCH,
+  });
+  const sourceId = await seedContact(db, {
+    memberId: 'M10001',
+    displayName: 'E2E Source',
+    createdAt: AFTER_EPOCH,
+    status: 'merged',
+    mergedIntoContactId: survivorId,
+  });
+  await seedMerge(db, {
+    sourceContactId: sourceId,
+    survivorContactId: survivorId,
+    mergedBy: user,
+  });
+
+  const result = await db.action(api.e2e.purgeE2eData, { dryRun: false });
+
+  expect(result.counts).toEqual(countsOf({}));
+  expect(result.blocked).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ table: 'contacts', id: sourceId, reason: 'merged' }),
+      expect.objectContaining({ table: 'contacts', id: survivorId, reason: 'mixed_merge' }),
+    ])
+  );
+  expect(result.blocked).toHaveLength(2);
+  const source = await requireRow(db, 'contacts', sourceId);
+  expect(source?.mergedIntoContactId).toBe(survivorId);
+  await requireRow(db, 'contacts', survivorId);
+
+  const mergeRows = await db.run((ctx) =>
+    ctx.db
+      .query('contactMerges')
+      .withIndex('by_source', (q) => q.eq('sourceContactId', sourceId))
+      .take(10)
+  );
+  expect(mergeRows).toHaveLength(1);
+});
