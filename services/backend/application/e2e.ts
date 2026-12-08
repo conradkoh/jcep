@@ -30,6 +30,15 @@ export const E2E_TAG = `jcep_batch:${E2E_BATCH_YEAR}`;
  */
 export const E2E_DATA_EPOCH_MS = Date.parse('2026-12-06T00:00:00.000Z');
 
+/**
+ * First form that the e2e window may own.
+ *
+ * The known name-only form residue is from 2026-12-03 and 2026-12-04, before the contact
+ * epoch. One day earlier covers the whole 2026-12-03 day in every timezone the suite ran in.
+ * A form created before this instant is real even when its name starts with the prefix.
+ */
+export const E2E_FORM_EPOCH_MS = Date.parse('2026-12-02T00:00:00.000Z');
+
 /** A fresh e2e contact name: `E2E <label> <stamp>`. */
 // Playwright support code imports the helper outside the analyzer's graph.
 // fallow-ignore-next-line unused-export

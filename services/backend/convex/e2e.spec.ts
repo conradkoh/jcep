@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { normalizeName } from '../application/directory/contract';
 import {
   E2E_DATA_EPOCH_MS,
+  E2E_FORM_EPOCH_MS,
   E2E_TAG,
   type PurgeCounts,
   type PurgeE2eResult,
@@ -17,8 +18,11 @@ type TestDb = TestConvex<typeof schema>;
 
 const BEFORE_EPOCH = E2E_DATA_EPOCH_MS - 60_000;
 const AFTER_EPOCH = E2E_DATA_EPOCH_MS + 60_000;
+const BEFORE_FORM_EPOCH = E2E_FORM_EPOCH_MS - 60_000;
+const AFTER_FORM_EPOCH = E2E_FORM_EPOCH_MS + 60_000;
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
@@ -615,4 +619,31 @@ test('purgeE2eData pages across more than one batch', async () => {
   expect(result.batches).toBeGreaterThan(1);
   const remaining = await db.run((ctx) => ctx.db.query('contacts').take(100));
   expect(remaining).toEqual([]);
+});
+
+test('purgeE2eData keeps a form created before the form epoch', async () => {
+  vi.stubEnv('E2E_SEEDING_ENABLED', 'true');
+  const db = freshDb();
+
+  // All inserts happen under the fake clock: a contact row stamped at real time would push
+  // the monotonic `_creationTime` past both form instants.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BEFORE_FORM_EPOCH);
+  const user = await seedUser(db);
+  const oldFormId = await seedForm(db, {
+    createdBy: user,
+    juniorCommanderName: 'E2E Label Old',
+  });
+  vi.setSystemTime(AFTER_FORM_EPOCH);
+  const newFormId = await seedForm(db, {
+    createdBy: user,
+    juniorCommanderName: 'E2E Label New',
+  });
+  vi.useRealTimers();
+
+  const result = await db.action(api.e2e.purgeE2eData, { dryRun: false });
+
+  expect(result.counts).toEqual(countsOf({ reviewForms: 1 }));
+  await requireRow(db, 'reviewForms', oldFormId);
+  await expect(db.run((ctx) => ctx.db.get('reviewForms', newFormId))).resolves.toBeNull();
 });

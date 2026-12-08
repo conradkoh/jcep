@@ -28,6 +28,7 @@ import {
   addPurgeCounts,
   E2E_BATCH_YEAR,
   E2E_DATA_EPOCH_MS,
+  E2E_FORM_EPOCH_MS,
   E2E_NAME_KEY_PREFIX,
   E2E_NAME_KEY_UPPER,
   E2E_TAG,
@@ -605,26 +606,30 @@ function formHasE2eName(form: Doc<'reviewForms'>): boolean {
   );
 }
 
+/** True when the name and age rules make a form a name-only purge candidate. */
+function isOrphanFormCandidate(form: Doc<'reviewForms'>): boolean {
+  return form._creationTime >= E2E_FORM_EPOCH_MS && formHasE2eName(form);
+}
+
 /** What the orphan sweep does with one form: skip a real or linked form, or delete it. */
 async function orphanFormAction(
   ctx: MutationCtx,
   form: Doc<'reviewForms'>
 ): Promise<'skip' | 'block' | 'delete'> {
-  if (!formHasE2eName(form)) return 'skip';
+  if (!isOrphanFormCandidate(form)) return 'skip';
   const linked = await linkedContacts(ctx, form);
-  if (linked.some((contact) => !isE2eContactRow(contact))) return 'block';
-  return linked.length > 0 ? 'skip' : 'delete';
+  if (linked.length === 0) return 'delete';
+  return linked.every((contact) => isE2eContactRow(contact)) ? 'skip' : 'block';
 }
 
 /**
- * Delete a form that only the name rule can identify: `E2E ` in either name and no contact
- * link at all. A form linked to a real contact is blocked; a form linked to an e2e contact
- * belongs to that contact's cascade, so this sweep skips it. That ownership rule keeps the
- * dry-run count equal to the real delete count.
+ * Delete a form that only the name rule can identify: `E2E ` in either name, created on or
+ * after the form epoch, and no contact link at all. A form linked to a real contact is
+ * blocked; a form linked to an e2e contact belongs to that contact's cascade, so this sweep
+ * skips it. That ownership rule keeps the dry-run count equal to the real delete count.
  *
- * The name rule has no epoch guard: the oldest `E2E Label` residue predates the first e2e
- * contact by three days, and a real form with no contact link and an e2e-prefixed name does
- * not exist. The contact-edge rules still protect every form that points at a real contact.
+ * The epoch check runs before the name rule, so a real form created before
+ * `E2E_FORM_EPOCH_MS` survives even when its name starts with the prefix.
  */
 export const purgeOrphanFormPage = internalMutation({
   args: { cursor: v.union(v.string(), v.null()), dryRun: v.boolean() },

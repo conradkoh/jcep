@@ -122,7 +122,8 @@ the first test and after the last test.
 The purge identifies e2e rows by content:
 
 - Contacts: name key in `[e2e , e2e!)` and `createdAt` on or after `2026-12-06T00:00:00Z`.
-- Forms: `E2E ` in the Junior Commander or buddy name, with no link to a real contact.
+- Forms: `E2E ` in the Junior Commander or buddy name, created on or after
+  `2026-12-02T00:00:00Z`, with no contact link. A form created before that instant survives.
 - Duplicate hints: one side is an e2e contact or no longer exists.
 - Tags: exactly `jcep_batch:2099`, with the audit rows that recorded it.
 
