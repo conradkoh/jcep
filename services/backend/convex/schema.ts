@@ -536,6 +536,24 @@ export default defineSchema({
     .index('by_contact_role', ['contactId', 'role'])
     .index('by_role_contact', ['role', 'contactId']),
 
+  /**
+   * Tags held by a contact: one row per tag and time span.
+   * A row with no `endedAt` is active. At most one active row exists per
+   * (contactId, namespace, value); a removed row stays as history.
+   * A tag is a label: it never changes a role, a stage, a status or a permission.
+   */
+  contactTags: defineTable({
+    contactId: v.id('contacts'),
+    namespace: v.string(),
+    value: v.string(),
+    startedAt: v.number(),
+    startedBy: v.optional(v.id('users')),
+    endedAt: v.optional(v.number()),
+    endedBy: v.optional(v.id('users')),
+  })
+    .index('by_contact_active', ['contactId', 'endedAt', 'namespace', 'value'])
+    .index('by_namespace_value_active', ['namespace', 'value', 'endedAt', 'contactId']),
+
   /** Directional duplicate hints. Each pair stores both directions. */
   contactDuplicateSuggestions: defineTable({
     contactId: v.id('contacts'),
@@ -572,6 +590,10 @@ export default defineSchema({
        * so unmerge needs no restore step for them. Recorded for lineage and audit.
        */
       droppedRoleIds: v.optional(v.array(v.id('contactRoles'))),
+      /** Source tag rows the survivor already held active. They stay on the source. */
+      droppedTagIds: v.optional(v.array(v.id('contactTags'))),
+      /** Source tag rows the merge moved to the survivor. Unmerge returns them. */
+      tagIds: v.optional(v.array(v.id('contactTags'))),
       userId: v.optional(v.id('users')),
     }),
     mergedAt: v.number(),
@@ -601,6 +623,8 @@ export default defineSchema({
       v.literal('end_participant'),
       v.literal('link_review_form'),
       v.literal('candidate_sync'),
+      v.literal('tag_add'),
+      v.literal('tag_remove'),
       v.literal('duplicate_dismiss')
     ),
     actorKind: v.union(v.literal('user'), v.literal('public_application'), v.literal('system')),
@@ -678,6 +702,7 @@ export default defineSchema({
    * `contactId` links the candidate to its contact; identity and name live on the row.
    * Batch assignment lives in `programmeCandidateMemberships`, never in a birth year here.
    * Active rows are ordered by birth year descending, then candidate id descending.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
    */
   programmeCandidates: defineTable({
     candidateId: v.string(),
@@ -691,7 +716,10 @@ export default defineSchema({
     .index('by_active_birth_year', ['deleted', 'birthYear', 'candidateId'])
     .index('by_contact', ['contactId']),
 
-  /** One row per deployment; allocates candidate ids inside the writing transaction. */
+  /**
+   * One row per deployment; allocates candidate ids inside the writing transaction.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
+   */
   programmeCandidateIdCounter: defineTable({
     key: v.literal('candidate'),
     lastIssued: v.number(),
@@ -702,6 +730,7 @@ export default defineSchema({
    * Phase A keeps the two legacy fields optional; a later package narrows them.
    * `birthYear` and `activeCount` are the pre-membership projection. Only the one-time
    * conversion migration reads them.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
    */
   programmeCandidateBatches: defineTable({
     batchYear: v.optional(v.number()),
@@ -716,6 +745,7 @@ export default defineSchema({
   /**
    * One row per candidate and batch year. An open row has no `endedAt`.
    * Membership is explicit, so a birth-year edit never moves a candidate.
+   * FROZEN since the contact-tag release: no product writes; delete in a later change.
    */
   programmeCandidateMemberships: defineTable({
     candidateRowId: v.id('programmeCandidates'),

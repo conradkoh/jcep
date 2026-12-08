@@ -15,6 +15,14 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 import { listContactReviewForms } from './contactForms';
 import { listContactMergeRows, type ContactMergeRow } from './contactMerges';
 import {
+  SCOPE_LIMIT,
+  contactIdScope,
+  intersect,
+  noScope,
+  parseOffset,
+  type ScopePart,
+} from './scope';
+import {
   addRole,
   appendAudit,
   findDuplicateMatches,
@@ -50,7 +58,6 @@ import { paginateReferencePage, requirePageSize } from '../utils/referencePagina
 import { invalidReferenceInput } from '../utils/referenceWrites';
 
 const SEARCH_LIMIT = 50;
-const SCOPE_LIMIT = 1000;
 
 export type DirectoryCtx = Parameters<typeof getAuthUser>[0];
 
@@ -688,33 +695,6 @@ async function lookupBySearchTerm(
     .take(SEARCH_LIMIT);
 }
 
-function intersect(
-  current: Set<Id<'contacts'>> | null,
-  next: Set<Id<'contacts'>>
-): Set<Id<'contacts'>> {
-  return current === null ? next : new Set([...current].filter((id) => next.has(id)));
-}
-
-interface ScopePart {
-  ids: Set<Id<'contacts'>> | null;
-  truncated: boolean;
-}
-
-function noScope(): ScopePart {
-  return { ids: null, truncated: false };
-}
-
-type ContactIdRows = { contactId: Id<'contacts'> }[];
-
-/** Project a bounded set of rows that each carry a `contactId`. */
-async function contactIdScope(rowsPromise: Promise<ContactIdRows>): Promise<ScopePart> {
-  const rows = await rowsPromise;
-  return {
-    ids: new Set(rows.slice(0, SCOPE_LIMIT).map((row) => row.contactId)),
-    truncated: rows.length > SCOPE_LIMIT,
-  };
-}
-
 async function roleScope(ctx: DirectoryCtx, role: ContactRole | undefined): Promise<ScopePart> {
   if (role === undefined) return noScope();
   return await contactIdScope(
@@ -797,12 +777,6 @@ async function loadScope(
     scopeTruncated = scopeTruncated || part.truncated;
   }
   return { scopeSet, scopeTruncated };
-}
-
-function parseOffset(cursor: string | null): number {
-  if (cursor === null || cursor === '') return 0;
-  if (!/^\d+$/.test(cursor)) throw invalidReferenceInput('Invalid page cursor');
-  return Number(cursor);
 }
 
 function compareContacts(a: Doc<'contacts'>, b: Doc<'contacts'>): number {
