@@ -23,8 +23,7 @@ import {
   type AuditActor,
   type DuplicateMatch,
 } from './store';
-import { parseTagOrThrow } from './tags';
-import { readActiveTags, replaceActiveTags } from './tagStore';
+import { parseTagOrThrow, readActiveTags, replaceActiveTags } from './tagStore';
 import {
   BATCH_NAMESPACE,
   batchTag,

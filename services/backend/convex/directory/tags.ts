@@ -10,13 +10,8 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { requireDirectoryUser } from './contacts';
 import { requireContact, requireAssignableContact } from './store';
-import { addTag, removeTag } from './tagStore';
-import {
-  isRegisteredNamespace,
-  parseTag,
-  formatTag,
-  type ParsedTag,
-} from '../../application/directory/tags';
+import { addTag, parseTagOrThrow, removeTag } from './tagStore';
+import { formatTag, isRegisteredNamespace } from '../../application/directory/tags';
 import type { Id } from '../_generated/dataModel';
 import { mutation, query } from '../_generated/server';
 import { invalidReferenceInput } from '../utils/referenceWrites';
@@ -104,12 +99,3 @@ export const removeContactTag = mutation({
     return { contactId: contact._id, memberId: contact.memberId, tag: formatTag(tag), changed };
   },
 });
-
-/** One place that turns the registry's `RangeError` into the typed `INVALID_INPUT`. */
-export function parseTagOrThrow(input: string): ParsedTag {
-  try {
-    return parseTag(input);
-  } catch {
-    throw invalidReferenceInput('Invalid tag');
-  }
-}

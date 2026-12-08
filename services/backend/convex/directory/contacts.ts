@@ -34,8 +34,7 @@ import {
   type AuditChange,
   type DuplicateMatch,
 } from './store';
-import { parseTagOrThrow } from './tags';
-import { readActiveTags, readTagHistory, type TagHistoryRow } from './tagStore';
+import { parseTagOrThrow, readActiveTags, readTagHistory, type TagHistoryRow } from './tagStore';
 import {
   DIRECTORY_MANAGE_PERMISSION,
   ROTATIONS_MANAGE_PERMISSION,

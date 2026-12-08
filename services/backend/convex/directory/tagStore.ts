@@ -11,9 +11,10 @@
  *
  * Two concurrent adds of one tag both read the same active range, so Convex optimistic
  * concurrency retries the loser, which then sees the row. No unique index is needed.
+ * It also owns parseTagOrThrow, the one place that turns a registry RangeError into INVALID_INPUT.
  */
 import { appendAudit, type AuditActor } from './store';
-import { formatTag, type ParsedTag } from '../../application/directory/tags';
+import { formatTag, parseTag, type ParsedTag } from '../../application/directory/tags';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { invalidReferenceInput } from '../utils/referenceWrites';
@@ -21,6 +22,19 @@ import { invalidReferenceInput } from '../utils/referenceWrites';
 export const MAX_ACTIVE_TAGS = 100;
 /** Rows read for one contact's history. A contact holds 100 active rows and bounded history. */
 export const TAG_HISTORY_LIMIT = 200;
+
+/**
+ * One place that turns the registry's `RangeError` into the typed `INVALID_INPUT`.
+ * It lives here, not in the `directory/tags.ts` function module: `contacts.ts` needs it, and a
+ * function module that imports a function module that imports it back is a cycle.
+ */
+export function parseTagOrThrow(input: string): ParsedTag {
+  try {
+    return parseTag(input);
+  } catch {
+    throw invalidReferenceInput('Invalid tag');
+  }
+}
 
 export interface TagHistoryRow {
   namespace: string;
@@ -174,15 +188,16 @@ export async function readTagHistory(
     .sort(compareHistory);
 }
 
+/** Active rows first, then the newest removal first. */
 function compareHistory(left: TagHistoryRow, right: TagHistoryRow): number {
-  if (left.endedAt === undefined || left.endedAt === null) {
-    if (right.endedAt === undefined || right.endedAt === null) {
+  if (left.endedAt === null) {
+    if (right.endedAt === null) {
       const byNamespace = left.namespace.localeCompare(right.namespace);
       return byNamespace !== 0 ? byNamespace : left.value.localeCompare(right.value);
     }
     return -1;
   }
-  if (right.endedAt === undefined || right.endedAt === null) return 1;
+  if (right.endedAt === null) return 1;
   return right.endedAt - left.endedAt;
 }
 
