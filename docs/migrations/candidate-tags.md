@@ -20,7 +20,7 @@ The standalone runner `candidates/backfill:runCandidateIdentityMigration` runs t
 
 ## Idempotency proof
 
-A rerun writes no duplicate active tag and no duplicate history row. For an ended membership, the step looks for a row with the same start and end times before it inserts. A reset rerun and a second `runAll` leave tags, roles, contacts, audit rows and counters unchanged. The tag steps write no `tag_add` or `tag_remove` audit entry. A reset rerun is the one exception to that rule: if an operator removes a tag after the cutover, the step sees no active row for that membership and adds the tag again. A plain `runAll` rerun is a no-op.
+A rerun writes no duplicate active tag and no duplicate history row. For an ended membership, the step looks for a row with the same start and end times before it inserts. A second `runAll` leaves tags, roles, contacts, audit rows and counters unchanged. A reset rerun is the one exception to that rule: if an operator removes a tag after the cutover, the step sees no active row for that membership and adds the tag again. The tag steps write no `tag_add` or `tag_remove` audit entry.
 
 ## Record the release time
 
