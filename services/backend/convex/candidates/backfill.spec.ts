@@ -3,7 +3,7 @@ import { getFunctionName } from 'convex/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { createReferenceTestConvex, loginAsAdmin } from '../../test-utils/referenceData';
-import { api, components, internal } from '../_generated/api';
+import { components, internal } from '../_generated/api';
 
 const WRITES_ENV = 'JCEP_REFERENCE_WRITES_ENABLED';
 
@@ -100,7 +100,7 @@ describe('candidate identity migration', () => {
   test('the ordered runner converts the legacy snapshot once and is idempotent on rerun and reset', async () => {
     const t = createReferenceTestConvex();
     await seedLegacyFixture(t);
-    const { sessionId } = await loginAsAdmin(t);
+    await loginAsAdmin(t);
 
     await runIdentityMigration(t);
     const first = await snapshot(t);
@@ -140,20 +140,6 @@ describe('candidate identity migration', () => {
 
     await runIdentityMigration(t, true);
     expect(await snapshot(t)).toEqual(first);
-
-    process.env[WRITES_ENV] = 'true';
-    await t.mutation(api.programmeAdministration.deleteCandidate, {
-      sessionId,
-      id: 'cand-039',
-      expectedRevision: 1,
-    });
-    const created = await t.mutation(api.programmeAdministration.createCandidate, {
-      sessionId,
-      fullName: 'After Migration',
-      birthYear: 2008,
-      batchYears: [2027],
-    });
-    expect(created.id).toBe('cand-040');
   });
 
   test('every identity step is part of the deploy series', async () => {

@@ -16,7 +16,6 @@ function record(overrides: Partial<ContactRecord> = {}): ContactRecord {
     mergedIntoMemberId: null,
     roles: [{ role: 'applicant', startedAt: 1, endedAt: null, source: 'application' }],
     account: null,
-    candidate: null,
     tags: [],
     legacyCandidateId: null,
     applications: [],

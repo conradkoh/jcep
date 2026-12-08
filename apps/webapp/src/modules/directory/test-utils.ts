@@ -14,7 +14,6 @@ export function directoryRecord(overrides: Partial<ContactRecord> = {}): Contact
     mergedIntoMemberId: null,
     roles: [{ role: 'applicant', startedAt: 1, endedAt: null, source: 'application' }],
     account: null,
-    candidate: null,
     tags: [],
     legacyCandidateId: null,
     applications: [],

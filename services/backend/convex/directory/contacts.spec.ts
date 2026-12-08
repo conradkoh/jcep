@@ -484,11 +484,9 @@ describe('contact directory functions', () => {
     expect(result.truncated).toBe(true);
   });
 
-  test('the person record fills the candidate and application sections', async () => {
+  test('the person record fills the tag and application sections', async () => {
     const { sessionId } = await admin();
-    process.env[WRITES_ENV] = 'true';
-
-    const candidate = await t.mutation(api.programmeAdministration.createCandidate, {
+    const candidate = await t.mutation(api.directory.candidates.createCandidate, {
       sessionId,
       fullName: 'Zoe Lim',
       birthYear: 2010,
@@ -502,50 +500,34 @@ describe('contact directory functions', () => {
       acknowledgedMottoAndPledge: true,
     });
 
-    const candidateContact = await t.run(async (ctx) =>
-      ctx.db
-        .query('contacts')
-        .withIndex('by_name_key', (q) => q.eq('nameKey', 'zoe lim'))
-        .first()
-    );
-    if (!candidateContact) throw new Error('candidate contact missing');
-
     const candidateRecord = await t.query(api.directory.contacts.getContactRecord, {
       sessionId,
-      contact: candidateContact.memberId,
+      contact: candidate.memberId,
     });
-    expect(candidateRecord?.candidate).toEqual({
-      candidateId: candidate.id,
-      fullName: 'Zoe Lim',
-      birthYear: 2010,
-      deleted: false,
-    });
+    expect(candidateRecord?.tags).toEqual([
+      { namespace: 'jcep_batch', value: '2029', startedAt: expect.any(Number), endedAt: null },
+    ]);
+    expect(candidateRecord?.legacyCandidateId).toBeNull();
     expect(candidateRecord?.applications).toEqual([]);
 
     const applicationRecord = await t.query(api.directory.contacts.getContactRecord, {
       sessionId,
       contact: submission.memberId,
     });
-    expect(applicationRecord?.candidate).toBeNull();
+    expect(applicationRecord?.legacyCandidateId).toBeNull();
     expect(applicationRecord?.applications.map((row) => row.applicationId)).toEqual([
       submission.applicationId,
     ]);
 
-    await t.mutation(api.programmeAdministration.deleteCandidate, {
+    await t.mutation(api.directory.candidates.deleteCandidate, {
       sessionId,
-      id: candidate.id,
-      expectedRevision: 1,
+      member: candidate.memberId,
     });
-    const deletedRecord = await t.query(api.directory.contacts.getContactRecord, {
+    const afterDelete = await t.query(api.directory.contacts.getContactRecord, {
       sessionId,
-      contact: candidateContact.memberId,
+      contact: candidate.memberId,
     });
-    expect(deletedRecord?.candidate).toEqual({
-      candidateId: candidate.id,
-      fullName: 'Zoe Lim',
-      birthYear: 2010,
-      deleted: true,
-    });
+    expect(afterDelete?.tags).toHaveLength(1);
   });
 
   test('listContacts filters by rotation history including an ended placement', async () => {

@@ -17,20 +17,6 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-export interface Candidate {
-  id: string;
-  memberId: string | null;
-  fullName: string;
-  birthYear: number;
-  batchYears: number[];
-  revision: RowRevision;
-}
-
-/** A candidate read row: the write row plus the batch history. */
-export interface CandidateRow extends Candidate {
-  endedBatches?: { batchYear: number; startedAt: number; endedAt: number }[];
-}
-
 export interface AgeOption {
   id: AgeGroup;
   reviewLabel: string;

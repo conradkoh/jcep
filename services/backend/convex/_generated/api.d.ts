@@ -38,7 +38,6 @@ import type * as migration from "../migration.js";
 import type * as migrationData_auditedDataV1 from "../migrationData/auditedDataV1.js";
 import type * as migrations from "../migrations.js";
 import type * as presentations from "../presentations.js";
-import type * as programmeAdministration from "../programmeAdministration.js";
 import type * as programmeApplicationContent from "../programmeApplicationContent.js";
 import type * as programmeSchedule from "../programmeSchedule.js";
 import type * as referenceContracts from "../referenceContracts.js";
@@ -92,7 +91,6 @@ declare const fullApi: ApiFromModules<{
   "migrationData/auditedDataV1": typeof migrationData_auditedDataV1;
   migrations: typeof migrations;
   presentations: typeof presentations;
-  programmeAdministration: typeof programmeAdministration;
   programmeApplicationContent: typeof programmeApplicationContent;
   programmeSchedule: typeof programmeSchedule;
   referenceContracts: typeof referenceContracts;

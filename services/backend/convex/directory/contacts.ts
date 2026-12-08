@@ -148,12 +148,6 @@ export interface ContactRecord {
     source: Doc<'contactRoles'>['source'];
   }[];
   account: { userId: Id<'users'>; name: string; email: string | null } | null;
-  candidate: {
-    candidateId: string;
-    fullName: string;
-    birthYear: number;
-    deleted: boolean;
-  } | null;
   /** Active and removed tags, active first. */
   tags: TagHistoryRow[];
   /** The frozen legacy candidate id, for a migrated candidate only. Read-only. */
@@ -349,11 +343,6 @@ export const getContactRecord = query({
       .order('desc')
       .take(100);
 
-    // At most one candidate per contact; the candidate sync keeps the link unique.
-    const candidateRow = await ctx.db
-      .query('programmeCandidates')
-      .withIndex('by_contact', (q) => q.eq('contactId', contact._id))
-      .first();
     const tagRows = await readTagHistory(ctx, contact._id);
     const legacyRow = await ctx.db
       .query('programmeCandidates')
@@ -429,15 +418,6 @@ export const getContactRecord = query({
         source: row.source,
       })),
       account,
-      candidate:
-        candidateRow === null
-          ? null
-          : {
-              candidateId: candidateRow.candidateId,
-              fullName: candidateRow.fullName,
-              birthYear: candidateRow.birthYear,
-              deleted: candidateRow.deleted,
-            },
       tags: tagRows,
       legacyCandidateId: legacyRow?.candidateId ?? null,
       applications: applicationRows.map((row) => ({
