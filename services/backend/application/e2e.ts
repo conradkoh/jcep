@@ -43,7 +43,7 @@ export function isE2eNameKey(nameKey: string): boolean {
 }
 
 /** Rows the purge may delete, one counter per table. */
-export interface PurgeCounts {
+export type PurgeCounts = {
   contacts: number;
   contactRoles: number;
   contactTags: number;
@@ -56,7 +56,7 @@ export interface PurgeCounts {
   reviewForms: number;
   programmeCandidates: number;
   programmeCandidateMemberships: number;
-}
+};
 
 /** Every counter, in report order. */
 const PURGE_COUNT_KEYS = [
@@ -104,16 +104,21 @@ export function sumPurgeCounts(counts: PurgeCounts): number {
   return total;
 }
 
-/** Why a row survives the purge. */
-export type PurgeBlockReason = 'linked_user' | 'merged' | 'mixed_merge' | 'linked_real_contact';
+/** Why the purge kept a contact row. */
+export type ContactBlockReason = 'linked_user' | 'merged' | 'mixed_merge';
 
-/** One row the purge refused to delete, with the rule that stopped it. */
-export interface PurgeBlock {
-  table: 'contacts' | 'reviewForms';
-  id: string;
-  label: string;
-  reason: PurgeBlockReason;
-}
+/** Why the purge kept a review form. */
+export type FormBlockReason = 'linked_real_contact';
+
+/**
+ * One row the purge refused to delete, with the rule that stopped it.
+ *
+ * The table and the reason are paired in one union: a form block can never carry a contact
+ * reason, and a contact block can never carry the form reason.
+ */
+export type PurgeBlock =
+  | { table: 'contacts'; id: string; label: string; reason: ContactBlockReason }
+  | { table: 'reviewForms'; id: string; label: string; reason: FormBlockReason };
 
 /** The action result: what it deleted or would delete, and what it refused. */
 export interface PurgeE2eResult {

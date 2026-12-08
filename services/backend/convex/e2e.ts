@@ -34,6 +34,7 @@ import {
   emptyPurgeCounts,
   isE2eNameKey,
   sumPurgeCounts,
+  type ContactBlockReason,
   type PurgeBlock,
   type PurgeCounts,
   type PurgeE2eResult,
@@ -140,7 +141,7 @@ export const purgeE2eData = action({
       throw new ConvexError({
         code: 'E2E_PURGE_INCOMPLETE',
         message: `e2e purge left ${remaining} rows`,
-        counts: { ...verify.counts } as Record<string, number>,
+        counts: verify.counts,
       });
     }
     return result;
@@ -201,16 +202,21 @@ function dedupeBlocks(blocks: PurgeBlock[]): PurgeBlock[] {
   return unique;
 }
 
-/** The small slice of an ordered query a drain needs: bounded reads and a row id. */
-interface PurgeQuery {
-  take(count: number): Promise<{ _id: Id<TableNames> }[]>;
+/**
+ * The small slice of an ordered query a drain needs: bounded reads and a row id.
+ *
+ * The table parameter and the query share one type, so a caller cannot drain a query from
+ * one table into another table's id space.
+ */
+interface PurgeQuery<Table extends TableNames> {
+  take(count: number): Promise<{ _id: Id<Table> }[]>;
 }
 
 /** Delete every row a query returns, one bounded batch at a time. */
-async function deleteQueryRows(
+async function deleteQueryRows<Table extends TableNames>(
   ctx: MutationCtx,
-  table: TableNames,
-  makeQuery: () => PurgeQuery
+  table: Table,
+  makeQuery: () => PurgeQuery<Table>
 ): Promise<number> {
   let deleted = 0;
   for (;;) {
@@ -222,10 +228,10 @@ async function deleteQueryRows(
 }
 
 /** Delete (or count) one bounded page from a contact-keyed edge. */
-async function drainTable(
+async function drainTable<Table extends TableNames>(
   ctx: MutationCtx,
-  table: TableNames,
-  makeQuery: () => PurgeQuery,
+  table: Table,
+  makeQuery: () => PurgeQuery<Table>,
   dryRun: boolean
 ): Promise<number> {
   if (dryRun) return (await makeQuery().take(DRY_RUN_SCAN_LIMIT)).length;
@@ -238,10 +244,10 @@ function isE2eContactRow(contact: Doc<'contacts'>): boolean {
 }
 
 /** Delete a dependent row, or count it in a dry run. Shared by edges without a drain loop. */
-async function deleteOrCount(
+async function deleteOrCount<Table extends TableNames>(
   ctx: MutationCtx,
-  table: TableNames,
-  id: Id<TableNames>,
+  table: Table,
+  id: Id<Table>,
   dryRun: boolean
 ): Promise<number> {
   if (!dryRun) await ctx.db.delete(table, id);
@@ -274,7 +280,7 @@ function otherMergeContactId(
 async function blockReason(
   ctx: MutationCtx,
   contact: Doc<'contacts'>
-): Promise<PurgeBlock['reason'] | null> {
+): Promise<ContactBlockReason | null> {
   if (contact.userId !== undefined) return 'linked_user';
   if (isMergedContact(contact)) return 'merged';
   return (await hasRealMergePartner(ctx, contact._id)) ? 'mixed_merge' : null;
