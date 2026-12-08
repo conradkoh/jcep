@@ -412,31 +412,48 @@ async function deleteContactCandidates(
   }
 }
 
-/** Delete merge rows on both sides of a contact. */
+/**
+ * True when the contact phase will delete this contact: it is e2e and has no block reason.
+ *
+ * A merge row has two contacts, so a naive drain from both sides counts the same row twice in
+ * a dry run. This check gives each merge row exactly one owner and keeps the dry-run count
+ * equal to the real delete count.
+ */
+async function isPurgeableContact(ctx: MutationCtx, contactId: Id<'contacts'>): Promise<boolean> {
+  const contact = await ctx.db.get('contacts', contactId);
+  if (contact === null || !isE2eContactRow(contact)) return false;
+  return (await blockReason(ctx, contact)) === null;
+}
+
+/**
+ * Delete the merge rows a contact owns.
+ *
+ * The source owns a merge row while its source contact is purgeable. The survivor side owns
+ * only a row whose source is gone or blocked: a block keeps the source, so the survivor must
+ * not leave a row pointing at a deleted survivor.
+ */
 async function deleteContactMerges(
   ctx: MutationCtx,
   contactId: Id<'contacts'>,
   dryRun: boolean,
   counts: PurgeCounts
 ): Promise<void> {
-  counts.contactMerges += await drainTable(
-    ctx,
-    'contactMerges',
-    () =>
-      ctx.db
-        .query('contactMerges')
-        .withIndex('by_source', (q) => q.eq('sourceContactId', contactId)),
-    dryRun
-  );
-  counts.contactMerges += await drainTable(
-    ctx,
-    'contactMerges',
-    () =>
-      ctx.db
-        .query('contactMerges')
-        .withIndex('by_survivor', (q) => q.eq('survivorContactId', contactId)),
-    dryRun
-  );
+  const asSource = await ctx.db
+    .query('contactMerges')
+    .withIndex('by_source', (q) => q.eq('sourceContactId', contactId))
+    .take(MERGE_ROWS_LIMIT);
+  for (const merge of asSource) {
+    counts.contactMerges += await deleteOrCount(ctx, 'contactMerges', merge._id, dryRun);
+  }
+
+  const asSurvivor = await ctx.db
+    .query('contactMerges')
+    .withIndex('by_survivor', (q) => q.eq('survivorContactId', contactId))
+    .take(MERGE_ROWS_LIMIT);
+  for (const merge of asSurvivor) {
+    if (await isPurgeableContact(ctx, merge.sourceContactId)) continue;
+    counts.contactMerges += await deleteOrCount(ctx, 'contactMerges', merge._id, dryRun);
+  }
 }
 
 type FormAction = 'delete' | 'block' | 'skip';
@@ -727,10 +744,29 @@ async function deleteResidueAuditsForContacts(
 /**
  * Delete the `jcep_batch:2099` tag rows and the audits that recorded them.
  *
- * The tag spec used to write this value to the first seeded contact. The rows can sit on a
- * real contact, so this phase identifies the exact value and never touches another tag.
- * Audits are read newest first and bounded; the residue is recent and sits on one contact.
+ * The tag spec used to write this value to the first seeded contact and now writes it to a
+ * contact it creates. The rows can sit on a real contact, so this phase identifies the exact
+ * value and never touches another tag. A row on an e2e contact belongs to that contact's
+ * cascade, so this phase skips it: the contact cascade deletes it in a real run, and the skip
+ * keeps the dry-run count equal to the real delete count. Audits are read newest first and
+ * bounded; the residue is recent and sits on one contact.
  */
+/** Keep the tag rows a real or missing contact owns; skip rows an e2e contact cascade owns. */
+async function ownedTagResidue(
+  ctx: MutationCtx,
+  rows: Doc<'contactTags'>[]
+): Promise<{ owned: Doc<'contactTags'>[]; contactIds: Set<Id<'contacts'>> }> {
+  const owned: Doc<'contactTags'>[] = [];
+  const contactIds = new Set<Id<'contacts'>>();
+  for (const row of rows) {
+    const contact = await ctx.db.get('contacts', row.contactId);
+    if (contact !== null && isE2eContactRow(contact)) continue;
+    owned.push(row);
+    contactIds.add(row.contactId);
+  }
+  return { owned, contactIds };
+}
+
 export const purgeTagResidue = internalMutation({
   args: { dryRun: v.boolean() },
   handler: async (ctx, args): Promise<TagResidueResult> => {
@@ -743,16 +779,14 @@ export const purgeTagResidue = internalMutation({
       )
       .take(MAX_TAG_RESIDUE_ROWS);
 
-    const contactIds = new Set<Id<'contacts'>>();
-    for (const row of rows) contactIds.add(row.contactId);
-
+    const { owned, contactIds } = await ownedTagResidue(ctx, rows);
     counts.contactAuditEntries += await deleteResidueAuditsForContacts(
       ctx,
       contactIds,
       args.dryRun
     );
 
-    for (const row of rows) {
+    for (const row of owned) {
       counts.contactTags += await deleteOrCount(ctx, 'contactTags', row._id, args.dryRun);
     }
     return { counts };

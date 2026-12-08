@@ -436,6 +436,9 @@ test('purgeE2eData deletes the e2e set and keeps the real set', async () => {
   await seedRole(db, alphaId);
   await seedRole(db, bravoId);
   await seedTag(db, alphaId, '2028');
+  // The current tag spec writes 2099 to a contact it creates; the contact cascade owns it.
+  await seedTag(db, alphaId, '2099', AFTER_EPOCH);
+  await seedAudit(db, alphaId, 'tag_add', E2E_TAG);
   await seedAudit(db, alphaId, 'create');
   await seedAudit(db, bravoId, 'create');
   await seedApplication(db, alphaId);
@@ -462,16 +465,22 @@ test('purgeE2eData deletes the e2e set and keeps the real set', async () => {
     juniorCommanderName: 'E2E Label Orphan',
   });
 
+  // The inventory must equal the real delete: a merge row links two e2e contacts, so the
+  // phase ownership rule is what stops a dry run from counting that row twice.
+  const inventory = await db.action(api.e2e.purgeE2eData, {});
   const result: PurgeE2eResult = await db.action(api.e2e.purgeE2eData, { dryRun: false });
 
+  expect(inventory.dryRun).toBe(true);
+  expect(inventory.counts).toEqual(result.counts);
+  expect(inventory.blocked).toEqual(result.blocked);
   expect(result.dryRun).toBe(false);
   expect(result.blocked).toEqual([]);
   expect(result.counts).toEqual(
     countsOf({
       contacts: 2,
       contactRoles: 2,
-      contactTags: 2,
-      contactAuditEntries: 4,
+      contactTags: 3,
+      contactAuditEntries: 5,
       contactDuplicateSuggestions: 1,
       contactMerges: 1,
       contactRotationHistory: 2,
