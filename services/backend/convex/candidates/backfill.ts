@@ -1,12 +1,16 @@
 /**
- * One-time candidate identity migrations: ratchet the id counter, create contacts, open memberships
- * and convert the legacy birth-year catalogue to batch years. The deploy runs these steps through
- * `migrations.runAll`. This runner stays for a dry run and a reset rerun. Every step is idempotent.
+ * One-time candidate identity migrations: ratchet the id counter, create contacts, open memberships,
+ * convert the legacy birth-year catalogue to batch years, then open the candidate role and write one
+ * tag per membership. The deploy runs these steps through `migrations.runAll`. This runner stays for
+ * a dry run and a reset rerun. Every step is idempotent.
  */
 import { internal } from '../_generated/api';
 import { migrations } from '../migrations';
 import { ensureBatchYear } from './store';
+import { BATCH_NAMESPACE } from '../../application/directory/tags';
 import { readCandidateSequence } from '../../application/programme/candidateIds';
+import { addRole } from '../directory/store';
+import { addTag, TAG_HISTORY_LIMIT } from '../directory/tagStore';
 
 /** The one-time rule the old runtime used: a candidate born in N sat in batch N + 19. */
 const LEGACY_BATCH_YEAR_OFFSET = 19;
@@ -74,6 +78,59 @@ export const convertCandidateBatches = migrations.define({
   },
 });
 
+/** Open the candidate role for every non-deleted legacy candidate that has a contact. */
+export const backfillCandidateRoles = migrations.define({
+  table: 'programmeCandidates',
+  migrateOne: async (ctx, candidate) => {
+    if (candidate.deleted) return;
+    if (candidate.contactId === undefined) return;
+    await addRole(ctx, candidate.contactId, 'candidate', {
+      source: 'backfill',
+      sourceRef: candidate.candidateId,
+      startedAt: candidate._creationTime,
+      actor: { kind: 'system' },
+      audit: false,
+    });
+  },
+});
+
+/**
+ * One tag per candidate membership. An open membership becomes an active tag; an ended
+ * membership becomes a removed tag with the membership times. No audit entry: the migration
+ * must not bury the real history. A rerun finds the equal row and writes nothing.
+ */
+export const backfillCandidateTags = migrations.define({
+  table: 'programmeCandidateMemberships',
+  migrateOne: async (ctx, membership) => {
+    const candidate = await ctx.db.get('programmeCandidates', membership.candidateRowId);
+    if (candidate === null || candidate.deleted) return;
+    const contactId = candidate.contactId;
+    if (contactId === undefined) return;
+    const tag = { namespace: BATCH_NAMESPACE, value: String(membership.batchYear) };
+    const existing = await ctx.db
+      .query('contactTags')
+      .withIndex('by_contact_active', (q) => q.eq('contactId', contactId))
+      .take(TAG_HISTORY_LIMIT);
+    const duplicate = existing.some(
+      (row) =>
+        row.namespace === tag.namespace &&
+        row.value === tag.value &&
+        (membership.endedAt === undefined
+          ? row.endedAt === undefined
+          : row.endedAt === membership.endedAt && row.startedAt === membership.startedAt)
+    );
+    if (duplicate) return;
+    await addTag(ctx, contactId, tag, {
+      actor: { kind: 'system' },
+      startedAt: membership.startedAt,
+      startedBy: membership.startedBy,
+      endedAt: membership.endedAt,
+      endedBy: membership.endedBy,
+      audit: false,
+    });
+  },
+});
+
 /**
  * The identity series. The deploy runs these same steps inside `migrations.runAll`; use this runner
  * to rehearse with `dryRun` or to restart the series with `reset`.
@@ -86,4 +143,6 @@ export const runCandidateIdentityMigration = migrations.runner([
   internal.directory.backfill.backfillCandidateContacts,
   internal.candidates.backfill.backfillCandidateMemberships,
   internal.candidates.backfill.convertCandidateBatches,
+  internal.candidates.backfill.backfillCandidateRoles,
+  internal.candidates.backfill.backfillCandidateTags,
 ]);

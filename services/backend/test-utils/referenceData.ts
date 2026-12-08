@@ -48,6 +48,23 @@ export async function seedCandidateIdentity(
   }
 }
 
+/**
+ * The tag steps only. A spec that needs a migrated candidate calls this after seeding the
+ * audited data and the contact step; the tag steps need the contact link.
+ */
+export async function seedCandidateTags(
+  t: ReturnType<typeof createReferenceTestConvex>
+): Promise<void> {
+  for (const step of [
+    internal.candidates.backfill.backfillCandidateRoles,
+    internal.candidates.backfill.backfillCandidateTags,
+  ]) {
+    await t.run(async (ctx) => {
+      await runToCompletion(ctx, components.migrations, step);
+    });
+  }
+}
+
 /** The seeded candidate read model: frozen rows, the id counter and the memberships. */
 export async function seedCandidatesWithIdentity(
   t: ReturnType<typeof createReferenceTestConvex>

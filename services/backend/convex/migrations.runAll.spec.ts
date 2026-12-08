@@ -15,7 +15,7 @@ afterEach(() => {
 type TestConvex = ReturnType<typeof createReferenceTestConvex>;
 
 /**
- * The deploy order: the twelve older steps, then the eight backfill steps.
+ * The deploy order: the twelve older steps, then the eight backfill steps and the two tag steps.
  * The directory and candidate steps run in the order the design fixes, not the runner order.
  */
 const EXPECTED_STEP_NAMES = [
@@ -39,6 +39,8 @@ const EXPECTED_STEP_NAMES = [
   'directory/backfill:backfillParticipantContacts',
   'directory/backfill:backfillReviewFormContacts',
   'directory/backfill:backfillDuplicateSuggestions',
+  'candidates/backfill:backfillCandidateRoles',
+  'candidates/backfill:backfillCandidateTags',
 ];
 
 interface LegacyDeployment {

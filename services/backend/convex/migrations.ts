@@ -516,6 +516,7 @@ async function requireSingleRow(
  * `directory/backfill.ts` and `candidates/backfill.ts` stay for a dry run and a reset rerun; they
  * share step names with this list, so the migration state is shared.
  * A failed step stops the series. Call this series again to resume it.
+ * The tag steps read contacts and memberships from earlier steps and write no audit entry.
  * Usage: npx convex run migrations:runAll
  */
 const RUN_ALL_STEPS: MigrationFunctionReference[] = [
@@ -539,6 +540,8 @@ const RUN_ALL_STEPS: MigrationFunctionReference[] = [
   internal.directory.backfill.backfillParticipantContacts,
   internal.directory.backfill.backfillReviewFormContacts,
   internal.directory.backfill.backfillDuplicateSuggestions,
+  internal.candidates.backfill.backfillCandidateRoles,
+  internal.candidates.backfill.backfillCandidateTags,
 ];
 
 export const runAll = migrations.runner(RUN_ALL_STEPS);

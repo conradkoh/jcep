@@ -26,13 +26,11 @@ import {
 import {
   addRole,
   appendAudit,
-  findDuplicateMatches,
+  applyContactUpdate,
   insertContact,
-  recordDuplicateSuggestions,
   requireAssignableContact,
   requireContact,
   resolveContactRef,
-  validateContactFields,
   type AuditChange,
   type DuplicateMatch,
 } from './store';
@@ -256,104 +254,17 @@ export const updateContact = mutation({
       throw invalidReferenceInput('Contact was merged');
     }
 
-    const validated = validateContactFields({
-      displayName: args.displayName,
-      phone: args.phone,
-      email: args.email,
-      birthYear: args.birthYear,
-    });
-
-    const now = Date.now();
-    const patch: {
-      displayName?: string;
-      nameKey?: string;
-      phoneDisplay?: string;
-      phoneNormalized?: string;
-      phoneLast4?: string;
-      email?: string;
-      emailNormalized?: string;
-      birthYear?: number;
-      updatedAt: number;
-    } = { updatedAt: now };
-    const changes: AuditChange[] = [];
-    let nameKey = contact.nameKey;
-    let phoneNormalized = contact.phoneNormalized ?? null;
-    let emailNormalized = contact.emailNormalized ?? null;
-
-    if (validated.displayName !== undefined && validated.displayName !== contact.displayName) {
-      patch.displayName = validated.displayName;
-      patch.nameKey = validated.nameKey;
-      nameKey = validated.nameKey ?? nameKey;
-      changes.push({
-        field: 'displayName',
-        before: contact.displayName,
-        after: validated.displayName,
-      });
-    }
-
-    if (args.phone !== undefined) {
-      const nextDisplay = validated.phoneDisplay ?? null;
-      if (nextDisplay !== (contact.phoneDisplay ?? null)) {
-        patch.phoneDisplay = validated.phoneDisplay ?? undefined;
-        patch.phoneNormalized = validated.phoneNormalized ?? undefined;
-        patch.phoneLast4 = validated.phoneLast4 ?? undefined;
-        phoneNormalized = validated.phoneNormalized ?? null;
-        changes.push({ field: 'phone', before: contact.phoneDisplay ?? null, after: nextDisplay });
-      }
-    }
-
-    if (args.email !== undefined) {
-      const nextEmail = validated.email ?? null;
-      if (nextEmail !== (contact.email ?? null)) {
-        patch.email = validated.email ?? undefined;
-        patch.emailNormalized = validated.emailNormalized ?? undefined;
-        emailNormalized = validated.emailNormalized ?? null;
-        changes.push({ field: 'email', before: contact.email ?? null, after: nextEmail });
-      }
-    }
-
-    if (args.birthYear !== undefined) {
-      const nextBirthYear = validated.birthYear ?? null;
-      if (nextBirthYear !== (contact.birthYear ?? null)) {
-        patch.birthYear = validated.birthYear ?? undefined;
-        changes.push({
-          field: 'birthYear',
-          before: contact.birthYear ?? null,
-          after: nextBirthYear,
-        });
-      }
-    }
-
-    if (changes.length === 0) {
-      return {
-        contactId: contact._id,
-        memberId: contact.memberId,
-        possibleDuplicates: [],
-      };
-    }
-
-    await ctx.db.patch('contacts', contact._id, patch);
-    await appendAudit(ctx, {
-      contactId: contact._id,
-      action: 'update',
-      actor: { kind: 'user', userId: user._id },
-      changes,
-    });
-
-    let possibleDuplicates: DuplicateMatch[] = [];
-    const identityChanged = changes.some((change) =>
-      ['displayName', 'phone', 'email'].includes(change.field)
+    return applyContactUpdate(
+      ctx,
+      contact,
+      {
+        displayName: args.displayName,
+        phone: args.phone,
+        email: args.email,
+        birthYear: args.birthYear,
+      },
+      { kind: 'user', userId: user._id }
     );
-    if (identityChanged) {
-      possibleDuplicates = await findDuplicateMatches(
-        ctx,
-        { nameKey, phoneNormalized, emailNormalized },
-        contact._id
-      );
-      await recordDuplicateSuggestions(ctx, contact._id, possibleDuplicates);
-    }
-
-    return { contactId: contact._id, memberId: contact.memberId, possibleDuplicates };
   },
 });
 

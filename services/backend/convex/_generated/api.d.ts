@@ -20,6 +20,7 @@ import type * as cleanupTasks from "../cleanupTasks.js";
 import type * as crypto from "../crypto.js";
 import type * as directory_accounts from "../directory/accounts.js";
 import type * as directory_backfill from "../directory/backfill.js";
+import type * as directory_candidates from "../directory/candidates.js";
 import type * as directory_contactForms from "../directory/contactForms.js";
 import type * as directory_contactMerges from "../directory/contactMerges.js";
 import type * as directory_contacts from "../directory/contacts.js";
@@ -73,6 +74,7 @@ declare const fullApi: ApiFromModules<{
   crypto: typeof crypto;
   "directory/accounts": typeof directory_accounts;
   "directory/backfill": typeof directory_backfill;
+  "directory/candidates": typeof directory_candidates;
   "directory/contactForms": typeof directory_contactForms;
   "directory/contactMerges": typeof directory_contactMerges;
   "directory/contacts": typeof directory_contacts;

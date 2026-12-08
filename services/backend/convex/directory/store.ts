@@ -585,6 +585,114 @@ async function upsertSuggestion(
   await ctx.db.patch('contactDuplicateSuggestions', existing._id, { reasons: union });
 }
 
+/**
+ * Validate, patch and audit a contact's identity fields.
+ *
+ * Callers guard first: this function refuses nothing and re-checks no status.
+ * It writes one `update` audit entry, records duplicate hints when a name, phone or
+ * email changed, and returns the duplicate matches.
+ */
+// fallow-ignore-next-line complexity
+export async function applyContactUpdate(
+  ctx: MutationCtx,
+  contact: Doc<'contacts'>,
+  input: {
+    displayName?: string;
+    phone?: string | null;
+    email?: string | null;
+    birthYear?: number | null;
+  },
+  actor: AuditActor
+): Promise<{
+  contactId: Id<'contacts'>;
+  memberId: string;
+  possibleDuplicates: DuplicateMatch[];
+}> {
+  const validated = validateContactFields(input);
+  const now = Date.now();
+  const patch: {
+    displayName?: string;
+    nameKey?: string;
+    phoneDisplay?: string;
+    phoneNormalized?: string;
+    phoneLast4?: string;
+    email?: string;
+    emailNormalized?: string;
+    birthYear?: number;
+    updatedAt: number;
+  } = { updatedAt: now };
+  const changes: AuditChange[] = [];
+  let nameKey = contact.nameKey;
+  let phoneNormalized = contact.phoneNormalized ?? null;
+  let emailNormalized = contact.emailNormalized ?? null;
+
+  if (validated.displayName !== undefined && validated.displayName !== contact.displayName) {
+    patch.displayName = validated.displayName;
+    patch.nameKey = validated.nameKey;
+    nameKey = validated.nameKey ?? nameKey;
+    changes.push({
+      field: 'displayName',
+      before: contact.displayName,
+      after: validated.displayName,
+    });
+  }
+
+  if (input.phone !== undefined) {
+    const nextDisplay = validated.phoneDisplay ?? null;
+    if (nextDisplay !== (contact.phoneDisplay ?? null)) {
+      patch.phoneDisplay = validated.phoneDisplay ?? undefined;
+      patch.phoneNormalized = validated.phoneNormalized ?? undefined;
+      patch.phoneLast4 = validated.phoneLast4 ?? undefined;
+      phoneNormalized = validated.phoneNormalized ?? null;
+      changes.push({ field: 'phone', before: contact.phoneDisplay ?? null, after: nextDisplay });
+    }
+  }
+
+  if (input.email !== undefined) {
+    const nextEmail = validated.email ?? null;
+    if (nextEmail !== (contact.email ?? null)) {
+      patch.email = validated.email ?? undefined;
+      patch.emailNormalized = validated.emailNormalized ?? undefined;
+      emailNormalized = validated.emailNormalized ?? null;
+      changes.push({ field: 'email', before: contact.email ?? null, after: nextEmail });
+    }
+  }
+
+  if (input.birthYear !== undefined) {
+    const nextBirthYear = validated.birthYear ?? null;
+    if (nextBirthYear !== (contact.birthYear ?? null)) {
+      patch.birthYear = validated.birthYear ?? undefined;
+      changes.push({
+        field: 'birthYear',
+        before: contact.birthYear ?? null,
+        after: nextBirthYear,
+      });
+    }
+  }
+
+  if (changes.length === 0) {
+    return { contactId: contact._id, memberId: contact.memberId, possibleDuplicates: [] };
+  }
+
+  await ctx.db.patch('contacts', contact._id, patch);
+  await appendAudit(ctx, { contactId: contact._id, action: 'update', actor, changes });
+
+  let possibleDuplicates: DuplicateMatch[] = [];
+  const identityChanged = changes.some((change) =>
+    ['displayName', 'phone', 'email'].includes(change.field)
+  );
+  if (identityChanged) {
+    possibleDuplicates = await findDuplicateMatches(
+      ctx,
+      { nameKey, phoneNormalized, emailNormalized },
+      contact._id
+    );
+    await recordDuplicateSuggestions(ctx, contact._id, possibleDuplicates);
+  }
+
+  return { contactId: contact._id, memberId: contact.memberId, possibleDuplicates };
+}
+
 /** The identity facts a member-ID projection needs. No phone, email or name is carried. */
 export interface ContactIdentity {
   memberId: string;
