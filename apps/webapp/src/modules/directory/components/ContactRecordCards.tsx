@@ -2,27 +2,38 @@
 
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import type { ContactMergeRow, ContactRecord } from '../types';
 import { FullPhone, MemberId } from './DirectoryPrimitives';
 import { formatDate, formatRole } from '../utils/format';
-import { formatTagNamespace, groupTagsByNamespace } from '../utils/tags';
+import { formatTagNamespace, groupTagsByNamespace, type TagView } from '../utils/tags';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { cn } from '@/lib/utils';
 import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 
 const FIELD_LABEL = 'text-[10px] font-bold uppercase tracking-wider text-muted-foreground';
 const FIELD_VALUE = 'text-sm text-foreground';
 
-function CardShell({ title, children }: { title: string; children: ReactNode }) {
+function CardShell({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children: ReactNode;
+  /** A header control at the card's top right. No other card passes one. */
+  action?: ReactNode;
+}) {
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-sm font-semibold uppercase tracking-wider">{title}</CardTitle>
+        {action === undefined ? null : <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent className="space-y-2 pt-0">{children}</CardContent>
     </Card>
@@ -198,38 +209,78 @@ export function ContactAccountCard({
   );
 }
 
+export interface ContactTagsCardProps {
+  tags: ContactRecord['tags'];
+  legacyCandidateId: ContactRecord['legacyCandidateId'];
+  /** The add trigger, at the card header's right. */
+  addAction?: ReactNode;
+  /** Absent when the contact cannot lose a tag, so the card renders no remove control. */
+  onRemove?: (tag: TagView) => void;
+  /** The value whose removal is in flight. */
+  pendingValue?: string | null;
+  /** A removal failure, shown under the active group. */
+  error?: string | null;
+  /** A status reason, shown above the groups. */
+  note?: string | null;
+  /** The focus target when the add trigger is disabled. */
+  activeGroupRef?: Ref<HTMLSpanElement>;
+}
+
 export function ContactTagsCard({
   tags,
   legacyCandidateId,
-}: {
-  tags: ContactRecord['tags'];
-  legacyCandidateId: ContactRecord['legacyCandidateId'];
-}) {
+  addAction,
+  onRemove,
+  pendingValue = null,
+  error = null,
+  note = null,
+  activeGroupRef,
+}: ContactTagsCardProps) {
   const groups = groupTagsByNamespace(tags);
   return (
-    <CardShell title="Tags">
+    <CardShell title="Tags" action={addAction}>
       <div className="space-y-3">
+        {note === null ? null : <p className="text-xs text-muted-foreground">{note}</p>}
         {groups.length === 0 ? (
           <p className="text-xs text-muted-foreground">No tags yet.</p>
         ) : (
-          groups.map((group) => (
+          groups.map((group, index) => (
             <div key={group.namespace} className="space-y-1">
               <p className={FIELD_LABEL}>{formatTagNamespace(group.namespace)}</p>
-              {group.active.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No active tags.</p>
-              ) : (
-                <div className="flex flex-wrap items-center gap-1">
-                  {group.active.map((tag) => (
-                    <Badge
-                      key={`${tag.value}-${tag.startedAt}`}
-                      variant="outline"
-                      className="tabular-nums"
-                    >
-                      {tag.value}
-                    </Badge>
-                  ))}
-                </div>
-              )}
+              <span ref={activeGroupRef} tabIndex={-1} className="block outline-none">
+                {group.active.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No active tags.</p>
+                ) : (
+                  <span className="flex flex-wrap items-center gap-1">
+                    {group.active.map((tag) => (
+                      <Badge
+                        key={`${tag.value}-${tag.startedAt}`}
+                        variant="outline"
+                        className={cn(
+                          'gap-1 tabular-nums',
+                          pendingValue === tag.value && 'opacity-60'
+                        )}
+                      >
+                        {tag.value}
+                        {onRemove === undefined ? null : (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${formatTagNamespace(tag.namespace)} ${tag.value}`}
+                            disabled={pendingValue !== null}
+                            onClick={() => onRemove(tag)}
+                            className="rounded-sm text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </Badge>
+                    ))}
+                  </span>
+                )}
+              </span>
+              {index === 0 && error !== null ? (
+                <p className="text-xs text-destructive">{error}</p>
+              ) : null}
               {group.removed.map((tag) => (
                 <div
                   key={`${tag.value}-${tag.startedAt}`}
