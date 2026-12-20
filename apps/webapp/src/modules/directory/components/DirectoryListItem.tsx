@@ -1,9 +1,11 @@
 'use client';
 
+import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 
 import type { ContactListRow } from '../types';
 import {
+  AccountMark,
   BatchTagBadges,
   ContactStageBadge,
   DuplicateBadge,
@@ -12,13 +14,7 @@ import {
 } from './DirectoryPrimitives';
 import { visibleBatchYears } from '../utils/tags';
 
-import { buttonVariants } from '@/components/ui/button';
-import {
-  DataListField,
-  DataListItem,
-  DataListItemFooter,
-  DataListItemHeader,
-} from '@/components/ui/data-list';
+import { DataListItem } from '@/components/ui/data-list';
 
 export function DirectoryListItem({
   row,
@@ -29,50 +25,30 @@ export function DirectoryListItem({
 }) {
   const years = visibleBatchYears(row.tags, selectedBatchYears);
   return (
-    <DataListItem>
-      <DataListItemHeader
-        title={
-          <Link
-            href={`/app/contacts/${row.memberId}`}
-            className="truncate underline-offset-4 hover:underline"
-          >
-            {row.displayName}
-          </Link>
-        }
+    <DataListItem className="group/item">
+      <Link
+        href={`/app/contacts/${row.memberId}`}
+        className="block rounded-lg px-3 py-2 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <ContactStageBadge stage={row.stage} />
-      </DataListItemHeader>
-      <DataListField label="Member">
-        <MemberId memberId={row.memberId} link />
-      </DataListField>
-      {years.length > 0 && (
-        <DataListField label="JCEP batch">
-          <BatchTagBadges years={years} className="justify-end" />
-        </DataListField>
-      )}
-      <DataListField label="Phone">
-        <MaskedPhone last4={row.phoneLast4} />
-      </DataListField>
-      <DataListField label="Account">
-        <span
-          className={row.hasAccount ? 'text-xs text-foreground' : 'text-xs text-muted-foreground'}
-        >
-          {row.hasAccount ? 'Linked' : 'No account'}
+        <span className="flex min-w-0 items-center justify-between gap-2">
+          <span className="block min-w-0 flex-1 truncate text-sm font-semibold text-foreground underline-offset-4 group-hover/item:underline">
+            {row.displayName}
+          </span>
+          <ContactStageBadge stage={row.stage} />
         </span>
-      </DataListField>
-      {row.possibleDuplicate && (
-        <div className="px-4 pb-2">
-          <DuplicateBadge />
-        </div>
-      )}
-      <DataListItemFooter>
-        <Link
-          href={`/app/contacts/${row.memberId}`}
-          className={buttonVariants({ variant: 'outline', size: 'sm' })}
-        >
-          Open record
-        </Link>
-      </DataListItemFooter>
+        <span className="mt-1 flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1">
+          <MemberId memberId={row.memberId} />
+          <MaskedPhone last4={row.phoneLast4} />
+          <AccountMark hasAccount={row.hasAccount} />
+          {years.length > 0 && <BatchTagBadges years={years} />}
+          <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </span>
+        {row.possibleDuplicate && (
+          <span className="mt-1.5 flex">
+            <DuplicateBadge />
+          </span>
+        )}
+      </Link>
     </DataListItem>
   );
 }
