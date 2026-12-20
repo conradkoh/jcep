@@ -3,6 +3,7 @@ import { api } from '@workspace/backend/convex/_generated/api';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { expect, test } from '../../fixtures/admin.fixture';
+import { expectNoHorizontalOverflow } from '../../support/overflow';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_DOWNSTREAM } from '../../support/tags';
 
@@ -90,10 +91,7 @@ test.describe('contact batch filter', { tag: TAG_DOWNSTREAM }, () => {
       const badges = page.locator('[data-slot="batch-tag-badges"]:visible');
       await expect(badges.first()).toHaveText(target.year);
 
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-      );
-      expect(overflow).toBeLessThanOrEqual(0);
+      await expectNoHorizontalOverflow(page, `batch filter at ${width}`);
     });
   }
 
@@ -127,10 +125,7 @@ test.describe('contact batch filter', { tag: TAG_DOWNSTREAM }, () => {
       const maxHeight = width === 390 ? 152 : width === 768 ? 108 : 64;
       expect(cardBox.height).toBeLessThanOrEqual(maxHeight);
 
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-      );
-      expect(overflow).toBeLessThanOrEqual(0);
+      await expectNoHorizontalOverflow(page, `toolbar at ${width}`);
     }
   });
 
