@@ -10,7 +10,7 @@ A merge to `master` migrates the production deployment. You do not run a command
 2. It starts `migrations:runAll`.
 3. It polls `migrations:getRunAllStatus` until every step is done, one step fails, or the wait limit passes.
 
-`runAll` runs twenty steps in one order. The first twelve are the older steps. The last eight are the backfill steps:
+`runAll` runs twenty-two steps in one order. The first twelve are the older steps. The last ten are the backfill steps:
 
 | #   | Step                                               | Effect                                                     |
 | --- | -------------------------------------------------- | ---------------------------------------------------------- |
@@ -22,8 +22,10 @@ A merge to `master` migrates the production deployment. You do not run a command
 | 18  | `directory/backfill:backfillParticipantContacts`   | Links each rotation participant to its application contact |
 | 19  | `directory/backfill:backfillReviewFormContacts`    | Links the Junior Commander and buddy sides of each form    |
 | 20  | `directory/backfill:backfillDuplicateSuggestions`  | Writes duplicate hints for all contacts                    |
+| 21  | `candidates/backfill:backfillCandidateRoles`       | Opens the `candidate` role on each migrated contact        |
+| 22  | `candidates/backfill:backfillCandidateTags`        | Writes one `jcep_batch` tag per membership                 |
 
-The order matters. A later contact step must see every contact an earlier step creates. The duplicate step is last, because a done step never runs again.
+The order matters. A later contact step must see every contact an earlier step creates. The duplicate step runs after every contact step, because a done step never runs again. The role and tag steps run last, because they read the contacts and memberships the earlier steps create.
 
 ## A red migrate job
 
