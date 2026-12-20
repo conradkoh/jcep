@@ -40,3 +40,14 @@ This section replaces an earlier open question. The coordinator decided on 2026-
 Do not tighten these behaviours without a product decision. This includes adding a login, hiding role tokens, or hiding submitted state. Raise it as a product question, not as a defect.
 
 Evidence: review `mn7dp90tm23f6zs0qf7yx9rzmx8kecch@1`.
+
+## Token route: contact names are read-only
+
+The Buddy and Junior Commander names on `/review/token/[token]` are owned by the contact directory. They are read-only on the token route (PRD R8, D12).
+
+- The token page shows no commander picker, no member ID, and no directory data.
+- `updateParticularsByToken` refuses `buddyName` and `juniorCommanderName` arguments and leaves the form unchanged.
+- The token read payload carries no contact links and no member IDs. `toTokenForm` omits both contact link fields.
+- Rotation, age group, and evaluation date stay editable for an unexpired token on an unsubmitted form.
+
+Signed-in editors with form edit authority and `directory:manage` change both names through the contact picker or create-and-link flow in `updateParticularsContact`.

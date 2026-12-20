@@ -320,13 +320,13 @@ pnpm -s jcep contacts list --dev --json
 
 `review-forms` needs `reviews:manage`, except `link`, which needs `rotations:manage`. Writes need `--dev` or `--prod`, and they skip the reference write gate.
 
-| Command                        | What it does                                                        | Flags                                                                                                     | Result (`data`)           |
-| ------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `review-forms list`            | Lists active forms for one year, newest first. One page of 50 rows. | `--year <yyyy>` (required), `--rotation <1-4>`, `--status <status>`, `--cursor <token>`                   | `{items, nextCursor}`     |
-| `review-forms show <formId>`   | Shows one form, including an archived form.                         | none                                                                                                      | form projection           |
-| `review-forms create`          | Creates a form from a participant.                                  | `--participant <participantId>`, `--buddy-contact <memberId>`                                             | `{formId}`                |
-| `review-forms update <formId>` | Changes the particulars. Give at least one field.                   | `--evaluation-date <yyyy-mm-dd>`, `--buddy-name <name>`, `--jc-name <name>`, `--age-group RK\|DR\|AR\|ER` | `{formId}`                |
-| `review-forms link <formId>`   | Links a form to a participant.                                      | `--participant <participantId>`                                                                           | `{formId, participantId}` |
+| Command                        | What it does                                                        | Flags                                                                                                                   | Result (`data`)           |
+| ------------------------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `review-forms list`            | Lists active forms for one year, newest first. One page of 50 rows. | `--year <yyyy>` (required), `--rotation <1-4>`, `--status <status>`, `--cursor <token>`                                 | `{items, nextCursor}`     |
+| `review-forms show <formId>`   | Shows one form, including an archived form.                         | none                                                                                                                    | form projection           |
+| `review-forms create`          | Creates a form from a participant.                                  | `--participant <participantId>`, `--buddy-contact <memberId>`                                                           | `{formId}`                |
+| `review-forms update <formId>` | Changes the particulars. Give at least one field.                   | `--evaluation-date <yyyy-mm-dd>`, `--buddy-contact <memberId>`, `--jc-contact <memberId>`, `--age-group RK\|DR\|AR\|ER` | `{formId}`                |
+| `review-forms link <formId>`   | Links a form to a participant.                                      | `--participant <participantId>`                                                                                         | `{formId, participantId}` |
 
 Statuses are `not_started`, `in_progress`, `complete`, and `submitted`.
 
@@ -334,7 +334,8 @@ Form projection fields: `id`, `year`, `rotationNumber`, `rotationId`, `participa
 
 Rules:
 
-- **Create.** The year, slot, evaluation date, and junior commander come from the participant's contact. The buddy is a commander contact. The CLI copies its name onto the form. A buddy contact that is not a commander exits 2 `INVALID_INPUT`. `--buddy-name` is not a create flag.
+- **Create.** The year, slot, evaluation date, and junior commander come from the participant's contact. The buddy is a commander contact, given by member ID. The CLI copies its name onto the form. A buddy contact that is not a commander exits 2 `INVALID_INPUT`.
+- **Contacts.** A contact link update copies the contact display name onto the form. The Buddy contact must be an active commander. A missing contact exits 6 `NOT_FOUND`. An archived, merged or non-commander buddy contact exits 2 `INVALID_INPUT`. Create a contact first with `contacts create --name <text> --commander`.
 - **One active form per participant.** A second create or link for the same participant exits 4 `REFERENCE_IN_USE`.
 - **Live link.** A form linked to another live participant exits 7 `CONFLICT`. Remove that participant from its rotation first, then link again.
 - **Submitted forms.** An update to a submitted form exits 2 `INVALID_INPUT`.
