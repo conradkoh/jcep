@@ -776,8 +776,8 @@ export function createConvexBackend(options: {
           sessionId: sessionId as SessionId,
           formId: input.formId,
           evaluationDate: input.evaluationDate,
-          buddyName: input.buddyName,
-          juniorCommanderName: input.juniorCommanderName,
+          buddyContact: input.buddyContact,
+          juniorCommanderContact: input.juniorCommanderContact,
           ageGroup: input.ageGroup,
         });
         return { formId: String(result.formId) };

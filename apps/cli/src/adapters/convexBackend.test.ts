@@ -599,10 +599,19 @@ describe('createConvexBackend: operator roster and review forms', () => {
 
   it('updateReviewForm posts only the fields it was given', async () => {
     const { backend, sent } = recording(() => success({ formId: 'form-1' }));
-    await backend.updateReviewForm('sess', { formId: 'form-1', buddyName: 'New Buddy' });
+    await backend.updateReviewForm('sess', {
+      formId: 'form-1',
+      buddyContact: 'M00002',
+      juniorCommanderContact: 'M00003',
+    });
     expect(sent[0]).toEqual({
       path: 'reviewForms:updateParticularsForOperator',
-      args: { sessionId: 'sess', formId: 'form-1', buddyName: 'New Buddy' },
+      args: {
+        sessionId: 'sess',
+        formId: 'form-1',
+        buddyContact: 'M00002',
+        juniorCommanderContact: 'M00003',
+      },
     });
   });
 

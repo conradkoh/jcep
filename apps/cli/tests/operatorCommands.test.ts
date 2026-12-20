@@ -595,36 +595,118 @@ describe('review form commands', () => {
     expect(writeCalls(result)).toEqual([]);
   });
 
-  it('refuses a blank junior commander name and maps --jc-name to juniorCommanderName', async () => {
+  it('refuses a blank contact value and maps --buddy-contact and --jc-contact', async () => {
     const harness = createHarness();
     const blank = await harness.run([
       'review-forms',
       'update',
       FORM_ID,
-      '--jc-name',
+      '--jc-contact',
       '   ',
       '--dev',
       '--yes',
       '--json',
     ]);
     expect(blank.exitCode).toBe(2);
-    expect(writeCalls(blank)).toEqual([]);
+    expect(envelope(blank.stdout).error?.code).toBe('USAGE_INVALID_ARGUMENT');
+    expect(blank.backendCalls).toEqual([]);
 
-    const named = await harness.run([
+    const buddy = await harness.run([
       'review-forms',
       'update',
       FORM_ID,
-      '--jc-name',
-      'Ada Lim',
+      '--buddy-contact',
+      'M00002',
       '--dev',
       '--yes',
       '--json',
     ]);
-    expect(named.exitCode).toBe(0);
-    expect(named.backendCalls.find((c) => c.method === 'updateReviewForm')?.args).toEqual([
+    expect(buddy.exitCode).toBe(0);
+    expect(buddy.backendCalls.find((c) => c.method === 'updateReviewForm')?.args).toEqual([
       SESSION_ID,
-      { formId: FORM_ID, juniorCommanderName: 'Ada Lim' },
+      { formId: FORM_ID, buddyContact: 'M00002' },
     ]);
+
+    const juniorCommander = await harness.run([
+      'review-forms',
+      'update',
+      FORM_ID,
+      '--jc-contact',
+      'M00003',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(juniorCommander.exitCode).toBe(0);
+    expect(juniorCommander.backendCalls.find((c) => c.method === 'updateReviewForm')?.args).toEqual(
+      [SESSION_ID, { formId: FORM_ID, juniorCommanderContact: 'M00003' }]
+    );
+  });
+
+  it('rejects the removed --buddy-name and --jc-name flags before any backend call', async () => {
+    for (const flag of ['--buddy-name', '--jc-name']) {
+      const harness = createHarness();
+      const result = await harness.run([
+        'review-forms',
+        'update',
+        FORM_ID,
+        flag,
+        'Ada Lim',
+        '--dev',
+        '--yes',
+        '--json',
+      ]);
+      expect(result.exitCode).toBe(2);
+      expect(envelope(result.stdout).error?.code).toBe('USAGE_FLAG_NOT_FOR_COMMAND');
+      expect(result.backendCalls).toEqual([]);
+      expect(result.credentialCalls).toEqual([]);
+    }
+  });
+
+  it('shows the form-or-contact not-found copy on a missing contact', async () => {
+    const harness = createHarness({
+      backend: {
+        updateReviewForm: async () => {
+          throw new BackendError('not_found');
+        },
+      },
+    });
+    const result = await harness.run([
+      'review-forms',
+      'update',
+      FORM_ID,
+      '--buddy-contact',
+      'M99999',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(result.exitCode).toBe(6);
+    expect(envelope(result.stdout).error?.message).toBe(
+      'The review form or contact was not found on the target. Check the IDs and the target.'
+    );
+  });
+
+  it('maps a contact refusal to INVALID_INPUT with exit 2', async () => {
+    const harness = createHarness({
+      backend: {
+        updateReviewForm: async () => {
+          throw new BackendError('invalid_input');
+        },
+      },
+    });
+    const result = await harness.run([
+      'review-forms',
+      'update',
+      FORM_ID,
+      '--buddy-contact',
+      'M00002',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(envelope(result.stdout).error?.code).toBe('INVALID_INPUT');
   });
 
   it('creates a form from a participant and returns only the form id', async () => {
@@ -711,8 +793,8 @@ describe('review form commands', () => {
       'review-forms',
       'update',
       FORM_ID,
-      '--buddy-name',
-      'Buddy',
+      '--buddy-contact',
+      'M00002',
       '--dev',
       '--yes',
       '--json',
@@ -939,7 +1021,7 @@ const ID_VALIDATION_CASES: readonly IdValidationCase[] = [
   {
     title: 'review-forms update',
     label: 'form ID',
-    argv: (id) => ['review-forms', 'update', id, '--buddy-name', 'Buddy', ...WRITE_SUFFIX],
+    argv: (id) => ['review-forms', 'update', id, '--buddy-contact', 'M00002', ...WRITE_SUFFIX],
   },
   {
     title: 'review-forms link (form ID)',

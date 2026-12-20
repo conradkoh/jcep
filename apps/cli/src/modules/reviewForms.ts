@@ -45,6 +45,8 @@ const MISSING_FORM_COPY =
   'Error: No review form with that ID on the target. Check the ID and the target.';
 const MISSING_FORM_OR_PARTICIPANT_COPY =
   'Error: The form or participant was not found on the target. Check the IDs and the target.';
+const MISSING_FORM_OR_CONTACT_COPY =
+  'Error: The review form or contact was not found on the target. Check the IDs and the target.';
 const DESTINATION_HAS_FORM_COPY = 'Error: The participant already has an active review form.';
 const LIVE_LINK_COPY =
   'Error: The form is linked to another live participant. Remove that participant from its rotation first, then link again.';
@@ -256,8 +258,8 @@ const createCommand: CommandSpec = {
 
 interface ParticularsUpdate {
   evaluationDate: number | undefined;
-  buddyName: string | undefined;
-  juniorCommanderName: string | undefined;
+  buddyContact: string | undefined;
+  juniorCommanderContact: string | undefined;
   ageGroup: AgeGroup | undefined;
 }
 
@@ -267,11 +269,11 @@ function readParticularsUpdate(ctx: CommandContext, input: CommandInput): Partic
     evaluationDate: mapOptional(flagValue(ctx, input, '--evaluation-date'), (value) =>
       parseOperatorDate(value, MODULE)
     ),
-    buddyName: mapOptional(flagValue(ctx, input, '--buddy-name'), (value) =>
-      requireText(value, 'buddy name', MODULE)
+    buddyContact: mapOptional(flagValue(ctx, input, '--buddy-contact'), (value) =>
+      requireText(value, 'buddy contact', MODULE)
     ),
-    juniorCommanderName: mapOptional(flagValue(ctx, input, '--jc-name'), (value) =>
-      requireText(value, 'junior commander name', MODULE)
+    juniorCommanderContact: mapOptional(flagValue(ctx, input, '--jc-contact'), (value) =>
+      requireText(value, 'junior commander contact', MODULE)
     ),
     ageGroup: mapOptional(flagValue(ctx, input, '--age-group'), (value) =>
       parseAgeGroup(value, MODULE)
@@ -297,13 +299,22 @@ const updateCommand: CommandSpec = {
       value: { placeholder: 'yyyy-mm-dd' },
       summary: 'Evaluation date, read as midnight UTC.',
     },
-    { name: '--buddy-name', value: { placeholder: 'name' }, summary: 'Buddy name.' },
-    { name: '--jc-name', value: { placeholder: 'name' }, summary: 'Junior commander name.' },
+    {
+      name: '--buddy-contact',
+      value: { placeholder: 'member-id' },
+      summary: 'Buddy commander contact (member ID).',
+    },
+    {
+      name: '--jc-contact',
+      value: { placeholder: 'member-id' },
+      summary: 'Junior commander contact (member ID).',
+    },
     { name: '--age-group', value: { placeholder: 'RK|DR|AR|ER' }, summary: 'Age group.' },
   ],
   helpLines: [
     'Give at least one field.',
     'Omitted fields keep their stored values.',
+    'The Buddy contact must be an active commander.',
     'A submitted form cannot change.',
   ],
   changesData: true,
@@ -315,7 +326,7 @@ const updateCommand: CommandSpec = {
       REVIEWS_MANAGE_PERMISSION,
       `Update review form ${sanitizeInline(formId)}`,
       (sessionId) => ctx.backend.updateReviewForm(sessionId, { formId, ...fields }),
-      { recordId: formId, notFound: MISSING_FORM_COPY }
+      { recordId: formId, notFound: MISSING_FORM_OR_CONTACT_COPY }
     );
     if (result === null) return cancelledOperatorWrite(ctx);
     return {

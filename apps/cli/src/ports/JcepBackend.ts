@@ -354,8 +354,8 @@ export interface JcepBackend {
     input: {
       formId: string;
       evaluationDate?: number;
-      buddyName?: string;
-      juniorCommanderName?: string;
+      buddyContact?: string;
+      juniorCommanderContact?: string;
       ageGroup?: AgeGroup;
     }
   ): Promise<{ formId: string }>;
