@@ -31,8 +31,8 @@ describe('DataList', () => {
     expect(screen.getByRole('button', { name: 'Action' })).toBeInTheDocument();
   });
 
-  it('lets the header title shrink and wrap below the badge', () => {
-    const { container } = render(
+  it('lets the header title shrink and wrap beside the badge', () => {
+    render(
       <DataList>
         <DataListItem>
           <DataListItemHeader title="Alexandria Montgomery-Fitzgerald O’Connor">
@@ -41,9 +41,9 @@ describe('DataList', () => {
         </DataListItem>
       </DataList>
     );
-    const title = container.querySelector('[data-slot="data-list-item-header"]')
-      ?.firstElementChild as HTMLElement;
+    const title = screen.getByText('Alexandria Montgomery-Fitzgerald O’Connor');
     expect(title).toHaveClass('min-w-0');
     expect(title).toHaveClass('wrap-anywhere');
+    expect(screen.getByText('COMMANDER')).toBeInTheDocument();
   });
 });
