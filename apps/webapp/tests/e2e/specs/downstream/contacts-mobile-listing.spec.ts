@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
@@ -35,6 +35,26 @@ async function searchMember(page: Page, memberId: string): Promise<void> {
   await expect(page.locator(`a[href="/app/contacts/${memberId}"]:visible`).first()).toBeVisible({
     timeout: 15_000,
   });
+}
+
+/** Open the list at one phone width, search one member, and return its single card. */
+async function openMemberCard(page: Page, width: number, memberId: string): Promise<Locator> {
+  await page.setViewportSize({ width, height: 844 });
+  await page.goto('/app/contacts');
+  await searchMember(page, memberId);
+
+  const card = page.locator('[data-slot="data-list-item"]').first();
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card.getByRole('link')).toHaveCount(1);
+  await expect(card.locator('a, button')).toHaveCount(1);
+  return card;
+}
+
+/** The rendered card height in whole CSS pixels. */
+async function cardHeight(card: Locator, label: string): Promise<number> {
+  const box = await card.boundingBox();
+  expect(box, `card has a box ${label}`).not.toBeNull();
+  return Math.round(box?.height ?? 0);
 }
 
 test.describe('contact listing width and density', { tag: TAG_DOWNSTREAM }, () => {
@@ -86,23 +106,15 @@ test.describe('contact listing width and density', { tag: TAG_DOWNSTREAM }, () =
     const subject = await createE2eContact(client, await sessionIdFrom(page), LONG_NAME_LABEL);
 
     for (const width of PHONE_WIDTHS) {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto('/app/contacts');
-      await searchMember(page, subject.memberId);
-
-      const card = page.locator('[data-slot="data-list-item"]').first();
-      await expect(card).toBeVisible({ timeout: 15_000 });
-      await expect(card.getByRole('link')).toHaveCount(1);
-      await expect(card.locator('a, button')).toHaveCount(1);
-
-      const box = await card.boundingBox();
-      expect(Math.round(box?.height ?? 0), `card height at ${width}`).toBe(CARD_HEIGHT);
+      const card = await openMemberCard(page, width, subject.memberId);
+      const label = `at ${width}`;
+      expect(await cardHeight(card, label), `card height ${label}`).toBe(CARD_HEIGHT);
 
       const name = card.getByText(subject.displayName, { exact: true });
       const clipped = await name.evaluate((element) => element.scrollWidth - element.clientWidth);
-      expect(clipped, `name clips inside one line at ${width}`).toBeGreaterThan(0);
+      expect(clipped, `name clips inside one line ${label}`).toBeGreaterThan(0);
 
-      await expectNoHorizontalOverflow(page, `card at ${width}`);
+      await expectNoHorizontalOverflow(page, `card ${label}`);
     }
   });
 
@@ -120,21 +132,13 @@ test.describe('contact listing width and density', { tag: TAG_DOWNSTREAM }, () =
     });
 
     for (const width of PHONE_WIDTHS) {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto('/app/contacts');
-      await searchMember(page, subject.memberId);
-
-      const card = page.locator('[data-slot="data-list-item"]').first();
-      await expect(card).toBeVisible({ timeout: 15_000 });
-      await expect(card.getByRole('link')).toHaveCount(1);
-      await expect(card.locator('a, button')).toHaveCount(1);
+      const card = await openMemberCard(page, width, subject.memberId);
+      const label = `at ${width}`;
       await expect(card.getByRole('link').getByText('POSSIBLE DUPLICATE')).toHaveCount(1);
 
-      const box = await card.boundingBox();
-      expect(Math.round(box?.height ?? 0), `duplicate card height at ${width}`).toBe(
-        CARD_HEIGHT_WITH_DUPLICATE
-      );
-      await expectNoHorizontalOverflow(page, `duplicate card at ${width}`);
+      const height = await cardHeight(card, `duplicate ${label}`);
+      expect(height, `duplicate card height ${label}`).toBe(CARD_HEIGHT_WITH_DUPLICATE);
+      await expectNoHorizontalOverflow(page, `duplicate card ${label}`);
     }
   });
 });
