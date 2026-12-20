@@ -14,33 +14,40 @@ import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, type QueryCtx, mutation, query } from './_generated/server';
 import { resolveReviewViewer } from './directory/reviewAccess';
 import {
+  appendAudit,
   ensureApplicationContact,
   getContactForUser,
+  insertContact,
   loadMemberIds,
   memberIdOf,
   requireAssignableContact,
+  type AuditActor,
+  type DuplicateMatch,
 } from './directory/store';
 import { getLatestPublishedBank } from './reviewQuestionBanks';
 import { paginateReferencePage } from './utils/referencePagination';
 import {
   invalidReferenceInput,
+  referenceConflict,
   referenceInUse,
   referenceRowNotFound,
   requireNonblankName,
 } from './utils/referenceWrites';
 import { generateSecureToken, isTokenExpired } from './utils/tokenUtils';
 import {
+  DIRECTORY_MANAGE_PERMISSION,
   hasPermission,
   REVIEWS_MANAGE_PERMISSION,
   requireAuthenticatedPermission,
 } from '../application/auth';
+import { normalizeName } from '../application/directory/contract';
 import type { Page } from '../application/referenceOperatorContracts';
 import {
   BASELINE_QUESTION_BANK_GENERATION,
   CURRENT_REVIEW_SCHEMA_VERSION,
 } from '../application/review/contract';
 import { getSectionCompletionSummary } from '../application/review/sectionCompletion';
-import { getAuthUser } from '../modules/auth/getAuthUser';
+import { getAuthUser } from '../modules/auth/session';
 
 // Schema version constant
 export const CURRENT_SCHEMA_VERSION = 1;
@@ -235,16 +242,19 @@ export const getReviewForm = query({
 
     requireLegacyReadableBank(form, args.questionBankProtocol);
 
+    // Person-facing detail carries the linked contact member IDs, like the lists do.
+    const [formWithMemberIds] = await withMemberIds(ctx, [form]);
+
     // V2: Filter responses based on visibility settings
     // Admins always see everything
     if (isAdmin) {
-      return { ...form, viewerAccess };
+      return { ...formWithMemberIds, viewerAccess };
     }
 
     // Filter buddy responses if JC shouldn't see them
     if (isJC && !form.buddyResponsesVisibleToJC) {
       return {
-        ...form,
+        ...formWithMemberIds,
         buddyEvaluation: null,
         viewerAccess,
       };
@@ -253,14 +263,14 @@ export const getReviewForm = query({
     // Filter JC responses if buddy shouldn't see them
     if (isBuddy && !form.jcResponsesVisibleToBuddy) {
       return {
-        ...form,
+        ...formWithMemberIds,
         jcReflection: null,
         jcFeedback: null,
         viewerAccess,
       };
     }
 
-    return { ...form, viewerAccess };
+    return { ...formWithMemberIds, viewerAccess };
   },
 });
 
@@ -1048,6 +1058,8 @@ export const updateParticulars = mutation({
       throw new Error('Not authorized to update particulars');
     }
 
+    refuseNameArguments(args);
+
     await ctx.db.patch('reviewForms', args.formId, buildParticularsPatch(args));
   },
 });
@@ -1056,8 +1068,6 @@ export const updateParticulars = mutation({
 type ParticularsFields = {
   rotationYear?: number;
   rotationNumber?: number;
-  buddyName?: string;
-  juniorCommanderName?: string;
   ageGroup?: 'RK' | 'DR' | 'AR' | 'ER';
   evaluationDate?: number;
 };
@@ -1069,14 +1079,192 @@ function buildParticularsPatch(fields: ParticularsFields): Partial<Doc<'reviewFo
   if (fields.rotationYear !== undefined) updates.rotationYear = fields.rotationYear;
   if (fields.rotationNumber !== undefined)
     applyRotationNumberUpdate(updates, fields.rotationNumber);
-  if (fields.buddyName !== undefined) updates.buddyName = fields.buddyName;
-  if (fields.juniorCommanderName !== undefined) {
-    updates.juniorCommanderName = fields.juniorCommanderName;
-  }
   if (fields.ageGroup !== undefined) updates.ageGroup = fields.ageGroup;
   if (fields.evaluationDate !== undefined) updates.evaluationDate = fields.evaluationDate;
   return updates;
 }
+
+const contactFieldRoleValidator = v.union(v.literal('buddy'), v.literal('juniorCommander'));
+type ContactFieldRole = 'buddy' | 'juniorCommander';
+
+/** Refuse a contact that cannot link to this role. Reuses the directory refusal messages. */
+async function requireLinkableContact(
+  ctx: MutationCtx,
+  role: ContactFieldRole,
+  ref: string
+): Promise<Doc<'contacts'>> {
+  const contact = await requireAssignableContact(ctx, ref);
+  if (role === 'buddy' && contact.stage !== 'commander') {
+    throw invalidReferenceInput('Buddy must be a commander contact');
+  }
+  return contact;
+}
+
+/** Refuse an exact active same-scope name match. Return the trimmed display name. */
+async function requireFreshFieldName(
+  ctx: QueryCtx,
+  role: ContactFieldRole,
+  typedName: string
+): Promise<string> {
+  const displayName = requireNonblankName(typedName, 'Display name');
+  const nameKey = normalizeName(displayName);
+  const existing =
+    role === 'buddy'
+      ? await ctx.db
+          .query('contacts')
+          .withIndex('by_status_stage_name', (q) =>
+            q.eq('status', 'active').eq('stage', 'commander').eq('nameKey', nameKey)
+          )
+          .first()
+      : await ctx.db
+          .query('contacts')
+          .withIndex('by_status_name', (q) => q.eq('status', 'active').eq('nameKey', nameKey))
+          .first();
+  if (existing) throw referenceConflict('Contact with this name already exists');
+  return displayName;
+}
+
+/**
+ * Write link_review_form audits for a link change and return the form patch that links the
+ * role and refreshes the name snapshot. The caller commits the patch in the same transaction.
+ * A same-contact save writes no audit row.
+ */
+async function applyFormContactLink(
+  ctx: MutationCtx,
+  form: Doc<'reviewForms'>,
+  role: ContactFieldRole,
+  target: { contactId: Id<'contacts'>; displayName: string },
+  actor: AuditActor
+): Promise<Partial<Doc<'reviewForms'>>> {
+  const current = role === 'buddy' ? form.buddyContactId : form.juniorCommanderContactId;
+  if (current !== target.contactId) {
+    const changes = [
+      {
+        field: role === 'buddy' ? 'buddyFormLink' : 'juniorCommanderFormLink',
+        before: current === undefined ? null : String(current),
+        after: String(target.contactId),
+      },
+    ];
+    await appendAudit(ctx, {
+      contactId: target.contactId,
+      action: 'link_review_form',
+      actor,
+      changes,
+      relatedId: String(form._id),
+    });
+    if (current !== undefined) {
+      await appendAudit(ctx, {
+        contactId: current,
+        action: 'link_review_form',
+        actor,
+        changes,
+        relatedId: String(form._id),
+      });
+    }
+  }
+  return role === 'buddy'
+    ? { buddyContactId: target.contactId, buddyName: target.displayName }
+    : { juniorCommanderContactId: target.contactId, juniorCommanderName: target.displayName };
+}
+
+/** No particulars path accepts a name-only edit (PRD R7, R8). */
+function refuseNameArguments(args: { buddyName?: string; juniorCommanderName?: string }): void {
+  if (args.buddyName !== undefined) {
+    throw invalidReferenceInput('Buddy name must change through a contact link');
+  }
+  if (args.juniorCommanderName !== undefined) {
+    throw invalidReferenceInput('Junior Commander name must change through a contact link');
+  }
+}
+
+/**
+ * Link an existing contact, or create and link a new one, for one contact field of a form.
+ * One transaction owns the contact create, role row, link, name snapshot, audit and hints.
+ * `expectedContactId` is the link the field saw when it opened, so a concurrent link is a
+ * CONFLICT rather than a silent overwrite.
+ */
+export const updateParticularsContact = mutation({
+  args: {
+    ...SessionIdArg,
+    formId: v.id('reviewForms'),
+    role: contactFieldRoleValidator,
+    expectedContactId: v.union(v.id('contacts'), v.null()),
+    save: v.union(
+      v.object({ contactId: v.id('contacts') }),
+      v.object({
+        create: v.object({
+          displayName: v.string(),
+          phone: v.optional(v.string()),
+          email: v.optional(v.string()),
+          birthYear: v.optional(v.number()),
+        }),
+      })
+    ),
+  },
+  handler: async (
+    ctx,
+    args
+  ): Promise<{
+    contactId: Id<'contacts'>;
+    memberId: string;
+    possibleDuplicates: DuplicateMatch[];
+  }> => {
+    const user = await getAuthUser(ctx, { sessionId: args.sessionId });
+    requireAuthenticatedPermission(user, DIRECTORY_MANAGE_PERMISSION);
+
+    const form = await ctx.db.get('reviewForms', args.formId);
+    if (!form) throw referenceRowNotFound('Review form not found');
+
+    const isAdmin = hasPermission(user, REVIEWS_MANAGE_PERMISSION);
+    if (!isAdmin && form.createdBy !== user._id) {
+      throw new ConvexError({
+        code: 'FORBIDDEN',
+        message: 'Not authorized to update particulars',
+      });
+    }
+    if (form.status === 'submitted') throw referenceConflict('Form was submitted');
+
+    const current = args.role === 'buddy' ? form.buddyContactId : form.juniorCommanderContactId;
+    if ((current ?? null) !== args.expectedContactId) {
+      throw referenceConflict('Form link changed');
+    }
+
+    const actor: AuditActor = { kind: 'user', userId: user._id };
+
+    if ('create' in args.save) {
+      const displayName = await requireFreshFieldName(ctx, args.role, args.save.create.displayName);
+      const created = await insertContact(ctx, {
+        displayName,
+        phone: args.save.create.phone,
+        email: args.save.create.email,
+        birthYear: args.save.create.birthYear,
+        actor,
+        initialRoles:
+          args.role === 'buddy' ? [{ role: 'commander', source: 'promotion' }] : undefined,
+      });
+      const linkPatch = await applyFormContactLink(
+        ctx,
+        form,
+        args.role,
+        { contactId: created.contactId, displayName },
+        actor
+      );
+      await ctx.db.patch('reviewForms', form._id, linkPatch);
+      return created;
+    }
+
+    const linked = await requireLinkableContact(ctx, args.role, args.save.contactId);
+    const linkPatch = await applyFormContactLink(
+      ctx,
+      form,
+      args.role,
+      { contactId: linked._id, displayName: linked.displayName },
+      actor
+    );
+    await ctx.db.patch('reviewForms', form._id, linkPatch);
+    return { contactId: linked._id, memberId: linked.memberId, possibleDuplicates: [] };
+  },
+});
 
 /**
  * Update the buddy evaluation section
@@ -1733,6 +1921,8 @@ export const updateParticularsByToken = mutation({
       throw new Error('Access token has expired');
     }
 
+    refuseNameArguments(args);
+
     await ctx.db.patch('reviewForms', args.formId, buildParticularsPatch(args));
   },
 });
@@ -1947,17 +2137,17 @@ export const updateParticularsForOperator = mutation({
     ...SessionIdArg,
     formId: v.string(),
     evaluationDate: v.optional(v.number()),
-    buddyName: v.optional(v.string()),
-    juniorCommanderName: v.optional(v.string()),
+    buddyContact: v.optional(v.string()),
+    juniorCommanderContact: v.optional(v.string()),
     ageGroup: v.optional(ageGroupValidator),
   },
   handler: async (ctx, args): Promise<{ formId: Id<'reviewForms'> }> => {
-    await requireReviewsManage(ctx, args);
+    const user = await requireReviewsManage(ctx, args);
 
     const provided = [
       args.evaluationDate,
-      args.buddyName,
-      args.juniorCommanderName,
+      args.buddyContact,
+      args.juniorCommanderContact,
       args.ageGroup,
     ].some((value) => value !== undefined);
     if (!provided) throw invalidReferenceInput('At least one field must be provided');
@@ -1970,22 +2160,46 @@ export const updateParticularsForOperator = mutation({
     if (!form) throw referenceRowNotFound('Review form not found');
     if (form.status === 'submitted') throw invalidReferenceInput('Cannot edit submitted form');
 
-    await ctx.db.patch(
-      'reviewForms',
-      formId,
-      buildParticularsPatch({
-        evaluationDate: args.evaluationDate,
-        buddyName:
-          args.buddyName === undefined
-            ? undefined
-            : requireNonblankName(args.buddyName, 'Buddy name'),
-        juniorCommanderName:
-          args.juniorCommanderName === undefined
-            ? undefined
-            : requireNonblankName(args.juniorCommanderName, 'Junior commander name'),
-        ageGroup: args.ageGroup,
-      })
-    );
+    // Resolve and validate every contact before the first write.
+    const buddy =
+      args.buddyContact === undefined
+        ? null
+        : await requireLinkableContact(ctx, 'buddy', args.buddyContact);
+    const juniorCommander =
+      args.juniorCommanderContact === undefined
+        ? null
+        : await requireLinkableContact(ctx, 'juniorCommander', args.juniorCommanderContact);
+
+    const actor: AuditActor = { kind: 'user', userId: user._id };
+    const patch: Partial<Doc<'reviewForms'>> = buildParticularsPatch({
+      evaluationDate: args.evaluationDate,
+      ageGroup: args.ageGroup,
+    });
+    if (buddy) {
+      Object.assign(
+        patch,
+        await applyFormContactLink(
+          ctx,
+          form,
+          'buddy',
+          { contactId: buddy._id, displayName: buddy.displayName },
+          actor
+        )
+      );
+    }
+    if (juniorCommander) {
+      Object.assign(
+        patch,
+        await applyFormContactLink(
+          ctx,
+          form,
+          'juniorCommander',
+          { contactId: juniorCommander._id, displayName: juniorCommander.displayName },
+          actor
+        )
+      );
+    }
+    await ctx.db.patch('reviewForms', formId, patch);
     return { formId };
   },
 });
