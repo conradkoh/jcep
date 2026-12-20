@@ -52,15 +52,26 @@ for (const viewport of [
       const year = new Date().getFullYear();
       let formId: Id<'reviewForms'> | undefined;
 
-      const buddy = await createE2eContact(client, sessionId, 'Links Buddy', {
+      // Both viewport tests run in parallel against one deployment, so the width
+      // keeps every contact name unique to this test.
+      const labelFor = (label: string) => `${label} ${viewport.width}`;
+
+      const buddy = await createE2eContact(client, sessionId, labelFor('Links Buddy'), {
         asCommander: true,
       });
-      const conflictBuddy = await createE2eContact(client, sessionId, 'Links Conflict Buddy', {
-        asCommander: true,
-      });
-      const jc = await createE2eContact(client, sessionId, 'Links JC');
-      const jcTarget = await createE2eContact(client, sessionId, 'Links JC Target');
-      const duplicateContact = await createE2eContact(client, sessionId, 'Links Duplicate');
+      const conflictBuddy = await createE2eContact(
+        client,
+        sessionId,
+        labelFor('Links Conflict Buddy'),
+        { asCommander: true }
+      );
+      const jc = await createE2eContact(client, sessionId, labelFor('Links JC'));
+      const jcTarget = await createE2eContact(client, sessionId, labelFor('Links JC Target'));
+      const duplicateContact = await createE2eContact(
+        client,
+        sessionId,
+        labelFor('Links Duplicate')
+      );
 
       try {
         ({ formId } = await client.mutation(api.reviewForms.createReviewForm, {
@@ -110,7 +121,7 @@ for (const viewport of [
             .toEqual([0, 0, 390, 844]);
         }
 
-        const newBuddyName = e2eContactName('Links New Buddy');
+        const newBuddyName = e2eContactName(labelFor('Links New Buddy'));
         await search.fill(newBuddyName);
         const createBuddy = dialog.getByRole('button', {
           name: `Create commander contact “${newBuddyName}”`,
