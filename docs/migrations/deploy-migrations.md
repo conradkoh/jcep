@@ -10,20 +10,19 @@ A merge to `master` migrates the production deployment. You do not run a command
 2. It starts `migrations:runAll`.
 3. It polls `migrations:getRunAllStatus` until every step is done, one step fails, or the wait limit passes.
 
-`runAll` runs twenty-two steps in one order. The first twelve are the older steps. The last ten are the backfill steps:
+`runAll` runs twenty-one steps in one order. The first twelve are the older steps. The last nine are the backfill steps:
 
 | #   | Step                                               | Effect                                                     |
 | --- | -------------------------------------------------- | ---------------------------------------------------------- |
-| 13  | `candidates/backfill:seedCandidateIdCounter`       | Ratchets the candidate id counter above every existing id  |
-| 14  | `directory/backfill:backfillCandidateContacts`     | Creates one contact with a member ID per active candidate  |
-| 15  | `candidates/backfill:backfillCandidateMemberships` | Opens one membership per active candidate                  |
-| 16  | `candidates/backfill:convertCandidateBatches`      | Converts birth-year catalogue rows to batch years          |
-| 17  | `directory/backfill:backfillApplicationContacts`   | Links or creates the contact of each application           |
-| 18  | `directory/backfill:backfillParticipantContacts`   | Links each rotation participant to its application contact |
-| 19  | `directory/backfill:backfillReviewFormContacts`    | Links the Junior Commander and buddy sides of each form    |
-| 20  | `directory/backfill:backfillDuplicateSuggestions`  | Writes duplicate hints for all contacts                    |
-| 21  | `candidates/backfill:backfillCandidateRoles`       | Opens the `candidate` role on each migrated contact        |
-| 22  | `candidates/backfill:backfillCandidateTags`        | Writes one `jcep_batch` tag per membership                 |
+| 13  | `directory/backfill:backfillCandidateContacts`     | Creates one contact with a member ID per active candidate  |
+| 14  | `candidates/backfill:backfillCandidateMemberships` | Opens one membership per active candidate                  |
+| 15  | `candidates/backfill:convertCandidateBatches`      | Converts birth-year catalogue rows to batch years          |
+| 16  | `directory/backfill:backfillApplicationContacts`   | Links or creates the contact of each application           |
+| 17  | `directory/backfill:backfillParticipantContacts`   | Links each rotation participant to its application contact |
+| 18  | `directory/backfill:backfillReviewFormContacts`    | Links the Junior Commander and buddy sides of each form    |
+| 19  | `directory/backfill:backfillDuplicateSuggestions`  | Writes duplicate hints for all contacts                    |
+| 20  | `candidates/backfill:backfillCandidateRoles`       | Opens the `candidate` role on each migrated contact        |
+| 21  | `candidates/backfill:backfillCandidateTags`        | Writes one `jcep_batch` tag per membership                 |
 
 The order matters. A later contact step must see every contact an earlier step creates. The duplicate step runs after every contact step, because a done step never runs again. The role and tag steps run last, because they read the contacts and memberships the earlier steps create.
 
