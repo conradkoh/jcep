@@ -16,9 +16,8 @@ import { questionsValidator, reviewStatusValidator } from '../application/review
  * Database schema definition for the application.
  * Defines all tables, their fields, and indexes for optimal querying.
  *
- * DEPRECATION NOTICE: The fields `expiresAt` and `expiresAtLabel` in the sessions table
- * are deprecated and no longer used for session expiry. They are only kept for migration
- * compatibility and will be removed in a future migration.
+ * DEPRECATED FIELDS: a deprecated field carries an `@deprecated` comment naming its replacement.
+ * The sessions fields `expiresAt` and `expiresAtLabel` stay only for migration compatibility.
  */
 export default defineSchema({
   /**
@@ -186,8 +185,10 @@ export default defineSchema({
         v.literal('username_password') // Traditional username/password (for future use)
       )
     ), // How the user authenticated for this session
-    expiresAt: v.optional(v.number()), // DEPRECATED: No longer used for session expiry. Kept for migration compatibility.
-    expiresAtLabel: v.optional(v.string()), // DEPRECATED: No longer used for session expiry. Kept for migration compatibility.
+    /** @deprecated No longer used for session expiry; kept for migration compatibility. */
+    expiresAt: v.optional(v.number()),
+    /** @deprecated No longer used for session expiry; kept for migration compatibility. */
+    expiresAtLabel: v.optional(v.string()),
     // Device and activity tracking for session management
     lastActivityAt: v.optional(v.number()), // Timestamp of last activity
     deviceInfo: v.optional(
@@ -312,7 +313,8 @@ export default defineSchema({
     // Particulars
     rotationYear: v.number(), // For indexing by year (e.g., 2025)
     rotationNumber: v.number(), // Rotation number within the year (1-4)
-    rotationQuarter: v.optional(v.number()), // DEPRECATED: use rotationNumber
+    /** @deprecated Use `rotationNumber`. Kept for forms created before rotation numbers. */
+    rotationQuarter: v.optional(v.number()),
     buddyUserId: v.union(v.id('users'), v.null()), // Null when buddy is text-only (token access)
     buddyName: v.string(), // Buddy's display name
     juniorCommanderUserId: v.union(v.id('users'), v.null()), // Null if JC not registered
@@ -735,9 +737,9 @@ export default defineSchema({
    */
   programmeCandidateBatches: defineTable({
     batchYear: v.optional(v.number()),
-    /** @deprecated legacy projection; read only by `convertCandidateBatches`. */
+    /** @deprecated Use `batchYear`. Legacy projection; read only by `convertCandidateBatches`. */
     birthYear: v.optional(v.number()),
-    /** @deprecated legacy projection; read only by `convertCandidateBatches`. */
+    /** @deprecated The catalogue holds no counts. Read only by `convertCandidateBatches`. */
     activeCount: v.optional(v.number()),
   })
     .index('by_batch_year', ['batchYear'])
