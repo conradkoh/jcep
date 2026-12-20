@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, GitMerge, Unlink } from 'lucide-react';
+import { AlertTriangle, Archive, GitMerge, Unlink, UserCheck } from 'lucide-react';
 import Link from 'next/link';
 
 import { CONTACT_STAGE_LABELS, type ContactStage, type ContactStatus } from '../types';
@@ -148,6 +148,25 @@ export function ContactStatusOverlay({
       <GitMerge className="size-3" aria-hidden />
       {mergedIntoMemberId ? `MERGED INTO ${mergedIntoMemberId}` : 'MERGED'}
     </Badge>
+  );
+}
+
+/** The account link state. The table row and the contact card render the same mark. */
+export function AccountMark({
+  hasAccount,
+  className,
+}: {
+  hasAccount: boolean;
+  className?: string;
+}) {
+  if (!hasAccount) {
+    return <span className={cn('text-xs text-muted-foreground', className)}>No account</span>;
+  }
+  return (
+    <span className={cn('inline-flex items-center gap-1 text-xs text-foreground', className)}>
+      <UserCheck className="size-3 text-green-600 dark:text-green-400" aria-hidden />
+      Linked
+    </span>
   );
 }
 

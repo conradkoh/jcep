@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ContactStage } from '../types';
 import {
+  AccountMark,
   ContactStageBadge,
   ContactStatusOverlay,
   FullPhone,
@@ -57,5 +58,13 @@ describe('DirectoryPrimitives', () => {
   it('marks a missing account link', () => {
     render(<NotLinkedMark />);
     expect(screen.getByText('Not linked')).toBeInTheDocument();
+  });
+
+  it('marks the account link state for the table and the card', () => {
+    const linked = render(<AccountMark hasAccount />);
+    expect(screen.getByText('Linked')).toBeInTheDocument();
+    linked.unmount();
+    render(<AccountMark hasAccount={false} />);
+    expect(screen.getByText('No account')).toBeInTheDocument();
   });
 });

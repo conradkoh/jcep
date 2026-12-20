@@ -1,11 +1,11 @@
 'use client';
 
-import { UserCheck } from 'lucide-react';
 import Link from 'next/link';
 
 import type { ContactListRow } from '../types';
 import { ContactActionsMenu } from './ContactActionsMenu';
 import {
+  AccountMark,
   BatchTagBadges,
   ContactStageBadge,
   DuplicateBadge,
@@ -79,11 +79,11 @@ export function DirectoryTable({
               <TableCell>
                 <MemberId memberId={row.memberId} link />
               </TableCell>
-              <TableCell>
+              <TableCell className="whitespace-normal">
                 <div className="min-w-0 space-y-1">
                   <Link
                     href={`/app/contacts/${row.memberId}`}
-                    className="block truncate text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                    className="line-clamp-2 wrap-anywhere text-sm font-medium text-foreground underline-offset-4 hover:underline"
                   >
                     {row.displayName}
                   </Link>
@@ -98,14 +98,7 @@ export function DirectoryTable({
                 <MaskedPhone last4={row.phoneLast4} />
               </TableCell>
               <TableCell>
-                {row.hasAccount ? (
-                  <span className="inline-flex items-center gap-1 text-xs text-foreground">
-                    <UserCheck className="size-3 text-green-600 dark:text-green-400" aria-hidden />
-                    Linked
-                  </span>
-                ) : (
-                  <span className="text-xs text-muted-foreground">No account</span>
-                )}
+                <AccountMark hasAccount={row.hasAccount} />
               </TableCell>
               <TableCell className="text-right">
                 <ContactActionsMenu
