@@ -3,12 +3,26 @@ export interface ContactRefusal {
   message: string;
 }
 
+/** Gate an unknown thrown value into a keyed record; a non-object is null. */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== 'object' || value === null) return null;
+  // The guard above proves an object; the assertion adds the index signature.
+  return value as Record<string, unknown>;
+}
+
+/** Read one text field; a missing or non-text field is null. */
+function readTextField(data: Record<string, unknown> | null, key: string): string | null {
+  const field = data?.[key];
+  return typeof field === 'string' ? field : null;
+}
+
 /** Map a refusal to plain-language copy. Message substrings match the server contract. */
 // fallow-ignore-next-line complexity
 export function contactSaveErrorMessage(cause: unknown, phase: 'link' | 'create'): ContactRefusal {
-  const data = (cause as { data?: { code?: string; message?: string } } | null)?.data;
-  const code = data?.code ?? '';
-  const message = data?.message ?? (cause instanceof Error ? cause.message : '');
+  // A Convex refusal carries `{ data: { code, message } }`. Read it without trusting the shape.
+  const data = asRecord(asRecord(cause)?.data);
+  const code = readTextField(data, 'code') ?? '';
+  const message = readTextField(data, 'message') ?? (cause instanceof Error ? cause.message : '');
 
   if (code === 'CONFLICT' && message.includes('Form link changed')) {
     return {

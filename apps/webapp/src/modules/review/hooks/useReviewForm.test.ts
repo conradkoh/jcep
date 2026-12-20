@@ -3,7 +3,7 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ReviewForm } from '../types';
-import { useReviewForm } from './useReviewForm';
+import { useReviewForm, useUpdateParticularsContact } from './useReviewForm';
 
 /** Mutable boundary for the Convex session hooks. */
 const convex = vi.hoisted(() => ({
@@ -15,12 +15,13 @@ const convex = vi.hoisted(() => ({
         user: { _id: string };
       }
     | undefined,
+  mutation: vi.fn(),
 }));
 
 vi.mock('convex-helpers/react/sessions', () => ({
   useSessionQuery: (_query: unknown, args: unknown) =>
     typeof args === 'object' && args !== null && 'formId' in args ? convex.form : convex.auth,
-  useSessionMutation: () => vi.fn(),
+  useSessionMutation: () => convex.mutation,
 }));
 
 const FORM_ID = 'form-1' as Id<'reviewForms'>;
@@ -63,6 +64,7 @@ beforeEach(() => {
     permissions: [],
     user: { _id: 'someone' },
   };
+  convex.mutation.mockReset();
 });
 
 describe('useReviewForm edit rights', () => {
@@ -115,5 +117,38 @@ describe('useReviewForm edit rights', () => {
 
     expect(result.current.canEditBuddySection).toBe(false);
     expect(result.current.canEditJCSection).toBe(false);
+  });
+});
+
+describe('useUpdateParticularsContact', () => {
+  it('maps the returned possible duplicates to duplicate member IDs', async () => {
+    convex.mutation.mockResolvedValueOnce({
+      contactId: 'c9',
+      memberId: 'M00099',
+      possibleDuplicates: [
+        { contactId: 'c1', memberId: 'M00012', reasons: ['name'] },
+        { contactId: 'c2', memberId: 'M00013', reasons: ['phone'] },
+      ],
+    });
+    const { result } = renderHook(() => useUpdateParticularsContact());
+
+    const saved = await result.current({
+      formId: FORM_ID,
+      role: 'buddy',
+      expectedContactId: null,
+      save: { create: { displayName: 'New Buddy' } },
+    });
+
+    expect(saved).toEqual({
+      contactId: 'c9',
+      memberId: 'M00099',
+      duplicateMemberIds: ['M00012', 'M00013'],
+    });
+    expect(convex.mutation).toHaveBeenCalledWith({
+      formId: FORM_ID,
+      role: 'buddy',
+      expectedContactId: null,
+      save: { create: { displayName: 'New Buddy' } },
+    });
   });
 });

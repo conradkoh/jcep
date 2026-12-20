@@ -138,16 +138,15 @@ export interface AllReviewFormsReturn {
 // Contact field types for the Buddy and Junior Commander fields
 export type ContactFieldRole = 'buddy' | 'juniorCommander';
 
-export type ContactFieldSave =
-  | { contactId: Id<'contacts'> }
-  | {
-      create: {
-        displayName: string;
-        phone?: string;
-        email?: string;
-        birthYear?: number;
-      };
-    };
+/** The fields for a contact created inside the contact field dialog. */
+export interface ContactFieldCreate {
+  displayName: string;
+  phone?: string;
+  email?: string;
+  birthYear?: number;
+}
+
+export type ContactFieldSave = { contactId: Id<'contacts'> } | { create: ContactFieldCreate };
 
 export interface ContactFieldSaveResult {
   contactId: Id<'contacts'>;

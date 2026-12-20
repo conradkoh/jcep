@@ -4,8 +4,13 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { Pencil } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { FormContactPickerDialog, type ContactCreateDraft } from './FormContactPickerDialog';
-import type { ContactFieldRole, ContactFieldSave, ContactFieldSaveResult } from '../../types';
+import { FormContactPickerDialog } from './FormContactPickerDialog';
+import type {
+  ContactFieldCreate,
+  ContactFieldRole,
+  ContactFieldSave,
+  ContactFieldSaveResult,
+} from '../../types';
 
 import { Button } from '@/components/ui/button';
 import { MemberId, NotLinkedMark } from '@/modules/directory/components/DirectoryPrimitives';
@@ -140,7 +145,7 @@ export function FormContactField({
             save: { contactId: selectedContactId },
           });
         }}
-        onCreateAndLink={async (draft: ContactCreateDraft) =>
+        onCreateAndLink={async (draft: ContactFieldCreate) =>
           await onSave({ role, expectedContactId: openedLink, save: { create: draft } })
         }
         onCreated={(result) => {

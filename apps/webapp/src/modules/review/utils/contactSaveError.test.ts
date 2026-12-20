@@ -86,4 +86,15 @@ describe('contactSaveErrorMessage', () => {
       message: 'The contact was not created. The form is unchanged. Try again.',
     });
   });
+
+  it('ignores a refusal payload whose code or message is not text', () => {
+    expect(contactSaveErrorMessage({ data: { code: 42, message: null } }, 'link')).toEqual({
+      kind: 'retry',
+      message: 'The link was not saved. Try again.',
+    });
+    expect(contactSaveErrorMessage(null, 'link')).toEqual({
+      kind: 'retry',
+      message: 'The link was not saved. Try again.',
+    });
+  });
 });

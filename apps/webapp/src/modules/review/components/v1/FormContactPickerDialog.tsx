@@ -4,7 +4,7 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-import type { ContactFieldRole, ContactFieldSaveResult } from '../../types';
+import type { ContactFieldCreate, ContactFieldRole, ContactFieldSaveResult } from '../../types';
 import { contactSaveErrorMessage, type ContactRefusal } from '../../utils/contactSaveError';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -26,13 +26,6 @@ import {
 import { ContactPicker } from '@/modules/directory/components/ContactPicker';
 import type { ContactFormValues, ContactPickerRow } from '@/modules/directory/types';
 
-export interface ContactCreateDraft {
-  displayName: string;
-  phone?: string;
-  email?: string;
-  birthYear?: number;
-}
-
 export interface FormContactPickerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -40,11 +33,11 @@ export interface FormContactPickerDialogProps {
   currentName: string;
   currentLinked: boolean;
   onLink: (contactId: Id<'contacts'>) => Promise<void>;
-  onCreateAndLink: (draft: ContactCreateDraft) => Promise<ContactFieldSaveResult>;
+  onCreateAndLink: (draft: ContactFieldCreate) => Promise<ContactFieldSaveResult>;
   onCreated: (result: ContactFieldSaveResult) => void;
 }
 
-function buildCreateDraft(values: ContactFormValues): ContactCreateDraft {
+function buildCreateDraft(values: ContactFormValues): ContactFieldCreate {
   const phone = values.phone.trim();
   const email = values.email.trim();
   const birthYear = values.birthYear.trim();
