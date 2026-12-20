@@ -38,7 +38,7 @@ export function DataListItemHeader({
       )}
       {...props}
     >
-      <div className="text-sm font-semibold text-foreground">{title}</div>
+      <div className="min-w-0 wrap-anywhere text-sm font-semibold text-foreground">{title}</div>
       {children ? <div className="flex shrink-0 items-center gap-2">{children}</div> : null}
     </div>
   );
