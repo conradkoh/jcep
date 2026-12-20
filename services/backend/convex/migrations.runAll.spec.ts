@@ -358,7 +358,7 @@ describe('deploy migration series', () => {
     expect(stopped.failed[0]?.name).toBe(
       getFunctionName(internal.directory.backfill.backfillCandidateContacts)
     );
-    expect(stopped.failed[0]?.error).toBeTruthy();
+    expect(stopped.failed[0]?.error).toContain('Birth year is not valid');
     // The twelve older steps finished, so the backfill order is proven from the run itself.
     const seeds = await t.query(internal.migrations.getReferenceSeedStatus, {});
     expect(seeds.pending).toEqual([]);
@@ -415,6 +415,7 @@ describe('deploy migration series', () => {
     expect(status.pending).toEqual([]);
     expect(status.failed).toEqual([]);
     const state = await readState(t);
+    expect(state.candidates).toHaveLength(35);
     expect(state.counter).toEqual([]);
     for (const candidateId of legacyIds) {
       const row = state.candidates.find((candidate) => candidate.candidateId === candidateId);
