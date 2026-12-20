@@ -1,6 +1,6 @@
 # Candidate identity migration
 
-This runbook converts the frozen candidate snapshot into server-issued ids and explicit batch memberships. The deploy runs it. You do not run a command after the merge.
+This runbook converts the frozen candidate snapshot into contacts with member IDs and explicit batch memberships. The deploy runs it. You do not run a command after the merge.
 
 ## What it changes
 
