@@ -35,7 +35,6 @@ function rotation(id: string, year: number, slot: number): FakeRotation {
 }
 
 const CONTRACTS: FakeContract[] = [
-  { id: 'candidate-batch', title: 'Candidate batch year rule', value: { offset: 19 } },
   { id: 'rotation-calendar', title: 'Rotation calendar defaults', value: { monthDefaults: [] } },
   { id: 'rotation-slots', title: 'Rotation slots', value: { options: [] } },
   { id: 'review-statuses', title: 'Review form statuses', value: { statuses: [] } },
@@ -49,7 +48,6 @@ function seedState(): FakeServerState {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     rotations: [
       rotation('rotation-2026-1', 2026, 1),
       rotation('rotation-2025-2', 2025, 2),
@@ -190,7 +188,7 @@ describe('reference-contracts: list and show', () => {
     const shown = await harness.run([
       'reference-contracts',
       'show',
-      'candidate-batch',
+      'rotation-calendar',
       '--dev',
       '--json',
     ]);
@@ -236,6 +234,7 @@ describe('read-only modules register no write commands', () => {
       'delete',
       'participants list',
       'participants add',
+      'participants add-contact',
       'participants remove',
       'participants assign',
       'participants set-age-group',

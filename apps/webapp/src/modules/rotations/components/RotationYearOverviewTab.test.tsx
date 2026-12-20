@@ -66,6 +66,8 @@ const makeOverview = (): RotationYearOverview => ({
       participants: [
         {
           participantId: 'p1' as never,
+          contactId: 'c1' as never,
+          memberId: 'M00012',
           fullName: 'Alice Tan',
           ageGroup: 'ER',
           nextRotationPreference: null,
@@ -73,12 +75,15 @@ const makeOverview = (): RotationYearOverview => ({
         },
         {
           participantId: 'p2' as never,
+          contactId: 'c2' as never,
+          memberId: null,
           fullName: 'Bob Lee',
           ageGroup: 'DR',
           nextRotationPreference: 'AR',
           reviewFormId: 'f1' as never,
         },
       ],
+      endedParticipants: [],
     },
   ],
   unmatchedForms: [],

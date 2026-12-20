@@ -4,6 +4,10 @@
 
 Production is the default target for reads; writes need an explicit `--prod` or `--dev` plus confirmation. Agent rules are in [AGENTS.md](../AGENTS.md#workspace-cli).
 
+## Breaking change: candidate batch tags
+
+`programme-candidates` now needs `directory:manage` and uses member IDs only. A `cand-NNN` key is refused. Writes have no revision token and skip the reference write gate. The candidates page redirects to `/app/contacts`.
+
 ## Quick start
 
 ```bash
@@ -24,19 +28,20 @@ pnpm -s jcep applications list --dev --json
 
 ## Modules and commands
 
-| Module                 | Summary                                                         |
-| ---------------------- | --------------------------------------------------------------- |
-| `auth`                 | Log in, log out, and show who you are.                          |
-| `applications`         | List, show, count, archive, and unarchive applications.         |
-| `programme-candidates` | List, show, create, update, and delete candidates.              |
-| `age-groups`           | List, show, create, update, and delete age groups.              |
-| `review-questions`     | Read, create, update, publish, and delete question banks.       |
-| `programme-schedule`   | List, show, create, update, and delete the schedule.            |
-| `programme-content`    | Read, create, update, publish, and delete content revisions.    |
-| `rotations`            | List, show, create, update, delete rotations and their rosters. |
-| `review-forms`         | List, show, create, update, and link review forms.              |
-| `reference-contracts`  | List and show the shipped code contracts.                       |
-| `skill`                | Print the operator guide. No login needed.                      |
+| Module                 | Summary                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `auth`                 | Log in, log out, and show who you are.                                         |
+| `applications`         | List, show, count, archive, and unarchive applications.                        |
+| `contacts`             | List, show, create, update, archive, and link directory contacts.              |
+| `programme-candidates` | List, show, create, update, and delete candidates as contacts with batch tags. |
+| `age-groups`           | List, show, create, update, and delete age groups.                             |
+| `review-questions`     | Read, create, update, publish, and delete question banks.                      |
+| `programme-schedule`   | List, show, create, update, and delete the schedule.                           |
+| `programme-content`    | Read, create, update, publish, and delete content revisions.                   |
+| `rotations`            | List, show, create, update, delete rotations and their rosters.                |
+| `review-forms`         | List, show, create, update, and link review forms.                             |
+| `reference-contracts`  | List and show the shipped code contracts.                                      |
+| `skill`                | Print the operator guide. No login needed.                                     |
 
 `auth` commands:
 
@@ -58,13 +63,13 @@ pnpm -s jcep applications list --dev --json
 
 Every reference module shares one command shape:
 
-| Command       | What it does                                                                       |
-| ------------- | ---------------------------------------------------------------------------------- |
-| `list`        | Lists one page of rows, or every row for a bounded module.                         |
-| `show <id>`   | Shows one row by its operator id.                                                  |
-| `create <id>` | Creates one row from a JSON `--input` file.                                        |
-| `update <id>` | Updates one row from a JSON `--input` file, or publishes a draft with `--publish`. |
-| `delete <id>` | Deletes one row. A draft delete leaves a tombstone.                                |
+| Command       | What it does                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------- |
+| `list`        | Lists one page of rows, or every row for a bounded module.                                        |
+| `show <id>`   | Shows one row by its operator id.                                                                 |
+| `create <id>` | Creates one row from a JSON `--input` file. `programme-candidates create` takes no positional id. |
+| `update <id>` | Updates one row from a JSON `--input` file, or publishes a draft with `--publish`.                |
+| `delete <id>` | Deletes one row. A draft delete leaves a tombstone.                                               |
 
 `reference-contracts` has no write permission and registers only `list` and `show`. `rotations` adds roster and rotation writes; they are documented in [Rotations and rosters](#rotations-and-rosters).
 
@@ -72,7 +77,7 @@ Every reference module shares one command shape:
 
 | Module                 | Commands                                      | Permission                         | Filters                       |
 | ---------------------- | --------------------------------------------- | ---------------------------------- | ----------------------------- |
-| `programme-candidates` | `list` `show` `create` `update` `delete`      | `applications:manage`              | `--batch <yyyy>`              |
+| `programme-candidates` | `list` `show` `create` `update` `delete`      | `directory:manage`                 | `--batch <yyyy>`              |
 | `applications`         | `list` `show` `summary` `archive` `unarchive` | `applications:manage`              | `--archived`, `--year <yyyy>` |
 | `age-groups`           | `list` `show` `create` `update` `delete`      | `settings:read` / `settings:write` | none                          |
 | `review-questions`     | `list` `show` `create` `update` `delete`      | `reviews:manage`                   | `--drafts`                    |
@@ -81,13 +86,15 @@ Every reference module shares one command shape:
 | `rotations`            | `list` `show` (writes: see below)             | `rotations:manage`                 | `--year <yyyy>`               |
 | `reference-contracts`  | `list` `show`                                 | `settings:read`                    | none                          |
 
-The reference `rotations list` and `show` project only `id`, `year`, `slot`, `evaluationDate`, and `label`; they never read participants, review forms, or applications. `reference-contracts` is read-only by design: no write endpoint exists. It reports the seven shipped contracts in fixed order: the candidate batch year rule, rotation calendar defaults, rotation slots, review form statuses, review form sections, review form schema versions, and the review year window.
+`programme-candidates` writes skip the reference write gate: they need `directory:manage` and an explicit dev or prod target, but no `JCEP_REFERENCE_WRITES_ENABLED` flag.
+
+The reference `rotations list` and `show` project only `id`, `year`, `slot`, `evaluationDate`, and `label`; they never read participants, review forms, or applications. `reference-contracts` is read-only by design: no write endpoint exists. It reports the six shipped contracts in fixed order: rotation calendar defaults, rotation slots, review form statuses, review form sections, review form schema versions, and the review year window.
 
 `review-questions` ids are `schemaVersion:generation` (`1:1`, `1:2`). `programme-content` ids are the generation string (`1`, `2`). Both list published revisions newest first; pass `--drafts` to list drafts instead.
 
 ## Write lifecycle
 
-The versioned lifecycle below applies to `programme-candidates`, `age-groups`, `review-questions`, `programme-schedule`, and `programme-content` only. Rotation, roster, and review form writes use the confirmation rules in this section's last paragraph, not revisions.
+The versioned lifecycle below applies to `age-groups`, `review-questions`, `programme-schedule`, and `programme-content` only. Rotation, roster, and review form writes use the confirmation rules in this section's last paragraph, not revisions.
 
 - `create <id> --input <path>` inserts a draft at revision 1.
 - `update <id> --input <path> --expect-revision <n>` updates a draft. A same-payload update at the expected revision returns the current row without bumping `revision`.
@@ -105,18 +112,42 @@ Writes ask for confirmation in a terminal. Without a terminal, add `--yes`. `--j
 
 ## Write gate
 
-Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deployment sets `JCEP_REFERENCE_WRITES_ENABLED=true`. Reads always work; the CLI cannot override the gate. The gated modules are `programme-candidates`, `age-groups`, `review-questions`, `programme-schedule`, and `programme-content`; `auth`, `applications`, `rotations`, `review-forms`, `skill`, and `reference-contracts` are unaffected. Roster and review form writes need `rotations:manage` or `reviews:manage` on the server and skip this gate.
+Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deployment sets `JCEP_REFERENCE_WRITES_ENABLED=true`. Reads always work; the CLI cannot override the gate. The gated modules are `age-groups`, `review-questions`, `programme-schedule`, and `programme-content`; `auth`, `applications`, `contacts`, `programme-candidates`, `rotations`, `review-forms`, `skill`, and `reference-contracts` are unaffected. Roster, contact, candidate and review form writes need their own permission on the server and skip this gate.
+
+## Programme candidates
+
+A candidate is a contact with an open `candidate` role and zero or more `jcep_batch:<year>` tags. Every command uses a member ID; a `cand-NNN` key is refused.
+
+- `list [--batch yyyy]`: one page of candidates with `MEMBER`, `NAME`, `BORN`, and `BATCHES` columns. `--batch` selects one active `jcep_batch` tag value.
+- `show <memberId>`: prints the contact record. A contact without a candidate role is not found.
+- `create --input <path>`: keys `fullName`, `birthYear`, `batchYears`, and `memberId`. Give a new name and birth year to create a contact, or `memberId` to add the role and tags to an existing contact.
+- `update <memberId> --input <path>`: keys `fullName`, `birthYear`, and `batchYears`. An update replaces the active tag set; a removed year stays as history. Omit `batchYears` to keep the current set.
+- `delete <memberId>`: ends the candidate role. The contact and its batch tags stay.
+
+The module needs `directory:manage` and skips the reference write gate. Writes ask for confirmation; add `--yes` in a non-terminal. There is no revision token: concurrent edits are last write wins.
 
 ## Example JSON input and output per writable DTO
 
 `programme-candidates`:
 
 ```json
-{ "fullName": "Zoe Lim", "birthYear": 2008 }
+{ "fullName": "Zoe Lim", "birthYear": 2008, "batchYears": [2027, 2028] }
 ```
 
 ```json
-{ "id": "cand-040", "birthYear": 2008, "fullName": "Zoe Lim", "revision": 1 }
+{
+  "memberId": "M00001",
+  "fullName": "Zoe Lim",
+  "birthYear": 2008,
+  "batchYears": [2027, 2028],
+  "createdContact": true
+}
+```
+
+Create against an existing member:
+
+```json
+{ "memberId": "M00012", "batchYears": [2028] }
 ```
 
 `age-groups`:
@@ -216,16 +247,17 @@ Reference-data writes are refused with exit 5 `WRITE_DISABLED` unless the deploy
 
 Every command in this section needs `rotations:manage`. Each write needs `--dev` or `--prod`. A write asks for confirmation in a terminal; without a terminal, add `--yes`. `--json` always needs `--yes` for a write.
 
-| Command                                             | What it does                                                                            | Flags                                                                                               | Result (`data`)                                      |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `rotations create`                                  | Creates one rotation.                                                                   | `--year <yyyy>`, `--slot <1-4>`, `--evaluation-date <yyyy-mm-dd>`, `--label <text>` (optional)      | `{rotationId}`                                       |
-| `rotations update <rotationId>`                     | Changes the evaluation date or the label. Omitted fields keep their values.             | `--evaluation-date <yyyy-mm-dd>`, `--label <text>`. Give at least one. `--label=` clears the label. | `{rotationId}`                                       |
-| `rotations delete <rotationId>`                     | Deletes a rotation with no participants. Review forms keep their year and slot.         | none                                                                                                | `{rotationId, deleted: true}`                        |
-| `rotations participants list <rotationId>`          | Lists the roster by name, then participant ID.                                          | none                                                                                                | `{items: [{id, applicationId, fullName, ageGroup}]}` |
-| `rotations participants add <rotationId>`           | Adds one application to this rotation only.                                             | `--application <applicationId>`, `--age-group RK\|DR\|AR\|ER`                                       | `{participantId}`                                    |
-| `rotations participants remove <participantId>`     | Removes one participant. Linked review forms stay and lose their participant link.      | none                                                                                                | `{participantId, removed: true}`                     |
-| `rotations participants assign <applicationId>`     | Places an application on a rotation. It may move the application from another rotation. | `--rotation <rotationId>`, `--age-group RK\|DR\|AR\|ER`                                             | `{participantId}`                                    |
-| `rotations participants set-age-group <rotationId>` | Sets the age group on this rotation. `none` removes the application from this rotation. | `--application <applicationId>`, `--age-group RK\|DR\|AR\|ER\|none`                                 | `{participantId}`; `null` after `none`               |
+| Command                                             | What it does                                                                            | Flags                                                                                               | Result (`data`)                                                           |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `rotations create`                                  | Creates one rotation.                                                                   | `--year <yyyy>`, `--slot <1-4>`, `--evaluation-date <yyyy-mm-dd>`, `--label <text>` (optional)      | `{rotationId}`                                                            |
+| `rotations update <rotationId>`                     | Changes the evaluation date or the label. Omitted fields keep their values.             | `--evaluation-date <yyyy-mm-dd>`, `--label <text>`. Give at least one. `--label=` clears the label. | `{rotationId}`                                                            |
+| `rotations delete <rotationId>`                     | Deletes a rotation with no participants and no review forms.                            | none                                                                                                | `{rotationId, deleted: true}`                                             |
+| `rotations participants list <rotationId>`          | Lists the roster by member ID, name, then participant ID.                               | none                                                                                                | `{items: [{memberId, contactId, id, applicationId, fullName, ageGroup}]}` |
+| `rotations participants add <rotationId>`           | Adds one application to this rotation only.                                             | `--application <applicationId>`, `--age-group RK\|DR\|AR\|ER`                                       | `{participantId}`                                                         |
+| `rotations participants add-contact <rotationId>`   | Places a contact with no application on this rotation.                                  | `--contact <memberId>`, `--age-group RK\|DR\|AR\|ER`                                                | `{participantId}`                                                         |
+| `rotations participants remove <participantId>`     | Removes one participant. Linked review forms stay and lose their participant link.      | none                                                                                                | `{participantId, removed: true}`                                          |
+| `rotations participants assign <applicationId>`     | Places an application on a rotation. It may move the application from another rotation. | `--rotation <rotationId>`, `--age-group RK\|DR\|AR\|ER`                                             | `{participantId}`                                                         |
+| `rotations participants set-age-group <rotationId>` | Sets the age group on this rotation. `none` removes the application from this rotation. | `--application <applicationId>`, `--age-group RK\|DR\|AR\|ER\|none`                                 | `{participantId}`; `null` after `none`                                    |
 
 Rules:
 
@@ -233,9 +265,10 @@ Rules:
 - **Move semantics.** `assign` and `set-age-group` move an application that has exactly one row on another rotation. If the application already has a row on the destination, that row keeps its ID and takes the new age group. If the application has two or more rows elsewhere and none on the destination, the command exits 7 `CONFLICT`. Remove the intended row with `rotations participants remove <participantId>`, then retry.
 - **Unlinking.** Removing, moving, unassigning, or clearing a participant clears `participantId` on every linked review form, archived forms included, in the same write. The forms stay, with their year and slot.
 - **Stale-link repair.** A review form that points at a deleted participant does not block a new link. Link it again with `review-forms link`.
-- **Delete guard.** Deleting a rotation with participants exits 4 `REFERENCE_IN_USE`. Remove the participants first. Deleting an empty rotation clears the rotation link on its forms.
+- **Delete guard.** Deleting a rotation with participants or review forms exits 4 `REFERENCE_IN_USE`. Remove the participants and delete or move its forms first. The rotation page shows the same rule.
 - **Reads.** `rotations list` and `rotations show` keep the reference shape: `{items, nextCursor}` and `{id, year, slot, evaluationDate, label}`.
-- **Full IDs.** Roster lists show the full participant and application IDs.
+- **Contacts without applications.** `add-contact` places a contact that has no application. An archived contact exits 2 `INVALID_INPUT`.
+- **Full IDs.** Roster lists show the full participant and application IDs. Roster rows carry `memberId` and `contactId`, and both are null when the row has no contact link.
 - **Copy IDs.** Copy the full Convex document ID for rotation delete and roster writes. A malformed ID exits 2 with `USAGE_INVALID_ARGUMENT`.
 
 Dev examples (use a synthetic label and an unused year and slot):
@@ -247,6 +280,42 @@ pnpm -s jcep rotations participants list <rotationId> --dev --json
 pnpm -s jcep rotations show <rotationId> --dev --json
 ```
 
+## Contacts
+
+Every `contacts` command needs `directory:manage`. Every write needs `--dev` or `--prod` and asks for confirmation. Contact writes skip the reference write gate.
+
+A member ID starts with `M` and has five or more digits, for example `M00001`. A contact has no delete command. Archive the contact instead.
+
+| Command                              | What it does                                                          | Flags                                                                                                               | Result (`data`)                             |
+| ------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `contacts list`                      | Lists one page of 50 contacts.                                        | `--search <text>`, `--stage <stage>`, `--status <active\|archived\|merged>`, `--tag <ns:value>`, `--cursor <token>` | `{items, nextCursor, truncated}`            |
+| `contacts show <memberId>`           | Shows one contact, including the full phone number and email address. | none                                                                                                                | the contact detail                          |
+| `contacts create`                    | Creates one contact.                                                  | `--name <text>`, `--phone <number>`, `--email <email>`, `--birth-year <yyyy>`, `--commander`                        | `{contactId, memberId, possibleDuplicates}` |
+| `contacts update <memberId>`         | Changes one contact. Give at least one field.                         | `--name <text>`, `--phone <number>`, `--email <email>`, `--birth-year <yyyy>`                                       | `{contactId, memberId, possibleDuplicates}` |
+| `contacts archive <memberId>`        | Archives one contact. The history and the links stay.                 | none                                                                                                                | `{memberId, contactId, status}`             |
+| `contacts unarchive <memberId>`      | Restores one archived contact.                                        | none                                                                                                                | `{memberId, contactId, status}`             |
+| `contacts link-account <memberId>`   | Links one account, found by email.                                    | `--email <email>`                                                                                                   | `{memberId, contactId, userId}`             |
+| `contacts unlink-account <memberId>` | Clears the account link. The contact keeps every record.              | none                                                                                                                | `{memberId, contactId}`                     |
+
+Rules:
+
+- A search matches a name word, a member ID, a full phone number, the last four phone digits, or an email address.
+- `--tag <ns:value>` selects contacts holding one active tag. Repeat the flag or join values with commas. Several tags combine with OR and with every other filter using AND. Example: `contacts list --tag jcep_batch:2027 --tag jcep_batch:2028`.
+- `show` prints `Tags:` with the active tags and `Legacy candidate ID:` for a migrated candidate.
+- List rows show the last four phone digits only. They show no email address.
+- `show` prints personal data. Do not paste it into shared logs.
+- A duplicate hint is a warning. It never blocks the write.
+- `link-account` needs exactly one matching account. It exits 6 `NOT_FOUND` for none and 7 `CONFLICT` for more than one.
+- A merged contact cannot be edited.
+- `--phone=`, `--email=` and `--birth-year=` clear the field on `update`.
+- `truncated: true` means the filter reached its scan limit.
+
+Dev example:
+
+```bash
+pnpm -s jcep contacts list --dev --json
+```
+
 ## Review forms
 
 `review-forms` needs `reviews:manage`, except `link`, which needs `rotations:manage`. Writes need `--dev` or `--prod`, and they skip the reference write gate.
@@ -255,17 +324,17 @@ pnpm -s jcep rotations show <rotationId> --dev --json
 | ------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------- |
 | `review-forms list`            | Lists active forms for one year, newest first. One page of 50 rows. | `--year <yyyy>` (required), `--rotation <1-4>`, `--status <status>`, `--cursor <token>`                   | `{items, nextCursor}`     |
 | `review-forms show <formId>`   | Shows one form, including an archived form.                         | none                                                                                                      | form projection           |
-| `review-forms create`          | Creates a form from a participant.                                  | `--participant <participantId>`, `--buddy-name <name>`                                                    | `{formId}`                |
+| `review-forms create`          | Creates a form from a participant.                                  | `--participant <participantId>`, `--buddy-contact <memberId>`                                             | `{formId}`                |
 | `review-forms update <formId>` | Changes the particulars. Give at least one field.                   | `--evaluation-date <yyyy-mm-dd>`, `--buddy-name <name>`, `--jc-name <name>`, `--age-group RK\|DR\|AR\|ER` | `{formId}`                |
 | `review-forms link <formId>`   | Links a form to a participant.                                      | `--participant <participantId>`                                                                           | `{formId, participantId}` |
 
 Statuses are `not_started`, `in_progress`, `complete`, and `submitted`.
 
-Form projection fields: `id`, `year`, `rotationNumber`, `rotationId`, `participantId`, `buddyName`, `juniorCommanderName`, `ageGroup`, `evaluationDate` (UTC milliseconds), and `status`. Access tokens and question responses never appear in any operator result.
+Form projection fields: `id`, `year`, `rotationNumber`, `rotationId`, `participantId`, `buddyName`, `juniorCommanderName`, `juniorCommanderMemberId`, `buddyMemberId`, `ageGroup`, `evaluationDate` (UTC milliseconds), and `status`. Both member ID fields hold a string or null. Access tokens and question responses never appear in any operator result.
 
 Rules:
 
-- **Create.** The year, slot, evaluation date, and junior commander name come from the participant. Both user links stay empty.
+- **Create.** The year, slot, evaluation date, and junior commander come from the participant's contact. The buddy is a commander contact. The CLI copies its name onto the form. A buddy contact that is not a commander exits 2 `INVALID_INPUT`. `--buddy-name` is not a create flag.
 - **One active form per participant.** A second create or link for the same participant exits 4 `REFERENCE_IN_USE`.
 - **Live link.** A form linked to another live participant exits 7 `CONFLICT`. Remove that participant from its rotation first, then link again.
 - **Submitted forms.** An update to a submitted form exits 2 `INVALID_INPUT`.
@@ -326,20 +395,25 @@ Failure shape:
 - `auth.login`: `status` (`logged_in` | `already_logged_in`), `name`, `accessLevel` (`user` | `system_admin`), `canManageApplications`, `replacedExistingLogin`.
 - `auth.logout`: `status` (`logged_out` | `not_logged_in`).
 - `auth.whoami`: `name`, `accessLevel`, `authMethod` (string or null), `canManageApplications`.
-- `applications.list`: `view` (`active` | `archived`), `year` (number or null), `totalCount`, `groups[]` with `submissionYear`, `count`, and `applications[]` carrying `applicationId`, `fullName`, `submittedAt`, `submissionYear`, `ageGroupChoice1`, `ageGroupChoice2`, `archivedAt`. Contact numbers and reasons are intentionally absent; use `show`.
-- `applications.show`: `applicationId`, `fullName`, `contactNumber`, `submittedAt`, `submissionYear`, `ageGroupChoice1`, `reasonForChoice1`, `ageGroupChoice2`, `reasonForChoice2`, `acknowledgedMottoAndPledge`, `archived`, `archivedAt`, `archivedBy`, `userId`.
+- `applications.list`: `view` (`active` | `archived`), `year` (number or null), `totalCount`, `groups[]` with `submissionYear`, `count`, and `applications[]` carrying `applicationId`, `memberId`, `fullName`, `submittedAt`, `submissionYear`, `ageGroupChoice1`, `ageGroupChoice2`, `archivedAt`. Contact numbers and reasons are intentionally absent; use `show`.
+- `applications.show`: `applicationId`, `memberId`, `fullName`, `contactNumber`, `submittedAt`, `submissionYear`, `ageGroupChoice1`, `reasonForChoice1`, `ageGroupChoice2`, `reasonForChoice2`, `acknowledgedMottoAndPledge`, `archived`, `archivedAt`, `archivedBy`, `userId`.
+- `contacts.list`: `{items, nextCursor, truncated}`. Each item carries `contactId`, `memberId`, `displayName`, `stage`, `status`, `phoneLast4` and `hasAccount`. The full phone and the email never appear in a list row.
+- `contacts.show`: the contact detail with the full phone, email, birth year, stage, status, role history, account and candidate link.
+- `contacts.create` / `contacts.update`: `{contactId, memberId, possibleDuplicates}`.
+- `contacts.archive` / `contacts.unarchive`: `{memberId, contactId, status}`.
+- `contacts.link-account` / `contacts.unlink-account`: `{memberId, contactId}`, with `userId` added for `link-account`.
 - `applications.summary`: `scope` (always `active_and_archived`), `totalCount`, `years[]` with `submissionYear` and `count`.
 - `applications.archive` / `applications.unarchive`: `applicationId`, `archived`, `changed` (`false` for a no-op or a cancellation).
 - `review-questions.list` / `show`: the bank row `{id, schemaVersion, generation, state, revision, content}`; list returns `{items, nextCursor}`.
 - `programme-content.list` / `show`: the content row `{id, generation, state, revision, content}`; list returns `{items, nextCursor}`.
 - `rotations.list` / `show`: `{id, year, slot, evaluationDate, label}`; list returns `{items, nextCursor}`.
 - `rotations.create` / `update`: `{rotationId}`. `rotations.delete`: `{rotationId, deleted: true}`.
-- `rotations.participants.list`: `{items: [{id, applicationId, fullName, ageGroup}]}`. `add`, `assign`, `set-age-group`: `{participantId}`. `remove`: `{participantId, removed: true}`.
-- `review-forms.list`: `{items, nextCursor}`. `show`: the form projection. `create` / `update`: `{formId}`. `link`: `{formId, participantId}`.
+- `rotations.participants.list`: `{items: [{memberId, contactId, id, applicationId, fullName, ageGroup}]}`. The three ID fields are null when the row has no contact or application. `add`, `add-contact`, `assign`, `set-age-group`: `{participantId}`. `remove`: `{participantId, removed: true}`.
+- `review-forms.list`: `{items, nextCursor}`. Each item carries `juniorCommanderMemberId` and `buddyMemberId`, each a string or null. `show`: the form projection with the same two fields. `create` / `update`: `{formId}`. `link`: `{formId, participantId}`.
 - Any cancelled write: `{changed: false}`.
 - `skill.activate`: `{lines}` with `target` set to `null`.
 - `reference-contracts.list`: `{items: [{id, title}], nextCursor: null}`. `reference-contracts show`: `{id, title, value}`.
-- Every reference `create` / `update` / `delete` / `publish`: the resulting row, or `{id, deleted: true, revision}` for a delete.
+- Every reference `create` / `update` / `delete` / `publish`: the resulting row, or `{id, deleted: true, revision}` for a delete. `programme-candidates` list rows carry `memberId`, `fullName`, `birthYear` and `batchYears`. Its write results carry `memberId`, `fullName`, `birthYear`, `batchYears`, `possibleDuplicates`, and `createdContact` on create. `show`, `update` and `delete` use member IDs.
 
 `submittedAt`, `createdAt`, `expiresAt`, and `evaluationDate` are raw epoch milliseconds; human dates are formatted in UTC (`YYYY-MM-DD` in lists, `YYYY-MM-DD HH:mm` in detail) so they always agree with the server's UTC values. The target appears only at the envelope top level, never inside `data`. The CLI never prints the login code it reads (from `--code` or the hidden prompt), a stored session id, or the credential file contents, including in `details`. A usage refusal never repeats the rejected module, command, or flag word.
 

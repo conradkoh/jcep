@@ -94,7 +94,6 @@ function seedState(): FakeServerState {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     questionBanks: [bank('1:1', 1, 'published')],
     programmeContent: [content('1', 1, 'published')],
     referenceWritesEnabled: true,

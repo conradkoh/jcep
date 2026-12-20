@@ -43,7 +43,6 @@ export function freshState(overrides: Partial<FakeServerState> = {}): FakeServer
     sessions: {},
     codes: grantCode(),
     applications: [],
-    candidates: [],
     referenceWritesEnabled: true,
     unknownSessionReason: 'session_not_found',
     ...overrides,

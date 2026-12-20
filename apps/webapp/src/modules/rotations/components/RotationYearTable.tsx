@@ -12,6 +12,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
+import { MemberId } from '@/modules/directory/components/DirectoryPrimitives';
+import { formatDate } from '@/modules/directory/utils/format';
 import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 import { formatRotationLabel } from '@/modules/review/utils/rotationUtils';
@@ -27,6 +29,7 @@ function ParticipantItem({
   return (
     <li>
       <p className="font-medium text-sm break-words">{participant.fullName}</p>
+      {participant.memberId && <MemberId memberId={participant.memberId} className="text-[10px]" />}
       <p
         className={cn(
           'text-xs',
@@ -66,6 +69,20 @@ function RotationYearColumnCell({
             />
           ))}
         </ul>
+      )}
+      {column.endedParticipants.length > 0 && (
+        <div className="mt-4 space-y-2 border-t border-border pt-3">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            {`ENDED · ${column.endedParticipants.length}`}
+          </p>
+          <ul className="space-y-1">
+            {column.endedParticipants.map((participant) => (
+              <li key={participant.historyId} className="text-xs text-muted-foreground">
+                {`${participant.fullName} · ${participant.memberId} · ${getAgeGroupLabel(ageGroupOptions, participant.ageGroup)} · ended ${formatDate(participant.endedAt)}`}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </TableCell>
   );

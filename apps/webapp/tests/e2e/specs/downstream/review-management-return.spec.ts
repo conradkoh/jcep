@@ -4,6 +4,7 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import type { SessionId } from 'convex-helpers/server/sessions';
 
 import { expect, test } from '../../fixtures/admin.fixture';
+import { createE2eContact } from '../../support/e2e-data';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_ADMIN, TAG_DOWNSTREAM } from '../../support/tags';
 
@@ -121,18 +122,22 @@ test.describe('Review form Back returns to Review Management', () => {
       const sessionId = await sessionIdFrom(page);
       const rk = await ageGroupOption('RK');
       const year = new Date().getFullYear() - 1;
-      const juniorCommanderName = `E2E Return JC ${Date.now()}`;
       let formId: Id<'reviewForms'> | undefined;
 
       try {
+        const juniorCommander = await createE2eContact(client, sessionId, 'Return JC');
+        const juniorCommanderName = juniorCommander.displayName;
+        const buddy = await createE2eContact(client, sessionId, 'Return Buddy', {
+          asCommander: true,
+        });
         const created = await client.mutation(api.reviewForms.createReviewForm, {
           sessionId,
           rotationYear: year,
           rotationNumber: 2,
           buddyUserId: null,
-          buddyName: `E2E Return Buddy ${Date.now()}`,
+          buddyContactId: buddy.contactId,
           juniorCommanderUserId: null,
-          juniorCommanderName,
+          juniorCommanderContactId: juniorCommander.contactId,
           ageGroup: 'RK',
           evaluationDate: Date.now(),
         });
@@ -224,6 +229,10 @@ test.describe('Review form Back returns to Review Management', () => {
         });
         participantId = added.participantId;
 
+        const commander = await createE2eContact(client, sessionId, 'Generate Buddy', {
+          asCommander: true,
+        });
+
         const created = await client.mutation(api.reviewForms.createReviewForm, {
           sessionId,
           rotationYear: year,
@@ -231,9 +240,8 @@ test.describe('Review form Back returns to Review Management', () => {
           rotationId,
           rotationParticipantId: participantId,
           buddyUserId: null,
-          buddyName: `E2E Generate Buddy ${stamp}`,
+          buddyContactId: commander.contactId,
           juniorCommanderUserId: null,
-          juniorCommanderName: participantName,
           ageGroup: 'RK',
           evaluationDate: Date.now(),
         });

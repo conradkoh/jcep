@@ -2,7 +2,10 @@ import { v } from 'convex/values';
 import type { SessionId } from 'convex-helpers/server/sessions';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
+import type { Id } from './_generated/dataModel';
 import { mutation, query } from './_generated/server';
+import type { QueryCtx } from './_generated/server';
+import { ensureApplicationContact, loadMemberIds } from './directory/store';
 import {
   BASELINE_PROGRAMME_CONTENT_GENERATION,
   getPublishedProgrammeContent,
@@ -15,10 +18,39 @@ import {
 import { ageGroupValidator, type AgeGroup } from '../application/programme/ageGroups';
 import { getAuthUser, getAuthUserOptional } from '../modules/auth/getAuthUser';
 
+/** The read-only contact facts an application row carries. No phone or email leaves this projection. */
+export type ApplicationContactProjection = {
+  contactId: Id<'contacts'>;
+  memberId: string;
+  hasAccount: boolean;
+  possibleDuplicate: boolean;
+} | null;
+
+async function projectApplicationContact(
+  ctx: QueryCtx,
+  contactId: Id<'contacts'> | undefined
+): Promise<ApplicationContactProjection> {
+  if (!contactId) return null;
+  const identity = (await loadMemberIds(ctx, [contactId])).get(contactId);
+  if (identity === undefined) return null;
+  const open = await ctx.db
+    .query('contactDuplicateSuggestions')
+    .withIndex('by_contact_status', (q) => q.eq('contactId', contactId).eq('status', 'open'))
+    .first();
+  return {
+    contactId,
+    memberId: identity.memberId,
+    hasAccount: identity.userId !== undefined,
+    possibleDuplicate: open !== null,
+  };
+}
+
 /**
  * Public mutation to submit a JCEP application form.
  * Does NOT require authentication - anyone can submit.
  * If a sessionId is provided and the user is logged in, associates the user with the submission.
+ * The submission creates a contact, or reuses the contact linked to a signed-in user,
+ * and returns that contact's member ID.
  */
 export const submitApplication = mutation({
   args: {
@@ -89,7 +121,16 @@ export const submitApplication = mutation({
       acknowledgedMottoAndPledge: args.acknowledgedMottoAndPledge,
     });
 
-    return { success: true, applicationId };
+    const application = await ctx.db.get('jcepApplications', applicationId);
+    if (!application) {
+      throw new Error('Application not found');
+    }
+    const contact = await ensureApplicationContact(ctx, application, {
+      kind: 'public_application',
+      userId,
+    });
+
+    return { success: true, applicationId, memberId: contact.memberId };
   },
 });
 
@@ -146,6 +187,7 @@ export const listApplications = query({
         acknowledgedMottoAndPledge: boolean;
         archivedAt?: number | null;
         archivedBy?: string | null;
+        contact: ApplicationContactProjection;
       }[]
     > = {};
 
@@ -153,7 +195,10 @@ export const listApplications = query({
       if (!groupedByYear[app.submissionYear]) {
         groupedByYear[app.submissionYear] = [];
       }
-      groupedByYear[app.submissionYear].push(app);
+      groupedByYear[app.submissionYear].push({
+        ...app,
+        contact: await projectApplicationContact(ctx, app.contactId),
+      });
     }
 
     // Sort years in descending order
@@ -253,7 +298,10 @@ export const getApplication = query({
       return null;
     }
 
-    return application;
+    return {
+      ...application,
+      contact: await projectApplicationContact(ctx, application.contactId),
+    };
   },
 });
 

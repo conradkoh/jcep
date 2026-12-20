@@ -208,12 +208,13 @@ export function referenceWriteConfirmationLines(options: {
   verb: string;
   noun: string;
   targetLabel: TargetLabel;
+  idLabel?: string;
   id: string;
   expectedRevision: number | null;
 }): string[] {
   const lines = [
     `${options.verb} ${options.noun} on ${options.targetLabel.toUpperCase()}?`,
-    confirmField('ID', sanitizeInline(options.id)),
+    confirmField(options.idLabel ?? 'ID', sanitizeInline(options.id)),
   ];
   if (options.expectedRevision !== null) {
     lines.push(confirmField('Expected rev', String(options.expectedRevision)));
@@ -245,8 +246,12 @@ export function referenceWriteResult(
 export function referenceWriteOutcomeUnknown(options: {
   targetLabel: TargetLabel;
   moduleName: string;
-  id: string;
+  id: string | null;
   devFlag: string;
 }): string {
-  return `Error: Could not confirm the change on ${options.targetLabel}. It may or may not have been applied. Check with: pnpm jcep ${options.moduleName} show ${sanitizeInline(options.id)}${options.devFlag}`;
+  const check =
+    options.id === null || options.id === ''
+      ? `pnpm jcep ${options.moduleName} list${options.devFlag}`
+      : `pnpm jcep ${options.moduleName} show ${sanitizeInline(options.id)}${options.devFlag}`;
+  return `Error: Could not confirm the change on ${options.targetLabel}. It may or may not have been applied. Check with: ${check}`;
 }

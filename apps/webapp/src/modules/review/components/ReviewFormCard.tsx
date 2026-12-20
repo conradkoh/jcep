@@ -9,11 +9,13 @@ import type { ReviewForm } from '../types';
 import { formatRotationLabel, getReviewFormRotationNumber } from '../utils/rotationUtils';
 import { getSectionCompletionSummary } from '../utils/sectionCompletionHelpers';
 
+import { useHasPermission, DIRECTORY_MANAGE_PERMISSION } from '@/application/auth';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
+import { MemberId, NotLinkedMark } from '@/modules/directory/components/DirectoryPrimitives';
 import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 
@@ -23,6 +25,7 @@ interface ReviewFormCardProps {
 }
 
 export function ReviewFormCard({ form, ageGroupOptions }: ReviewFormCardProps) {
+  const canManageDirectory = useHasPermission(DIRECTORY_MANAGE_PERMISSION);
   const { completedCount, totalSections } = getSectionCompletionSummary(form);
   const progressPercentage = Math.round((completedCount / totalSections) * 100);
 
@@ -60,8 +63,18 @@ export function ReviewFormCard({ form, ageGroupOptions }: ReviewFormCardProps) {
             <h3 id={titleId} className="text-lg font-semibold text-foreground">
               {form.juniorCommanderName}
             </h3>
+            {form.juniorCommanderContactId ? (
+              form.juniorCommanderMemberId ? (
+                <MemberId memberId={form.juniorCommanderMemberId} link={canManageDirectory} />
+              ) : null
+            ) : (
+              <NotLinkedMark />
+            )}
             <p className="text-sm text-muted-foreground">
               Buddy <span className="text-foreground">· {form.buddyName}</span>
+              {form.buddyMemberId && (
+                <MemberId memberId={form.buddyMemberId} className="ml-2 text-[10px]" />
+              )}
             </p>
           </div>
           <div className="flex flex-col items-end gap-2 text-right">

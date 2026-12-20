@@ -37,7 +37,6 @@ export function useReviewForm(formId: Id<'reviewForms'> | null | undefined): Rev
     ReviewForm | undefined | null;
 
   const authState = useSessionQuery(api.auth.getState, {});
-  const currentUserId = authState?.state === 'authenticated' ? authState.user._id : undefined;
 
   const sectionCompletion = useMemo<SectionCompletion>(() => {
     if (!form) {
@@ -62,20 +61,14 @@ export function useReviewForm(formId: Id<'reviewForms'> | null | undefined): Rev
   }, [form]);
 
   const canEditBuddySection = useMemo(() => {
-    if (!form || !currentUserId) return false;
-    if (form.status === 'submitted') return false;
-    const canManageReviews = authStateHasPermission(authState, REVIEWS_MANAGE_PERMISSION);
-    const isBuddy = form.buddyUserId === currentUserId;
-    return canManageReviews || isBuddy;
-  }, [form, currentUserId, authState]);
+    if (!form || form.status === 'submitted') return false;
+    return form.viewerAccess?.isAdmin === true || form.viewerAccess?.isBuddy === true;
+  }, [form]);
 
   const canEditJCSection = useMemo(() => {
-    if (!form || !currentUserId) return false;
-    if (form.status === 'submitted') return false;
-    const canManageReviews = authStateHasPermission(authState, REVIEWS_MANAGE_PERMISSION);
-    const isJC = form.juniorCommanderUserId === currentUserId;
-    return canManageReviews || isJC;
-  }, [form, currentUserId, authState]);
+    if (!form || form.status === 'submitted') return false;
+    return form.viewerAccess?.isAdmin === true || form.viewerAccess?.isJC === true;
+  }, [form]);
 
   const isAdmin = useMemo(() => {
     return authStateHasPermission(authState, REVIEWS_MANAGE_PERMISSION);

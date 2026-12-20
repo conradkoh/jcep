@@ -11,6 +11,7 @@ import {
   loginAsSystemAdmin,
   reseedAllAuditedData,
   seedAllAuditedData,
+  seedCandidateIdentity,
 } from '../test-utils/referenceData';
 
 const WRITES_ENV = 'JCEP_REFERENCE_WRITES_ENABLED';
@@ -492,14 +493,11 @@ describe('reference settings: permissions', () => {
 });
 
 describe('reference settings: legacy reads unchanged', () => {
-  test('candidate batches and app info keep their additive shape after a full seed', async () => {
+  test('app info keeps its additive shape after a full seed', async () => {
     const t = createReferenceTestConvex();
     await seedAllAuditedData(t);
-    const { sessionId } = await loginAsAdmin(t);
+    await seedCandidateIdentity(t);
 
-    expect(await t.query(api.programmeAdministration.listCandidateBatches, { sessionId })).toEqual([
-      2027, 2026, 2025, 2024,
-    ]);
     expect(await t.query(api.appinfo.get, {})).toMatchObject({
       version: '1.0.0',
       googleAuthAvailable: false,

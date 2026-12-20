@@ -5,6 +5,7 @@ import type { SessionId } from 'convex-helpers/server/sessions';
 import { test, expect } from '../../fixtures/admin.fixture';
 import { ApplicationDetailPage } from '../../pages/application-detail.page';
 import { ApplyPage } from '../../pages/apply.page';
+import { createE2eContact } from '../../support/e2e-data';
 import { referenceClient } from '../../support/reference-data';
 import { TAG_ADMIN, TAG_DOWNSTREAM } from '../../support/tags';
 
@@ -33,18 +34,20 @@ test.describe('Age-group labels come from the reference table', () => {
       const client = referenceClient();
       const sessionId = await sessionIdFrom(page);
       const rk = await ageGroupOption('RK');
-      const stamp = Date.now();
-      const juniorCommanderName = `E2E Label JC ${stamp}`;
-      const buddyName = `E2E Label Buddy ${stamp}`;
+      const juniorCommander = await createE2eContact(client, sessionId, 'Label JC');
+      const buddy = await createE2eContact(client, sessionId, 'Label Buddy', {
+        asCommander: true,
+      });
+      const juniorCommanderName = juniorCommander.displayName;
 
       const { formId } = await client.mutation(api.reviewForms.createReviewForm, {
         sessionId,
         rotationYear: new Date().getFullYear(),
         rotationNumber: 1,
         buddyUserId: null,
-        buddyName,
+        buddyContactId: buddy.contactId,
         juniorCommanderUserId: null,
-        juniorCommanderName,
+        juniorCommanderContactId: juniorCommander.contactId,
         ageGroup: 'RK',
         evaluationDate: Date.now(),
       });
@@ -88,7 +91,8 @@ test.describe('Age-group labels come from the reference table', () => {
 
       await page.goto(`/app/rotations/${rotationId}`);
       const row = page.getByRole('row', { name: new RegExp(fullName) });
-      await expect(row.getByRole('cell').nth(2)).toHaveText(er.reviewLabel);
+      // The roster now leads with the MEMBER column, so the preference cell is index 3.
+      await expect(row.getByRole('cell').nth(3)).toHaveText(er.reviewLabel);
     }
   );
 

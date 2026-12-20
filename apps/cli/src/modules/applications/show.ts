@@ -57,6 +57,7 @@ function notFoundFailure(ctx: CommandContext, applicationId: string): CliFailure
 function toShowData(record: ApplicationRecord) {
   return {
     applicationId: record._id,
+    memberId: record.memberId,
     fullName: record.fullName,
     contactNumber: record.contactNumber,
     submittedAt: record.submittedAt,

@@ -43,7 +43,6 @@ function seedState(): FakeServerState {
     sessions: { [SESSION_ID]: OPERATOR },
     codes: {},
     applications: [],
-    candidates: [],
     rotations: [],
     contracts: [],
     referenceWritesEnabled: true,
@@ -108,7 +107,14 @@ describe('nested rotation roster commands', () => {
     const harness = createHarness({
       backend: {
         listRotationParticipants: async () => [
-          { id: 'part-1', applicationId: 'app-1', fullName: 'Ada Lim', ageGroup: 'RK' },
+          {
+            id: 'part-1',
+            applicationId: 'app-1',
+            contactId: 'contact-1',
+            memberId: 'M00001',
+            fullName: 'Ada Lim',
+            ageGroup: 'RK',
+          },
         ],
       },
     });
@@ -130,7 +136,16 @@ describe('nested rotation roster commands', () => {
       target: 'dev',
       command: 'rotations.participants.list',
       data: {
-        items: [{ id: 'part-1', applicationId: 'app-1', fullName: 'Ada Lim', ageGroup: 'RK' }],
+        items: [
+          {
+            id: 'part-1',
+            applicationId: 'app-1',
+            contactId: 'contact-1',
+            memberId: 'M00001',
+            fullName: 'Ada Lim',
+            ageGroup: 'RK',
+          },
+        ],
       },
     });
     expect(result.stderr).toEqual([]);
@@ -143,16 +158,25 @@ describe('nested rotation roster commands', () => {
           {
             id: PARTICIPANT_ID,
             applicationId: APPLICATION_ID,
+            contactId: 'contact-1',
+            memberId: 'M00001',
             fullName: 'Ada Lim',
             ageGroup: 'RK',
           },
-          { id: LONG_ID, applicationId: ROTATION_ID, fullName: 'Ben Ong', ageGroup: 'DR' },
+          {
+            id: LONG_ID,
+            applicationId: ROTATION_ID,
+            contactId: 'contact-2',
+            memberId: 'M00002',
+            fullName: 'Ben Ong',
+            ageGroup: 'DR',
+          },
         ],
       },
     });
     const result = await harness.run(['rotations', 'participants', 'list', ROTATION_ID, '--dev']);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout[0]).toMatch(/NAME\s+AGE GROUP\s+PARTICIPANT ID\s+APPLICATION ID/);
+    expect(result.stdout[0]).toMatch(/MEMBER\s+NAME\s+AGE GROUP\s+PARTICIPANT ID\s+APPLICATION ID/);
     expect(result.stdout[1]).toContain('Ada Lim');
     expect(result.stdout[1]).toContain(PARTICIPANT_ID);
     expect(result.stdout[1]).toContain(APPLICATION_ID);
@@ -178,6 +202,29 @@ describe('nested rotation roster commands', () => {
     expect(result.backendCalls.find((c) => c.method === 'addRotationParticipant')?.args).toEqual([
       SESSION_ID,
       { rotationId: ROTATION_ID, applicationId: APPLICATION_ID, ageGroup: 'DR' },
+    ]);
+    expect(envelope(result.stdout).data).toEqual({ participantId: 'participant-fake-default' });
+  });
+
+  it('places a contact with no application on the rotation', async () => {
+    const harness = createHarness();
+    const result = await harness.run([
+      'rotations',
+      'participants',
+      'add-contact',
+      ROTATION_ID,
+      '--contact',
+      'M00042',
+      '--age-group',
+      'RK',
+      '--dev',
+      '--yes',
+      '--json',
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.backendCalls.find((c) => c.method === 'addContactToRotation')?.args).toEqual([
+      SESSION_ID,
+      { rotationId: ROTATION_ID, contact: 'M00042', ageGroup: 'RK' },
     ]);
     expect(envelope(result.stdout).data).toEqual({ participantId: 'participant-fake-default' });
   });
@@ -364,7 +411,7 @@ describe('rotation write commands', () => {
     expect(envelope(result.stdout).data).toEqual({ rotationId: ROTATION_ID, deleted: true });
   });
 
-  it('shows the roster copy when the rotation still has participants', async () => {
+  it('shows the roster copy when the rotation still has participants or review forms', async () => {
     const harness = createHarness({
       backend: {
         deleteRotation: async () => {
@@ -383,7 +430,7 @@ describe('rotation write commands', () => {
     expect(result.exitCode).toBe(4);
     expect(envelope(result.stdout).error).toMatchObject({
       code: 'REFERENCE_IN_USE',
-      message: 'The rotation still has participants. Remove them first.',
+      message: 'The rotation still has participants or review forms. Remove them first.',
     });
   });
 });
@@ -453,6 +500,8 @@ describe('review form commands', () => {
       participantId: PARTICIPANT_ID,
       buddyName: 'Buddy',
       juniorCommanderName: 'Ada Lim',
+      juniorCommanderMemberId: null,
+      buddyMemberId: null,
       ageGroup: 'RK' as const,
       evaluationDate: DEV_EVALUATION_DATE,
       status: 'not_started' as const,
@@ -471,6 +520,39 @@ describe('review form commands', () => {
     expect(result.stdout.find((line) => line.startsWith(LONG_ID))).toBeDefined();
   });
 
+  it('prints both member IDs on the list row and on the detail', async () => {
+    const row = {
+      id: FORM_ID,
+      year: 2025,
+      rotationNumber: 1,
+      rotationId: ROTATION_ID,
+      participantId: PARTICIPANT_ID,
+      buddyName: 'Buddy',
+      juniorCommanderName: 'Ada Lim',
+      juniorCommanderMemberId: 'M00001',
+      buddyMemberId: 'M00002',
+      ageGroup: 'RK' as const,
+      evaluationDate: DEV_EVALUATION_DATE,
+      status: 'not_started' as const,
+    };
+    const harness = createHarness({
+      backend: {
+        listReviewForms: async () => ({ items: [row], nextCursor: null }),
+        getReviewForm: async () => row,
+      },
+    });
+    const list = await harness.run(['review-forms', 'list', '--year', '2025', '--dev']);
+    expect(list.exitCode).toBe(0);
+    expect(list.stdout[0]).toMatch(/JC MEMBER\s+BUDDY\s+BUDDY MEMBER/);
+    expect(list.stdout[1]).toContain('M00001');
+    expect(list.stdout[1]).toContain('M00002');
+
+    const show = await harness.run(['review-forms', 'show', FORM_ID, '--dev']);
+    expect(show.exitCode).toBe(0);
+    expect(show.stdout).toContain('JC member ID      M00001');
+    expect(show.stdout).toContain('Buddy member ID   M00002');
+  });
+
   it('maps a missing form to NOT_FOUND with fixed copy', async () => {
     const harness = createHarness();
     const result = await harness.run(['review-forms', 'show', FORM_ID, '--dev', '--json']);
@@ -487,6 +569,8 @@ describe('review form commands', () => {
       participantId: 'part-1',
       buddyName: 'Buddy',
       juniorCommanderName: 'Ada Lim',
+      juniorCommanderMemberId: null,
+      buddyMemberId: null,
       ageGroup: 'RK' as const,
       evaluationDate: DEV_EVALUATION_DATE,
       status: 'not_started' as const,
@@ -550,8 +634,8 @@ describe('review form commands', () => {
       'create',
       '--participant',
       'part-1',
-      '--buddy-name',
-      'Buddy',
+      '--buddy-contact',
+      'M00002',
       '--dev',
       '--yes',
       '--json',
@@ -559,7 +643,7 @@ describe('review form commands', () => {
     expect(result.exitCode).toBe(0);
     expect(result.backendCalls.find((c) => c.method === 'createReviewForm')?.args).toEqual([
       SESSION_ID,
-      { participantId: 'part-1', buddyName: 'Buddy' },
+      { participantId: 'part-1', buddyContact: 'M00002' },
     ]);
     expect(Object.keys(envelope(result.stdout).data ?? {})).toEqual(['formId']);
   });
@@ -603,8 +687,8 @@ describe('review form commands', () => {
       'create',
       '--participant',
       'part-1',
-      '--buddy-name',
-      'Buddy',
+      '--buddy-contact',
+      'M00002',
       '--dev',
       '--yes',
       '--json',
@@ -666,8 +750,8 @@ describe('target, confirmation and cancellation', () => {
       'create',
       '--participant',
       'p',
-      '--buddy-name',
-      'B',
+      '--buddy-contact',
+      'M1',
       '--dev',
     ]);
     expect(result.exitCode).toBe(2);
@@ -958,7 +1042,7 @@ describe('skill activate', () => {
     const result = await harness.run(['skill', 'activate']);
     const hasLineWith = (...parts: string[]) =>
       result.stdout.some((line) => parts.every((part) => line.includes(part)));
-    expect(hasLineWith('programme-candidates', 'applications:manage')).toBe(true);
+    expect(hasLineWith('programme-candidates', 'directory:manage')).toBe(true);
     expect(hasLineWith('age-groups', 'settings:read')).toBe(true);
     expect(hasLineWith('review-questions', 'reviews:manage')).toBe(true);
     expect(hasLineWith('programme-schedule', 'settings:read')).toBe(true);

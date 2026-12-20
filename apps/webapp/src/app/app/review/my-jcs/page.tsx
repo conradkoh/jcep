@@ -19,6 +19,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { RequireLogin } from '@/modules/auth/RequireLogin';
+import { MemberId, NotLinkedMark } from '@/modules/directory/components/DirectoryPrimitives';
 import { getAgeGroupLabel, useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { useReviewFormsByBuddy } from '@/modules/review/hooks/useReviewForm';
 import type { ReviewForm } from '@/modules/review/types';
@@ -276,6 +277,13 @@ function BuddyDashboardContent() {
                 <div className="flex items-start justify-between">
                   <div>
                     <CardTitle className="text-lg">{form.juniorCommanderName}</CardTitle>
+                    {form.juniorCommanderContactId ? (
+                      form.juniorCommanderMemberId ? (
+                        <MemberId memberId={form.juniorCommanderMemberId} />
+                      ) : null
+                    ) : (
+                      <NotLinkedMark />
+                    )}
                     <CardDescription>
                       {getAgeGroupLabel(ageGroups.options, form.ageGroup)}
                     </CardDescription>

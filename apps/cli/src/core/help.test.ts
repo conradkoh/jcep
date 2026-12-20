@@ -28,6 +28,7 @@ describe('rootHelp', () => {
     expect(MODULES.map((module) => module.name)).toEqual([
       'auth',
       'applications',
+      'contacts',
       'programme-candidates',
       'age-groups',
       'review-questions',
@@ -43,7 +44,7 @@ describe('rootHelp', () => {
       '  applications    List, show, count, archive, and unarchive applications.'
     );
     expect(lines[applicationsIndex + 1]).toBe(
-      '  programme-candidates List, show, create, update, and delete candidates.'
+      '  contacts        List, show, create, update, archive, link directory contacts.'
     );
     // Every module line stays inside the 80-column budget this suite enforces.
     expect(lines.every((line) => line.length <= 80)).toBe(true);

@@ -9,6 +9,7 @@ import {
   operatorWrite,
   parseAgeGroup,
   parseOperatorDate,
+  readMemberId,
   readYearFlag,
   requiredAgeGroup,
   requireDocumentId,
@@ -52,6 +53,11 @@ const AGE_GROUP_FLAG: FlagSpec = {
   name: '--age-group',
   value: { placeholder: 'RK|DR|AR|ER' },
   summary: 'Age group for the participant.',
+};
+const CONTACT_FLAG: FlagSpec = {
+  name: '--contact',
+  value: { placeholder: 'member-id' },
+  summary: 'Contact member ID to place, for example M00001.',
 };
 
 /** Read commands (`list`, `show`) come from the shared reference factory, unchanged. */
@@ -220,9 +226,13 @@ const updateCommand: CommandSpec = {
 
 const deleteCommand: CommandSpec = {
   name: 'delete',
-  summary: 'Delete one rotation with no participants.',
+  summary: 'Delete one rotation with no participants or review forms.',
   positional: { name: 'rotationId', label: 'rotation ID', usageName: 'rotationId' },
-  helpLines: ['Remove every participant first.', 'Review forms keep their year and slot.'],
+  helpLines: [
+    'Remove every participant first.',
+    'Delete or move its review forms first.',
+    'A form keeps its year and slot.',
+  ],
   changesData: true,
   run: async (ctx, input) => {
     const rotationId = requireDocumentId(input.positional ?? '', 'rotation ID', MODULE);
@@ -234,7 +244,7 @@ const deleteCommand: CommandSpec = {
       {
         recordId: rotationId,
         notFound: MISSING_TARGET_COPY,
-        inUse: 'Error: The rotation still has participants. Remove them first.',
+        inUse: 'Error: The rotation still has participants or review forms. Remove them first.',
       }
     );
     if (result === null) return cancelledOperatorWrite(ctx);
@@ -247,15 +257,21 @@ const deleteCommand: CommandSpec = {
 
 // ─── Roster commands ─────────────────────────────────────────────────────────
 
-const ROSTER_HEADINGS = ['NAME', 'AGE GROUP', 'PARTICIPANT ID', 'APPLICATION ID'];
-const ROSTER_WIDTHS = [28, 9, CONVEX_ID_MAX_LENGTH, CONVEX_ID_MAX_LENGTH];
+const ROSTER_HEADINGS = ['MEMBER', 'NAME', 'AGE GROUP', 'PARTICIPANT ID', 'APPLICATION ID'];
+const ROSTER_WIDTHS = [8, 28, 9, CONVEX_ID_MAX_LENGTH, CONVEX_ID_MAX_LENGTH];
 
 function rosterLines(rows: readonly RotationParticipantRow[]): string[] {
   if (rows.length === 0) return ['No participants on this rotation.'];
   return tableLines(
     ROSTER_HEADINGS,
     ROSTER_WIDTHS,
-    rows.map((row) => [sanitizeInline(row.fullName), row.ageGroup, row.id, row.applicationId])
+    rows.map((row) => [
+      row.memberId ?? '-',
+      sanitizeInline(row.fullName),
+      row.ageGroup,
+      row.id,
+      row.applicationId ?? '-',
+    ])
   );
 }
 
@@ -306,6 +322,43 @@ const participantsAddCommand: CommandSpec = {
         recordId: applicationId,
         notFound: MISSING_TARGET_COPY,
         conflict: 'Error: That application is already on this rotation.',
+      }
+    );
+    if (result === null) return cancelledOperatorWrite(ctx);
+    return {
+      data: result,
+      stdout: [`Added participant ${result.participantId} on ${ctx.targetLabel}.`],
+    };
+  },
+};
+
+const participantsAddContactCommand: CommandSpec = {
+  name: 'participants add-contact',
+  summary: 'Place a contact on one rotation.',
+  positional: { name: 'rotationId', label: 'rotation ID', usageName: 'rotationId' },
+  flags: [CONTACT_FLAG, AGE_GROUP_FLAG],
+  helpLines: [
+    'Use add-contact when the person has no application.',
+    'An archived contact is refused with INVALID_INPUT.',
+  ],
+  changesData: true,
+  run: async (ctx, input) => {
+    const rotationId = requireDocumentId(input.positional ?? '', 'rotation ID', MODULE);
+    const contact = readMemberId(
+      flagValue(ctx, input, '--contact', { required: true }),
+      '--contact',
+      MODULE
+    );
+    const ageGroup = requiredAgeGroup(ctx, input);
+    const result = await operatorWrite(
+      ctx,
+      ROTATIONS_MANAGE_PERMISSION,
+      `Place contact ${sanitizeInline(contact)} on rotation ${sanitizeInline(rotationId)}`,
+      (sessionId) => ctx.backend.addContactToRotation(sessionId, { rotationId, contact, ageGroup }),
+      {
+        recordId: contact,
+        notFound: MISSING_TARGET_COPY,
+        conflict: 'Error: That contact is already on this rotation.',
       }
     );
     if (result === null) return cancelledOperatorWrite(ctx);
@@ -448,6 +501,7 @@ export const rotationsModule: ModuleSpec = {
     deleteCommand,
     participantsListCommand,
     participantsAddCommand,
+    participantsAddContactCommand,
     participantsRemoveCommand,
     participantsAssignCommand,
     participantsSetAgeGroupCommand,

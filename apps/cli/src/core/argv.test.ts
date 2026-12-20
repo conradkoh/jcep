@@ -6,6 +6,23 @@ import { fixtureModule } from '../../tests/support/fixtureModule';
 
 const modules = [fixtureModule];
 
+const repeatableModules = [
+  {
+    ...fixtureModule,
+    commands: fixtureModule.commands.map((command) => ({
+      ...command,
+      flags: [
+        {
+          name: '--tag' as const,
+          value: { placeholder: 'ns:value' },
+          summary: 'Tag.',
+          repeatable: true as const,
+        },
+      ],
+    })),
+  },
+];
+
 function expectFailure(result: unknown, code: string, line: string): void {
   expect(result).toBeInstanceOf(CliFailure);
   const failure = result as CliFailure;
@@ -87,6 +104,20 @@ describe('parseInvocation: commands and globals', () => {
       expect(result.input.flags.get('--limit')).toBe('2');
     } else {
       throw new Error('expected a command invocation');
+    }
+  });
+
+  it('joins the values of a repeatable flag with a comma', () => {
+    for (const argv of [
+      ['widgets', 'read', '--tag', 'a', '--tag', 'b'],
+      ['widgets', 'read', '--tag=a', '--tag', 'b'],
+    ]) {
+      const result = parseInvocation(argv, repeatableModules);
+      if (!(result instanceof CliFailure) && result.kind === 'command') {
+        expect(result.input.flags.get('--tag')).toBe('a,b');
+      } else {
+        throw new Error('expected a command invocation');
+      }
     }
   });
 

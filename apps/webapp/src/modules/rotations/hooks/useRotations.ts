@@ -47,6 +47,10 @@ export function useSetApplicantAssignment() {
   return useSessionMutation(api.rotations.setApplicantAssignment);
 }
 
+export function useAddContactToRotation() {
+  return useSessionMutation(api.rotations.addContactToRotation);
+}
+
 export function useSetRotationParticipantAgeGroup() {
   return useSessionMutation(api.rotations.setRotationParticipantAgeGroup);
 }
@@ -58,16 +62,4 @@ export function useRotationYearOverview(year: number, isAdmin: boolean) {
 
 export function useLinkReviewFormToParticipant() {
   return useSessionMutation(api.rotations.linkReviewFormToParticipant);
-}
-
-export function useSearchApplicants(
-  searchTerm: string,
-  rotationId: Id<'rotations'> | undefined,
-  isAdmin: boolean
-) {
-  const results = useSessionQuery(
-    api.rotations.searchApplicants,
-    isAdmin && searchTerm.trim().length >= 2 && rotationId ? { searchTerm, rotationId } : 'skip'
-  );
-  return { results, isLoading: results === undefined };
 }

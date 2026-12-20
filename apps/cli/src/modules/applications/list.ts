@@ -81,6 +81,7 @@ function toListData(view: ApplicationsListView) {
       count: group.applications.length,
       applications: group.applications.map((application: ApplicationRow) => ({
         applicationId: application._id,
+        memberId: application.memberId,
         fullName: application.fullName,
         submittedAt: application.submittedAt,
         submissionYear: application.submissionYear,

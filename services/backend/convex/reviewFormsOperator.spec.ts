@@ -60,8 +60,27 @@ async function seedParticipant(
   return { rotationId, participantId };
 }
 
-/** Walk every page with one item each. Returns the ids in page order. */
-async function collectIdsOnePerPage(sessionId: SessionId, year: number): Promise<string[]> {
+/** Create a commander contact. Returns the member ID the create command now requires. */
+async function createCommander(sessionId: SessionId, displayName: string): Promise<string> {
+  const { memberId } = await t.mutation(api.directory.contacts.createContact, {
+    sessionId,
+    displayName,
+    asCommander: true,
+  });
+  return memberId;
+}
+
+/** Read a contact's member ID, or null when the link is absent. */
+async function memberIdFor(contactId: Id<'contacts'> | undefined): Promise<string | null> {
+  if (contactId === undefined) return null;
+  const contact = await t.run((ctx) => ctx.db.get('contacts', contactId));
+  return contact?.memberId ?? null;
+}
+
+/** Walk every page with one item each. Returns the ids in page order. */ async function collectIdsOnePerPage(
+  sessionId: SessionId,
+  year: number
+): Promise<string[]> {
   const ids: string[] = [];
   let cursor: string | null = null;
   for (;;) {
@@ -88,13 +107,20 @@ describe('operator review forms', () => {
       ageGroup: 'DR',
       evaluationDate,
     });
+    const buddyMemberId = await createCommander(sessionId, '  Buddy Name  ');
 
     const created = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId,
-      buddyName: '  Buddy Name  ',
+      buddyContact: buddyMemberId,
     });
-    expect(Object.keys(created)).toEqual(['formId']);
+    const participant = await t.run((ctx) => ctx.db.get('rotationParticipants', participantId));
+    const juniorCommanderMemberId = await memberIdFor(participant?.contactId);
+    expect(created).toEqual({
+      formId: created.formId,
+      juniorCommanderMemberId,
+      buddyMemberId,
+    });
 
     const form = await t.query(api.reviewForms.getForOperator, { sessionId, id: created.formId });
     expect(form).toEqual({
@@ -105,6 +131,8 @@ describe('operator review forms', () => {
       participantId,
       buddyName: 'Buddy Name',
       juniorCommanderName: 'Derived Junior',
+      juniorCommanderMemberId,
+      buddyMemberId,
       ageGroup: 'DR',
       evaluationDate,
       status: 'not_started',
@@ -120,11 +148,12 @@ describe('operator review forms', () => {
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2061, 0, 1),
     });
+    const buddyContact = await createCommander(sessionId, 'Token Buddy');
 
     const created = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId,
-      buddyName: 'Token Buddy',
+      buddyContact,
     });
     const stored = await t.run((ctx) => ctx.db.get('reviewForms', created.formId));
     expect(stored?.buddyAccessToken).toEqual(expect.any(String));
@@ -150,22 +179,23 @@ describe('operator review forms', () => {
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2062, 0, 1),
     });
+    const buddyContact = await createCommander(sessionId, 'First Buddy');
     await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId,
-      buddyName: 'First Buddy',
+      buddyContact,
     });
 
     await expect(
       t.mutation(api.reviewForms.createForOperator, {
         sessionId,
         participantId,
-        buddyName: 'Second Buddy',
+        buddyContact,
       })
     ).rejects.toMatchObject({ data: { code: 'REFERENCE_IN_USE' } });
   });
 
-  test('createForOperator refuses a blank buddy name with INVALID_INPUT', async () => {
+  test('createForOperator refuses a missing or non-commander buddy contact with INVALID_INPUT', async () => {
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
     const { participantId } = await seedParticipant(sessionId, {
       year: 2063,
@@ -174,14 +204,25 @@ describe('operator review forms', () => {
       ageGroup: 'RK',
       evaluationDate: Date.UTC(2063, 0, 1),
     });
+    const nonCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Not A Commander',
+    });
 
     await expect(
       t.mutation(api.reviewForms.createForOperator, {
         sessionId,
         participantId,
-        buddyName: '   ',
+        buddyContact: nonCommander.memberId,
       })
     ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
+    await expect(
+      t.mutation(api.reviewForms.createForOperator, {
+        sessionId,
+        participantId,
+        buddyContact: 'M99999',
+      })
+    ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
   });
 
   test('list applies filters before paging and keeps archived forms out of the list', async () => {
@@ -212,17 +253,17 @@ describe('operator review forms', () => {
     const firstForm = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId: first.participantId,
-      buddyName: 'Buddy',
+      buddyContact: await createCommander(sessionId, 'List Buddy One'),
     });
     const archivedForm = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId: second.participantId,
-      buddyName: 'Buddy',
+      buddyContact: await createCommander(sessionId, 'List Buddy Two'),
     });
     const thirdForm = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId: third.participantId,
-      buddyName: 'Buddy',
+      buddyContact: await createCommander(sessionId, 'List Buddy Three'),
     });
     await t.mutation(api.reviewForms.archiveReviewForm, {
       sessionId,
@@ -291,7 +332,7 @@ describe('operator review forms', () => {
     const { formId } = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId,
-      buddyName: 'Buddy',
+      buddyContact: await createCommander(sessionId, 'Archived Buddy'),
     });
     await t.mutation(api.reviewForms.archiveReviewForm, { sessionId, formId });
 
@@ -317,7 +358,7 @@ describe('operator review forms', () => {
     const { formId } = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId,
-      buddyName: 'Old Buddy',
+      buddyContact: await createCommander(sessionId, 'Old Buddy'),
     });
 
     const result = await t.mutation(api.reviewForms.updateParticularsForOperator, {
@@ -346,7 +387,7 @@ describe('operator review forms', () => {
     const { formId } = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId,
-      buddyName: 'Buddy',
+      buddyContact: await createCommander(sessionId, 'Empty Update Buddy'),
     });
 
     await expect(
@@ -373,7 +414,7 @@ describe('operator review forms', () => {
     const { formId } = await t.mutation(api.reviewForms.createForOperator, {
       sessionId,
       participantId,
-      buddyName: 'Buddy',
+      buddyContact: await createCommander(sessionId, 'Submitted Buddy'),
     });
     // Seed the submitted state directly: the test covers only the refusal.
     await t.run((ctx) => ctx.db.patch('reviewForms', formId, { status: 'submitted' }));
@@ -404,7 +445,7 @@ describe('operator review forms', () => {
     const { formId } = await t.mutation(api.reviewForms.createForOperator, {
       sessionId: adminSession,
       participantId,
-      buddyName: 'Buddy',
+      buddyContact: await createCommander(adminSession, 'Denied Buddy'),
     });
     const { sessionId } = await loginAs({});
 
@@ -419,7 +460,11 @@ describe('operator review forms', () => {
       t.query(api.reviewForms.getForOperator, { sessionId, id: formId })
     ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     await expect(
-      t.mutation(api.reviewForms.createForOperator, { sessionId, participantId, buddyName: 'X' })
+      t.mutation(api.reviewForms.createForOperator, {
+        sessionId,
+        participantId,
+        buddyContact: 'M00001',
+      })
     ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     await expect(
       t.mutation(api.reviewForms.updateParticularsForOperator, {

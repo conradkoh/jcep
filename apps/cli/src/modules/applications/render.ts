@@ -17,6 +17,7 @@ import type { ApplicationRecord, ApplicationRow } from '../../ports/JcepBackend'
 import { formatUtcDate, formatUtcDateTime } from '../utcDate';
 
 const LIST_ID_MIN_WIDTH = 32;
+const LIST_MEMBER_WIDTH = 8;
 const LIST_SUBMITTED_WIDTH = 10;
 const LIST_NAME_WIDTH = 24;
 const LIST_CHOICE_WIDTH = 3;
@@ -87,6 +88,7 @@ function archivedHeading(view: ApplicationsListView): string {
 
 interface TableCell {
   id: string;
+  member: string;
   submitted: string;
   name: string;
   first: string;
@@ -95,6 +97,7 @@ interface TableCell {
 
 const TABLE_HEADER: TableCell = {
   id: 'ID',
+  member: 'MEMBER',
   submitted: 'SUBMITTED',
   name: 'NAME',
   first: '1ST',
@@ -110,6 +113,7 @@ function tableLines(applications: readonly ApplicationRow[]): string[] {
 function rowCells(application: ApplicationRow): TableCell {
   return {
     id: sanitizeInline(application._id),
+    member: sanitizeInline(application.memberId ?? SHOW_ABSENT),
     submitted: formatUtcDate(application.submittedAt),
     name: fitColumn(sanitizeInline(application.fullName), LIST_NAME_WIDTH),
     first: sanitizeInline(application.ageGroupChoice1),
@@ -120,6 +124,7 @@ function rowCells(application: ApplicationRow): TableCell {
 function formatRow(cells: TableCell, idWidth: number): string {
   return [
     padCell(cells.id, idWidth),
+    padCell(cells.member, LIST_MEMBER_WIDTH),
     padCell(cells.submitted, LIST_SUBMITTED_WIDTH),
     padCell(cells.name, LIST_NAME_WIDTH),
     padCell(cells.first, LIST_CHOICE_WIDTH),
@@ -144,6 +149,7 @@ const SHOW_ABSENT = '-';
 export function renderDetail(record: ApplicationRecord): string[] {
   const lines: string[] = [];
   singleValue(lines, 'Application ID', sanitizeInline(record._id));
+  singleValue(lines, 'Member ID', sanitizeInline(record.memberId ?? SHOW_ABSENT));
   singleValue(lines, 'Status', archivedStatus(record));
   singleValue(lines, 'Full name', sanitizeInline(record.fullName));
   singleValue(lines, 'Contact number', sanitizeInline(record.contactNumber));

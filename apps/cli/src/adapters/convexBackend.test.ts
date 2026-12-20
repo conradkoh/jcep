@@ -198,6 +198,7 @@ describe('createConvexBackend: application projections', () => {
               reasonForChoice2: null,
               acknowledgedMottoAndPledge: true,
               archivedAt: null,
+              contact: { memberId: 'M00001' },
             },
           ],
         },
@@ -215,6 +216,7 @@ describe('createConvexBackend: application projections', () => {
         ageGroupChoice1: 'RK',
         ageGroupChoice2: null,
         archivedAt: null,
+        memberId: 'M00001',
       },
     ]);
     const serialised = JSON.stringify(result);
@@ -238,6 +240,7 @@ describe('createConvexBackend: application projections', () => {
       archivedAt: null,
       archivedBy: null,
       userId: null,
+      contact: { memberId: 'M00002' },
     };
     const backend = createBackend(async () => success(record));
     expect(await backend.getApplication('sess', 'id1')).toEqual({
@@ -254,6 +257,7 @@ describe('createConvexBackend: application projections', () => {
       acknowledgedMottoAndPledge: true,
       archivedBy: null,
       userId: null,
+      memberId: 'M00002',
     });
 
     const empty = createBackend(async () => success(null));
@@ -291,111 +295,13 @@ async function captureError(promise: Promise<unknown>): Promise<BackendError> {
   return error as BackendError;
 }
 
-describe('createConvexBackend: reference list and show', () => {
-  it('posts the listCandidates function with a 50-row page and returns the page unchanged', async () => {
-    const bodies: string[] = [];
-    const backend = createBackend(async (_input, init) => {
-      bodies.push(typeof init?.body === 'string' ? init.body : '');
-      return success({
-        items: [{ id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1 }],
-        nextCursor: 'next-token',
-      });
-    });
-    const result = await backend.listReference('sess', 'programme-candidates', { cursor: null });
-    expect(result).toEqual({
-      items: [{ id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1 }],
-      nextCursor: 'next-token',
-    });
-    const body = JSON.parse(bodies[0]) as { path: string; args: [Record<string, unknown>] };
-    expect(body.path).toBe('programmeAdministration:listCandidates');
-    expect(body.args[0]).toMatchObject({
-      sessionId: 'sess',
-      paginationOpts: { numItems: 50, cursor: null },
-    });
-    expect(body.args[0]?.batchYear).toBeUndefined();
-  });
-
-  it('derives the batch year argument and the getCandidate function', async () => {
-    const bodies: string[] = [];
-    const backend = createBackend(async (_input, init) => {
-      bodies.push(typeof init?.body === 'string' ? init.body : '');
-      return success({ id: 'cand-008', fullName: 'Grace Chan', birthYear: 2005, revision: 1 });
-    });
-    await backend.listReference('sess', 'programme-candidates', { cursor: 'c1', batchYear: 2027 });
-    await backend.getReference('sess', 'programme-candidates', 'cand-008');
-
-    const listBody = JSON.parse(bodies[0]) as { path: string; args: [Record<string, unknown>] };
-    expect(listBody.args[0]).toMatchObject({
-      sessionId: 'sess',
-      batchYear: 2027,
-      paginationOpts: { numItems: 50, cursor: 'c1' },
-    });
-    const showBody = JSON.parse(bodies[1]) as { path: string; args: [Record<string, unknown>] };
-    expect(showBody.path).toBe('programmeAdministration:getCandidate');
-    expect(showBody.args[0]).toEqual({ sessionId: 'sess', id: 'cand-008' });
-  });
-});
-
-describe('createConvexBackend: reference writes', () => {
-  it('posts create, update and delete with their exact arguments', async () => {
-    const bodies: string[] = [];
-    const backend = createBackend(async (_input, init) => {
-      bodies.push(typeof init?.body === 'string' ? init.body : '');
-      return success({ id: 'cand-040', fullName: 'Zoe Lim', birthYear: 2008, revision: 1 });
-    });
-
-    await backend.writeReference('sess', 'programme-candidates', {
-      operation: 'create',
-      id: 'cand-040',
-      value: { fullName: 'Zoe Lim', birthYear: 2008 },
-    });
-    await backend.writeReference('sess', 'programme-candidates', {
-      operation: 'update',
-      id: 'cand-040',
-      expectedRevision: 1,
-      value: { fullName: 'Zoe Lim Updated' },
-    });
-    await backend.writeReference('sess', 'programme-candidates', {
-      operation: 'delete',
-      id: 'cand-040',
-      expectedRevision: 2,
-    });
-
-    const createBody = JSON.parse(bodies[0]) as { path: string; args: [Record<string, unknown>] };
-    expect(createBody.path).toBe('programmeAdministration:createCandidate');
-    expect(createBody.args[0]).toEqual({
-      sessionId: 'sess',
-      candidateId: 'cand-040',
-      fullName: 'Zoe Lim',
-      birthYear: 2008,
-    });
-
-    const updateBody = JSON.parse(bodies[1]) as { path: string; args: [Record<string, unknown>] };
-    expect(updateBody.path).toBe('programmeAdministration:updateCandidate');
-    expect(updateBody.args[0]).toEqual({
-      sessionId: 'sess',
-      candidateId: 'cand-040',
-      expectedRevision: 1,
-      fullName: 'Zoe Lim Updated',
-    });
-
-    const deleteBody = JSON.parse(bodies[2]) as { path: string; args: [Record<string, unknown>] };
-    expect(deleteBody.path).toBe('programmeAdministration:deleteCandidate');
-    expect(deleteBody.args[0]).toEqual({
-      sessionId: 'sess',
-      candidateId: 'cand-040',
-      expectedRevision: 2,
-    });
-  });
-});
-
 describe('createConvexBackend: reference error normalization', () => {
   async function kindFor(body: Response): Promise<BackendError> {
     const backend = createBackend(async () => body);
     return await captureError(
-      backend.writeReference('sess', 'programme-candidates', {
+      backend.writeReference('sess', 'age-groups', {
         operation: 'delete',
-        id: 'cand-040',
+        id: 'RK',
         expectedRevision: 1,
       })
     );
@@ -551,6 +457,15 @@ describe('createConvexBackend: operator roster and review forms', () => {
     ]);
   });
 
+  it('listRotationParticipants keeps a contact-only row application id null', async () => {
+    const { backend } = recording(() =>
+      success([{ id: 'part-2', applicationId: null, fullName: 'Bo Tan', ageGroup: 'DR' }])
+    );
+    expect(await backend.listRotationParticipants('sess', 'rot-1')).toEqual([
+      { id: 'part-2', applicationId: null, fullName: 'Bo Tan', ageGroup: 'DR' },
+    ]);
+  });
+
   it.each([
     [
       'addRotationParticipant',
@@ -610,6 +525,8 @@ describe('createConvexBackend: operator roster and review forms', () => {
             participantId: 'part-1',
             buddyName: 'Buddy',
             juniorCommanderName: 'Ada Lim',
+            juniorCommanderMemberId: 'M00010',
+            buddyMemberId: 'M00002',
             ageGroup: 'RK',
             evaluationDate: 1,
             status: 'not_started',
@@ -635,6 +552,8 @@ describe('createConvexBackend: operator roster and review forms', () => {
         participantId: 'part-1',
         buddyName: 'Buddy',
         juniorCommanderName: 'Ada Lim',
+        juniorCommanderMemberId: 'M00010',
+        buddyMemberId: 'M00002',
         ageGroup: 'RK',
         evaluationDate: 1,
         status: 'not_started',
@@ -668,13 +587,13 @@ describe('createConvexBackend: operator roster and review forms', () => {
     );
     const result = await backend.createReviewForm('sess', {
       participantId: 'part-1',
-      buddyName: 'Buddy',
+      buddyContact: 'M00002',
     });
     expect(result).toEqual({ formId: 'form-1' });
     expect(JSON.stringify(result)).not.toContain('SECRET');
     expect(sent[0]).toEqual({
       path: 'reviewForms:createForOperator',
-      args: { sessionId: 'sess', participantId: 'part-1', buddyName: 'Buddy' },
+      args: { sessionId: 'sess', participantId: 'part-1', buddyContact: 'M00002' },
     });
   });
 

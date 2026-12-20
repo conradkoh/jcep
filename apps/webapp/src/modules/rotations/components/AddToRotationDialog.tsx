@@ -1,18 +1,12 @@
 'use client';
 
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
-import { Search } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import {
-  useLinkReviewFormToParticipant,
-  useSearchApplicants,
-  useSetApplicantAssignment,
-} from '../hooks/useRotations';
+import { useAddContactToRotation, useLinkReviewFormToParticipant } from '../hooks/useRotations';
 import type { UnmatchedReviewForm } from '../types';
 
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -22,7 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { ContactPicker } from '@/modules/directory/components/ContactPicker';
+import type { ContactPickerRow } from '@/modules/directory/types';
 import { getAgeGroupLabel } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import type { AgeGroupOption } from '@/modules/jcep/types';
 
@@ -35,12 +30,10 @@ interface AddToRotationDialogProps {
 }
 
 /**
- * Dialog to add a junior commander (from a JCEP application on file) to the
- * matching rotation, then link the unmatched review form to the new
- * participant. If the link step fails after assignment, an error is shown and
- * the dialog stays open — success is only claimed when both steps complete.
+ * Place a directory contact on the matching rotation, then link the unmatched review form.
+ * A contact without an application is a valid roster row. Success is claimed only after both
+ * writes complete; a failure keeps the dialog open with the server message.
  */
-// fallow-ignore-next-line complexity
 export function AddToRotationDialog({
   open,
   onOpenChange,
@@ -48,40 +41,30 @@ export function AddToRotationDialog({
   rotationId,
   ageGroupOptions,
 }: AddToRotationDialogProps) {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selected, setSelected] = useState<{
-    applicationId: Id<'jcepApplications'>;
-    fullName: string;
-  } | null>(null);
+  const [contact, setContact] = useState<ContactPickerRow | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const setApplicantAssignment = useSetApplicantAssignment();
+  const addContactToRotation = useAddContactToRotation();
   const linkForm = useLinkReviewFormToParticipant();
-  const { results, isLoading } = useSearchApplicants(searchTerm, rotationId, true);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
-      setSearchTerm('');
-      setSelected(null);
+      setContact(null);
       setIsSubmitting(false);
     }
     onOpenChange(nextOpen);
   };
 
-  // fallow-ignore-next-line complexity
   const handleAdd = async () => {
-    if (!selected) return;
+    if (!contact) return;
     setIsSubmitting(true);
     try {
-      const { participantId } = await setApplicantAssignment({
-        applicationId: selected.applicationId,
+      const { participantId } = await addContactToRotation({
         rotationId,
+        contact: contact.memberId,
         ageGroup: form.ageGroup,
       });
-      if (!participantId) {
-        throw new Error('Failed to add participant to rotation');
-      }
       await linkForm({ formId: form.formId, participantId });
-      toast.success(`${selected.fullName} added to rotation`);
+      toast.success(`${contact.memberId} added to rotation`);
       handleOpenChange(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to add to rotation');
@@ -89,7 +72,6 @@ export function AddToRotationDialog({
     }
   };
 
-  const canSubmit = Boolean(selected);
   const ageGroupLabel = getAgeGroupLabel(ageGroupOptions, form.ageGroup);
 
   return (
@@ -114,56 +96,22 @@ export function AddToRotationDialog({
             </div>
           </div>
 
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search for junior commander by name..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-10"
+          <div className="space-y-2">
+            <span className="text-xs font-medium text-muted-foreground">Contact</span>
+            <ContactPicker
+              mode="rotation"
+              rotationId={rotationId}
+              value={contact}
+              onChange={setContact}
             />
           </div>
-
-          {searchTerm.trim().length < 2 ? (
-            <p className="text-sm text-muted-foreground">
-              Type at least 2 characters to search applications on file.
-            </p>
-          ) : isLoading ? (
-            <p className="text-sm text-muted-foreground">Searching...</p>
-          ) : results && results.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No matching application found. The junior commander must have a JCEP application on
-              file.
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {(results ?? []).map((app) => (
-                <li key={app._id}>
-                  <button
-                    type="button"
-                    onClick={() => setSelected({ applicationId: app._id, fullName: app.fullName })}
-                    className={
-                      selected?.applicationId === app._id
-                        ? 'flex w-full items-center justify-between gap-3 rounded-lg border border-primary bg-primary/5 px-3 py-2 text-left'
-                        : 'flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left hover:bg-muted/50'
-                    }
-                  >
-                    <span className="font-medium text-sm break-words">{app.fullName}</span>
-                    <Badge variant="outline" className="shrink-0">
-                      {getAgeGroupLabel(ageGroupOptions, app.ageGroupChoice1)}
-                    </Badge>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isSubmitting}>
             Cancel
           </Button>
-          <Button onClick={handleAdd} disabled={isSubmitting || !canSubmit}>
-            {isSubmitting ? 'Adding...' : 'Add to Rotation'}
+          <Button onClick={() => void handleAdd()} disabled={isSubmitting || contact === null}>
+            {isSubmitting ? 'Adding…' : 'Add to Rotation'}
           </Button>
         </DialogFooter>
       </DialogContent>

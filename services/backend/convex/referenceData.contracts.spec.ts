@@ -15,7 +15,6 @@ type TestConvex = ReturnType<typeof createReferenceTestConvex>;
 const PAGE = { numItems: 50, cursor: null };
 
 const CONTRACT_IDS = [
-  'candidate-batch',
   'rotation-calendar',
   'rotation-slots',
   'review-statuses',
@@ -32,13 +31,13 @@ async function plainSessionId(t: TestConvex): Promise<SessionId> {
 }
 
 describe('reference contracts', () => {
-  test('lists the seven contracts in the documented order with titles', async () => {
+  test('lists the six contracts in the documented order with titles', async () => {
     const t = createReferenceTestConvex();
     const { sessionId } = await loginAsSystemAdmin(t);
 
     const contracts = await t.query(api.referenceContracts.list, { sessionId });
     expect(contracts.map((contract) => contract.id)).toEqual(CONTRACT_IDS);
-    expect(contracts).toHaveLength(7);
+    expect(contracts).toHaveLength(6);
     for (const contract of contracts) {
       expect(contract.title).not.toBe('');
     }
@@ -48,13 +47,6 @@ describe('reference contracts', () => {
     const t = createReferenceTestConvex();
     const { sessionId } = await loginAsSystemAdmin(t);
 
-    expect(
-      await t.query(api.referenceContracts.show, { sessionId, id: 'candidate-batch' })
-    ).toEqual({
-      id: 'candidate-batch',
-      title: 'Candidate batch year rule',
-      value: { offset: 19 },
-    });
     expect(
       await t.query(api.referenceContracts.show, { sessionId, id: 'rotation-calendar' })
     ).toEqual({

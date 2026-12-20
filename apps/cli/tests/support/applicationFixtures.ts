@@ -19,6 +19,7 @@ export const ACTIVE_2026: FakeApplication = {
   reasonForChoice2: null,
   acknowledgedMottoAndPledge: true,
   userId: null,
+  memberId: 'M00001',
 };
 
 export const LONG_NAME_2026: FakeApplication = {
@@ -35,6 +36,7 @@ export const LONG_NAME_2026: FakeApplication = {
   reasonForChoice2: null,
   acknowledgedMottoAndPledge: true,
   userId: null,
+  memberId: 'M00002',
 };
 
 export const ARCHIVED_2025: FakeApplication = {
@@ -51,6 +53,7 @@ export const ARCHIVED_2025: FakeApplication = {
   reasonForChoice2: 'Wants to lead a small group',
   acknowledgedMottoAndPledge: true,
   userId: null,
+  memberId: 'M00004',
 };
 
 export const ACTIVE_2025: FakeApplication = {
@@ -67,6 +70,7 @@ export const ACTIVE_2025: FakeApplication = {
   reasonForChoice2: null,
   acknowledgedMottoAndPledge: true,
   userId: null,
+  memberId: 'M00003',
 };
 
 /** A fresh mutable copy per test, so an archive cannot leak into another case. */

@@ -2,7 +2,6 @@ import { v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { SETTINGS_READ_PERMISSION } from '../application/auth/permissions';
-import { candidateBatchYearOffset } from '../application/programme/candidateBatches';
 import type {
   Contract,
   ContractId,
@@ -25,7 +24,6 @@ import {
 
 /** Fixed order and titles: the documented inspection surface. */
 const CONTRACT_TITLES: Record<ContractId, string> = {
-  'candidate-batch': 'Candidate batch year rule',
   'rotation-calendar': 'Rotation calendar defaults',
   'rotation-slots': 'Rotation slots',
   'review-statuses': 'Review form statuses',
@@ -57,11 +55,6 @@ type ContractReader = (now: number) => Contract;
 
 /** Projections of the shipped contracts. No authority is changed by reading them. */
 const CONTRACT_READERS: Record<ContractId, ContractReader> = {
-  'candidate-batch': () => ({
-    id: 'candidate-batch',
-    title: CONTRACT_TITLES['candidate-batch'],
-    value: { offset: candidateBatchYearOffset },
-  }),
   'rotation-calendar': () => ({
     id: 'rotation-calendar',
     title: CONTRACT_TITLES['rotation-calendar'],

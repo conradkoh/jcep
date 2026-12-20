@@ -1,7 +1,8 @@
 import { ageGroupsModule } from './ageGroups';
 import { applicationsModule } from './applications';
 import { authModule } from './auth';
-import { programmeCandidatesModule } from './programmeCandidates';
+import { contactsModule } from './contacts';
+import { programmeCandidatesModule } from './programmeCandidates/index';
 import { programmeContentModule } from './programmeContent';
 import { programmeScheduleModule } from './programmeSchedule';
 import { referenceContractsModule } from './referenceContracts';
@@ -15,6 +16,7 @@ import type { ModuleSpec } from '../core/registry';
 export const MODULES: readonly ModuleSpec[] = [
   authModule,
   applicationsModule,
+  contactsModule,
   programmeCandidatesModule,
   ageGroupsModule,
   reviewQuestionsModule,

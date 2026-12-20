@@ -26,21 +26,21 @@ const ACTIVE_LIST = [
   'Active applications: 3',
   '',
   '2026 - 2 applications',
-  'ID                                SUBMITTED   NAME                      1ST  2ND',
-  'jd7fag745s4vf4jhbsxcapk2r58k5a3x  2026-11-29  Jane Tan                  RK   DR',
-  'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  2026-11-27  Jonathan Alexander Ta...  RK   -',
+  'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+  'jd7fag745s4vf4jhbsxcapk2r58k5a3x  M00001    2026-11-29  Jane Tan                  RK   DR',
+  'k3m9p0q2w7x1z5v8b4n6c2d9f1g3h5j7  M00002    2026-11-27  Jonathan Alexander Ta...  RK   -',
   '',
   '2025 - 1 application',
-  'ID                                SUBMITTED   NAME                      1ST  2ND',
-  'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  2025-11-02  Tan Ah Kow                ER   -',
+  'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+  'q0w2e4r6t8y0u1i3o5p7a9s1d3f5g7h9  M00003    2025-11-02  Tan Ah Kow                ER   -',
 ];
 
 const ARCHIVED_LIST = [
   'Archived applications: 1',
   '',
   '2025 - 1 application',
-  'ID                                SUBMITTED   NAME                      1ST  2ND',
-  'n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6  2025-12-30  Siti binte Rahman         DR   AR',
+  'ID                                MEMBER    SUBMITTED   NAME                      1ST  2ND',
+  'n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6  M00004    2025-12-30  Siti binte Rahman         DR   AR',
 ];
 
 describe('applications list: success', () => {
@@ -54,7 +54,7 @@ describe('applications list: success', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toEqual(['Target: production']);
     expect(result.stdout).toEqual(ACTIVE_LIST);
-    expect(result.stdout.every((line) => line.length <= 80)).toBe(true);
+    expect(result.stdout.every((line) => line.length <= 90)).toBe(true);
     expect(result.backendCalls.map((call) => call.method)).toEqual([
       'getState',
       'listApplications',
@@ -96,6 +96,7 @@ describe('applications list: success', () => {
             applications: [
               {
                 applicationId: ACTIVE_2026_ID,
+                memberId: 'M00001',
                 fullName: 'Jane Tan',
                 submittedAt: Date.UTC(2026, 10, 29, 14, 5),
                 submissionYear: 2026,
@@ -105,6 +106,7 @@ describe('applications list: success', () => {
               },
               {
                 applicationId: LONG_NAME_2026_ID,
+                memberId: 'M00002',
                 fullName: 'Jonathan Alexander Tan Wei Ming',
                 submittedAt: Date.UTC(2026, 10, 27, 9, 0),
                 submissionYear: 2026,
@@ -120,6 +122,7 @@ describe('applications list: success', () => {
             applications: [
               {
                 applicationId: ACTIVE_2025_ID,
+                memberId: 'M00003',
                 fullName: 'Tan Ah Kow',
                 submittedAt: Date.UTC(2025, 10, 2, 8, 0),
                 submissionYear: 2025,
@@ -141,6 +144,7 @@ describe('applications list: success', () => {
       'applicationId',
       'archivedAt',
       'fullName',
+      'memberId',
       'submissionYear',
       'submittedAt',
     ]);
@@ -195,7 +199,7 @@ describe('applications list: success', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout[0]).toBe('Archived applications for 2025: 1');
     expect(result.stdout).toContain(
-      'n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6  2025-12-30  Siti binte Rahman         DR   AR'
+      'n8r4t6y1u3i5o7p9a2s4d6f8g0h2j4k6  M00004    2025-12-30  Siti binte Rahman         DR   AR'
     );
   });
 

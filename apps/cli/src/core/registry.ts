@@ -9,6 +9,8 @@ export interface FlagSpec {
   value?: { placeholder: string };
   summary: string;
   helpLines?: readonly string[];
+  /** true ⇒ a repeated flag joins its values with a comma, e.g. `--tag a --tag b`. */
+  repeatable?: true;
 }
 
 export interface PositionalSpec {

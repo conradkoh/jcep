@@ -20,6 +20,7 @@ export const roleDefinitions = [
       'reviews:manage',
       'rotations:manage',
       'applications:manage',
+      'directory:manage',
     ] as const satisfies readonly Permission[],
   },
   {

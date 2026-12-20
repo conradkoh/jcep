@@ -1,3 +1,4 @@
+// fallow-ignore-file code-duplication
 /**
  * Browser-free typed projections shared by the Convex reference wrappers and the operator CLI.
  *
@@ -14,13 +15,6 @@ export type RowRevision = number;
 export interface Page<T> {
   items: T[];
   nextCursor: string | null;
-}
-
-export interface Candidate {
-  id: string;
-  birthYear: number;
-  fullName: string;
-  revision: RowRevision;
 }
 
 export interface AgeOption {
@@ -91,7 +85,6 @@ export interface RotationMetadata {
 }
 
 export interface ContractValueMap {
-  'candidate-batch': { offset: number };
   'rotation-calendar': { monthDefaults: number[] };
   'rotation-slots': { options: { value: number; label: string }[] };
   'review-statuses': { statuses: { code: ReviewStatus; label: string; filterLabel: string }[] };
@@ -110,7 +103,6 @@ export type Contract = {
 
 /** One entry per operator resource. Later packages add keys; the generic surface stays fixed. */
 export interface RowMap {
-  'programme-candidates': Candidate;
   'age-groups': AgeOption;
   'review-questions': QuestionBank;
   'programme-schedule': Schedule;
@@ -123,7 +115,6 @@ export type Resource = keyof RowMap;
 export type WritableResource = Exclude<Resource, 'rotations' | 'reference-contracts'>;
 
 export interface CreateMap {
-  'programme-candidates': Pick<Candidate, 'fullName' | 'birthYear'>;
   'age-groups': Omit<AgeOption, 'id' | 'revision'>;
   'review-questions': Questions;
   'programme-schedule': Omit<Schedule, 'id' | 'revision'>;
@@ -137,7 +128,6 @@ export type UpdateMap = {
 };
 
 export interface ListInputMap {
-  'programme-candidates': { cursor: string | null; batchYear?: number };
   'age-groups': { cursor: string | null };
   'review-questions': { cursor: string | null; drafts?: boolean };
   'programme-schedule': { cursor: string | null };
@@ -159,8 +149,14 @@ type PublishVariant<K extends WritableResource> = K extends 'review-questions' |
   ? { operation: 'publish'; id: string; expectedRevision: number }
   : never;
 
+type CreateVariant<K extends WritableResource> = {
+  operation: 'create';
+  id: string;
+  value: CreateMap[K];
+};
+
 export type WriteInput<K extends WritableResource> =
-  | { operation: 'create'; id: string; value: CreateMap[K] }
+  | CreateVariant<K>
   | { operation: 'update'; id: string; expectedRevision: number; value: UpdateMap[K] }
   | { operation: 'delete'; id: string; expectedRevision: number }
   | PublishVariant<K>;
@@ -171,4 +167,5 @@ export interface DeletedRow {
   revision: RowRevision;
 }
 
+/** Write results are the row the write produced; a delete returns the tombstone. */
 export type WriteResult<K extends WritableResource> = RowMap[K] | DeletedRow;

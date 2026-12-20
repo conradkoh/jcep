@@ -26,6 +26,10 @@ import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 import { formatRotationLabel } from '@/modules/review/utils/rotationUtils';
 import { RotationRosterTable } from '@/modules/rotations/components/RotationRosterTable';
 import { useDeleteRotation, useRotationRoster } from '@/modules/rotations/hooks/useRotations';
+import {
+  canDeleteRotation,
+  countRotationParticipants,
+} from '@/modules/rotations/utils/rosterSummary';
 
 function formatDate(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('en-GB', {
@@ -103,8 +107,9 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
     );
   }
 
-  const { rotation, applicants } = data;
-  const participantCount = applicants.filter((a) => a.ageGroupOnRotation !== null).length;
+  const { rotation, applicants, contactOnlyParticipants } = data;
+  const participantCount = countRotationParticipants(data);
+  const deleteBlocked = !canDeleteRotation(data);
 
   const handleDelete = async () => {
     setIsDeleting(true);
@@ -141,7 +146,7 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
           <AlertDialog>
             <AlertDialogTrigger
               className={cn(buttonVariants({ variant: 'destructive', size: 'sm' }))}
-              disabled={participantCount > 0}
+              disabled={deleteBlocked}
             >
               <Trash2 className="h-4 w-4 mr-2" />
               Delete Rotation
@@ -150,14 +155,14 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
               <AlertDialogHeader>
                 <AlertDialogTitle>Delete Rotation</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {participantCount > 0
-                    ? 'Cannot delete rotation with participants. Remove all participants first.'
+                  {deleteBlocked
+                    ? 'Cannot delete a rotation that has participants or review forms. Remove them first.'
                     : 'Are you sure you want to delete this rotation? This action cannot be undone.'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
-                {participantCount === 0 && (
+                {!deleteBlocked && (
                   <AlertDialogAction
                     onClick={handleDelete}
                     className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
@@ -216,8 +221,7 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
             Applicant Roster ({applicants.length} eligible)
           </h2>
           <p className="text-sm text-muted-foreground mb-4">
-            Applicants submitted within 1 year of the evaluation date. Assign each to a rotation or
-            leave unassigned.
+            Place an applicant or any directory contact on this rotation.
           </p>
           {ageGroups.isLoading ? (
             <Card className="p-8">
@@ -231,6 +235,7 @@ function RotationDetailContent({ rotationId }: { rotationId: Id<'rotations'> }) 
             <RotationRosterTable
               currentRotationId={rotationId}
               applicants={applicants}
+              contactOnlyParticipants={contactOnlyParticipants}
               ageGroupOptions={ageGroups.options}
             />
           )}
