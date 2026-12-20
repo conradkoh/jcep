@@ -26,8 +26,11 @@ function renderCard(overrides: Partial<ContactListRow> = {}, selectedBatchYears:
 }
 
 describe('DirectoryListItem', () => {
-  it('renders one link that carries the whole card', () => {
-    renderCard();
+  it('renders one link that carries the whole card and no other control', () => {
+    const { container } = renderCard();
+    expect(container.querySelector('[data-slot="data-list-item"]')).not.toBeNull();
+    expect(container.querySelectorAll('a, button')).toHaveLength(1);
+
     const link = screen.getByRole('link');
     expect(link).toHaveAttribute('href', '/app/contacts/M00012');
     expect(link).toHaveTextContent('Alexandria Montgomery-Fitzgerald O’Connor');
@@ -48,8 +51,9 @@ describe('DirectoryListItem', () => {
   });
 
   it('puts the meta line in one wrapping row with a trailing chevron', () => {
-    const { container } = renderCard();
-    const meta = screen.getByText('M00012').parentElement as HTMLElement;
+    renderCard();
+    const meta = screen.getByText('M00012').parentElement;
+    expect(meta).not.toBeNull();
     expect(meta).toHaveClass(
       'mt-1',
       'flex',
@@ -59,14 +63,11 @@ describe('DirectoryListItem', () => {
       'gap-x-2',
       'gap-y-1'
     );
-    expect(meta).toHaveTextContent('M00012');
-    expect(meta).toHaveTextContent('•••• 1234');
-    expect(meta).toHaveTextContent('Linked');
-    const chevron = meta.lastElementChild;
+
+    const chevron = meta?.lastElementChild;
     expect(chevron?.tagName).toBe('svg');
     expect(chevron).toHaveClass('ml-auto', 'size-4', 'shrink-0', 'text-muted-foreground');
     expect(chevron).toHaveAttribute('aria-hidden', 'true');
-    expect(container.querySelectorAll('[data-slot="data-list-item"]')).toHaveLength(1);
   });
 
   it('drops the field labels and the Open record button', () => {
@@ -84,18 +85,28 @@ describe('DirectoryListItem', () => {
     const clean = renderCard();
     expect(screen.queryByText('POSSIBLE DUPLICATE')).toBeNull();
     clean.unmount();
+
     renderCard({ possibleDuplicate: true });
     const link = screen.getByRole('link');
     expect(link).toHaveTextContent('POSSIBLE DUPLICATE');
     expect(link.querySelectorAll('a, button')).toHaveLength(0);
   });
 
-  it('shows batch badges only for the visible years', () => {
+  it('shows batch badges only for the selected years', () => {
     const plain = renderCard();
     expect(plain.container.querySelector('[data-slot="batch-tag-badges"]')).toBeNull();
     plain.unmount();
-    renderCard({ tags: ['jcep_batch:2026', 'jcep_batch:2027'] });
-    expect(screen.getByText('2026')).toBeInTheDocument();
+
+    renderCard({ tags: ['jcep_batch:2026', 'jcep_batch:2027'] }, ['2027']);
     expect(screen.getByText('2027')).toBeInTheDocument();
+    expect(screen.queryByText('2026')).toBeNull();
+  });
+
+  it('shows the placeholder marks when the row has no phone or account', () => {
+    renderCard({ phoneLast4: null, hasAccount: false });
+    const link = screen.getByRole('link');
+    expect(link).toHaveTextContent('—');
+    expect(link).toHaveTextContent('No account');
+    expect(link).not.toHaveTextContent('Linked');
   });
 });
