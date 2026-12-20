@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getFunctionName } from 'convex/server';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContactPickerRow } from '../types';
@@ -147,5 +148,117 @@ describe('ContactPicker', () => {
         })
       ).toBe(true);
     });
+  });
+
+  it('shows no create action or exact-match line without onCreateFromTerm', async () => {
+    render(<ContactPicker mode="directory" value={null} onChange={vi.fn()} />);
+    await userEvent.type(
+      screen.getByPlaceholderText('Search name, member ID, phone or email'),
+      'jane tan'
+    );
+    expect(await screen.findByText('Jane Tan')).toBeInTheDocument();
+    expect(
+      screen.queryByText('A contact with this name already exists. Select one below.')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('offers the typed create action with the trimmed settled term in directory mode', async () => {
+    const onCreateFromTerm = vi.fn();
+    fake.rows = [{ ...ROW, displayName: 'Alexa Tan' }];
+    render(
+      <ContactPicker
+        mode="directory"
+        value={null}
+        onChange={vi.fn()}
+        onCreateFromTerm={onCreateFromTerm}
+      />
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText('Search name, member ID, phone or email'),
+      '  ja  '
+    );
+    const button = await screen.findByRole('button', { name: 'Create contact “ja”' });
+    await userEvent.click(button);
+    expect(onCreateFromTerm).toHaveBeenCalledWith('ja');
+    expect(
+      screen.queryByText('A contact with this name already exists. Select one below.')
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers the commander create label in commander mode', async () => {
+    const onCreateFromTerm = vi.fn();
+    fake.rows = [];
+    render(
+      <ContactPicker
+        mode="commander"
+        value={null}
+        onChange={vi.fn()}
+        onCreateFromTerm={onCreateFromTerm}
+      />
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText('Search by name, member ID, phone or email'),
+      'al'
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Create commander contact “al”' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows the exact-match line and no create action for an exact normalised match', async () => {
+    const onCreateFromTerm = vi.fn();
+    fake.rows = [ROW, { ...ROW, contactId: 'c2' as ContactPickerRow['contactId'] }];
+    render(
+      <ContactPicker
+        mode="directory"
+        value={null}
+        onChange={vi.fn()}
+        onCreateFromTerm={onCreateFromTerm}
+      />
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText('Search name, member ID, phone or email'),
+      '  jane   TAN '
+    );
+    expect(
+      await screen.findByText('A contact with this name already exists. Select one below.')
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Jane Tan/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps the controlled term across a search and clear', async () => {
+    function Controlled() {
+      const [term, setTerm] = useState('');
+      return (
+        <ContactPicker
+          mode="commander"
+          value={null}
+          onChange={vi.fn()}
+          term={term}
+          onTermChange={setTerm}
+        />
+      );
+    }
+    render(<Controlled />);
+    const input = screen.getByPlaceholderText('Search by name, member ID, phone or email');
+    await userEvent.type(input, 'ja');
+    expect(input).toHaveValue('ja');
+  });
+
+  it('wraps the row detail span so a long stage badge never overflows', async () => {
+    fake.rows = [{ ...ROW, displayName: 'Tan Ah Kow', stage: 'junior_commander' }];
+    render(
+      <ContactPicker mode="directory" value={null} onChange={vi.fn()} onCreateFromTerm={vi.fn()} />
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText('Search name, member ID, phone or email'),
+      'tan'
+    );
+    expect(await screen.findByText('Tan Ah Kow')).toBeInTheDocument();
+    const detail = screen.getByText('M00042').closest('span.flex-wrap');
+    expect(detail).not.toBeNull();
+    expect(detail).toHaveClass('flex-wrap', 'items-center', 'gap-x-2', 'gap-y-1');
   });
 });

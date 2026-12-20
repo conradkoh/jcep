@@ -10,7 +10,15 @@
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useCallback, useMemo } from 'react';
 
-import type { AgeGroup, QuestionResponse, ReviewForm, SectionCompletion } from '../types';
+import type {
+  AgeGroup,
+  ContactFieldRole,
+  ContactFieldSave,
+  ContactFieldSaveResult,
+  QuestionResponse,
+  ReviewForm,
+  SectionCompletion,
+} from '../types';
 import {
   useReviewForm,
   useSubmitReviewForm,
@@ -18,6 +26,7 @@ import {
   useUpdateJCFeedback,
   useUpdateJCReflection,
   useUpdateParticulars,
+  useUpdateParticularsContact,
 } from './useReviewForm';
 import { useReviewFormByToken } from './useReviewFormByToken';
 import {
@@ -26,6 +35,10 @@ import {
   useUpdateJCReflectionByToken,
   useUpdateParticularsByToken,
 } from './useTokenMutations';
+import { isFormCreator, resolveContactLinkAccess } from '../utils/contactLinkAccess';
+
+import { DIRECTORY_MANAGE_PERMISSION, useHasPermission } from '@/application/auth';
+import { useCurrentUser } from '@/modules/auth/AuthProvider';
 
 export interface ReviewFormAccessReturn {
   // Data
@@ -35,6 +48,7 @@ export interface ReviewFormAccessReturn {
 
   // Permissions
   canEditParticulars: boolean;
+  canEditContactLinks: boolean;
   canEditBuddyEvaluation: boolean;
   canEditJCReflection: boolean;
   canEditJCFeedback: boolean;
@@ -46,11 +60,16 @@ export interface ReviewFormAccessReturn {
     formId: Id<'reviewForms'>;
     rotationYear?: number;
     rotationNumber?: number;
-    buddyName?: string;
-    juniorCommanderName?: string;
     ageGroup?: AgeGroup;
     evaluationDate?: number;
   }) => Promise<void>;
+
+  saveContactField: (args: {
+    formId: Id<'reviewForms'>;
+    role: ContactFieldRole;
+    expectedContactId: Id<'contacts'> | null;
+    save: ContactFieldSave;
+  }) => Promise<ContactFieldSaveResult>;
 
   updateBuddyEvaluation: (args: {
     formId: Id<'reviewForms'>;
@@ -94,8 +113,12 @@ export function useReviewFormAccess(
 
   const data = isTokenAccess ? tokenData : sessionData;
 
+  const currentUser = useCurrentUser();
+  const hasDirectoryManage = useHasPermission(DIRECTORY_MANAGE_PERMISSION);
+
   // Session-based mutations
   const updateParticularsSession = useUpdateParticulars();
+  const updateParticularsContactSession = useUpdateParticularsContact();
   const updateBuddyEvaluationSession = useUpdateBuddyEvaluation();
   const updateJCReflectionSession = useUpdateJCReflection();
   const updateJCFeedbackSession = useUpdateJCFeedback();
@@ -145,14 +168,24 @@ export function useReviewFormAccess(
     return 'isAdmin' in data ? data.isAdmin : false;
   }, [data]);
 
+  const canEditContactLinks = useMemo(
+    () =>
+      resolveContactLinkAccess({
+        isTokenAccess,
+        status: data.form?.status ?? null,
+        isAdmin,
+        isCreator: isFormCreator(data.form, currentUser?._id),
+        hasDirectoryManage,
+      }),
+    [isTokenAccess, data.form, isAdmin, currentUser, hasDirectoryManage]
+  );
+
   // Create unified mutation functions
   const updateParticulars = useCallback(
     async (args: {
       formId: Id<'reviewForms'>;
       rotationYear?: number;
       rotationNumber?: number;
-      buddyName?: string;
-      juniorCommanderName?: string;
       ageGroup?: 'RK' | 'DR' | 'AR' | 'ER';
       evaluationDate?: number;
     }) => {
@@ -163,6 +196,21 @@ export function useReviewFormAccess(
       await updateParticularsSession(args);
     },
     [isTokenAccess, updateParticularsToken, updateParticularsSession]
+  );
+
+  const saveContactField = useCallback(
+    async (args: {
+      formId: Id<'reviewForms'>;
+      role: ContactFieldRole;
+      expectedContactId: Id<'contacts'> | null;
+      save: ContactFieldSave;
+    }) => {
+      if (isTokenAccess) {
+        throw new Error('Token access cannot change contact links');
+      }
+      return await updateParticularsContactSession(args);
+    },
+    [isTokenAccess, updateParticularsContactSession]
   );
 
   const updateBuddyEvaluation = useCallback(
@@ -227,12 +275,14 @@ export function useReviewFormAccess(
     isLoading: data.isLoading,
     sectionCompletion: data.sectionCompletion,
     canEditParticulars,
+    canEditContactLinks,
     canEditBuddyEvaluation,
     canEditJCReflection,
     canEditJCFeedback,
     canSubmit,
     isAdmin,
     updateParticulars,
+    saveContactField,
     updateBuddyEvaluation,
     updateJCReflection,
     updateJCFeedback,

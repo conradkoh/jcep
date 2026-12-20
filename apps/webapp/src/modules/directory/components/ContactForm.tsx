@@ -65,10 +65,19 @@ export interface ContactFormProps {
   onChange: (patch: Partial<ContactFormValues>) => void;
   fieldErrors: ContactFieldErrors;
   disabled?: boolean;
+  /** The caller fixes the created role; hide the Commander role checkbox. */
+  hideCommanderRoleToggle?: boolean;
 }
 
 /** The four fields, the helper text, and the create-only commander checkbox. */
-export function ContactForm({ mode, values, onChange, fieldErrors, disabled }: ContactFormProps) {
+export function ContactForm({
+  mode,
+  values,
+  onChange,
+  fieldErrors,
+  disabled,
+  hideCommanderRoleToggle,
+}: ContactFormProps) {
   return (
     <div className="grid grid-cols-1 gap-4">
       <div className="space-y-2">
@@ -145,7 +154,7 @@ export function ContactForm({ mode, values, onChange, fieldErrors, disabled }: C
         )}
       </div>
 
-      {mode === 'create' && (
+      {mode === 'create' && !hideCommanderRoleToggle && (
         <div className="flex items-center gap-2">
           <Checkbox
             id="contact-commander"

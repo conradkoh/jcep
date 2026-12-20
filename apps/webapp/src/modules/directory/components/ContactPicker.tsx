@@ -23,9 +23,15 @@ export interface ContactPickerProps {
   onCreateCommander?: () => void;
   autoFocus?: boolean;
   className?: string;
+  /** Controlled search term; the caller keeps it across the search/create switch. */
+  term?: string;
+  onTermChange?: (term: string) => void;
+  /** Typed-value create. Shown only for a settled term of 2+ characters with no exact match. */
+  onCreateFromTerm?: (term: string) => void;
 }
 
 /** The one contact picker. Consumers pass a mode; nothing else differs. */
+// fallow-ignore-next-line complexity
 export function ContactPicker({
   mode,
   rotationId,
@@ -36,9 +42,20 @@ export function ContactPicker({
   onCreateCommander,
   autoFocus,
   className,
+  term,
+  onTermChange,
+  onCreateFromTerm,
 }: ContactPickerProps) {
-  const [term, setTerm] = useState('');
-  const { rows, isLoading, isTooShort } = useContactPicker(mode, term, rotationId ?? null);
+  const [innerTerm, setInnerTerm] = useState('');
+  const searchTerm = term ?? innerTerm;
+  const setSearchTerm = onTermChange ?? setInnerTerm;
+  const { rows, isLoading, isTooShort, settledTerm, hasExactMatch } = useContactPicker(
+    mode,
+    searchTerm,
+    rotationId ?? null
+  );
+  const canCreateFromTerm =
+    onCreateFromTerm !== undefined && !isTooShort && !isLoading && !hasExactMatch;
 
   if (value !== null) {
     return (
@@ -52,7 +69,7 @@ export function ContactPicker({
             aria-label="Clear selection"
             className="rounded-sm p-0.5 hover:bg-muted"
             onClick={() => {
-              setTerm('');
+              setSearchTerm('');
               onChange(null);
             }}
           >
@@ -74,12 +91,17 @@ export function ContactPicker({
               ? 'Search name, member ID, phone or email'
               : 'Search by name, member ID, phone or email')
           }
-          value={term}
-          onChange={(event) => setTerm(event.target.value)}
+          value={searchTerm}
+          onChange={(event) => setSearchTerm(event.target.value)}
           className="pl-9"
           autoFocus={autoFocus}
         />
       </div>
+      {onCreateFromTerm !== undefined && !isTooShort && !isLoading && hasExactMatch && (
+        <p className="text-xs text-muted-foreground">
+          A contact with this name already exists. Select one below.
+        </p>
+      )}
       {isTooShort ? (
         <p className="text-xs text-muted-foreground">Type at least 2 characters.</p>
       ) : isLoading ? (
@@ -87,8 +109,8 @@ export function ContactPicker({
       ) : rows.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {mode === 'commander'
-            ? `No commander contacts match “${term.trim()}”.`
-            : `No contacts match “${term.trim()}”.`}
+            ? `No commander contacts match “${searchTerm.trim()}”.`
+            : `No contacts match “${searchTerm.trim()}”.`}
         </p>
       ) : (
         <ul className="max-h-56 space-y-2 overflow-y-auto">
@@ -97,7 +119,7 @@ export function ContactPicker({
               <button
                 type="button"
                 onClick={() => {
-                  setTerm('');
+                  setSearchTerm('');
                   onChange(row);
                 }}
                 className="flex w-full items-start justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left hover:bg-muted/50"
@@ -106,7 +128,7 @@ export function ContactPicker({
                   <span className="block truncate text-sm font-medium text-foreground">
                     {row.displayName}
                   </span>
-                  <span className="flex items-center gap-2">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <MemberId memberId={row.memberId} />
                     <MaskedPhone last4={row.phoneLast4} />
                     {row.birthYear !== null && (
@@ -119,6 +141,21 @@ export function ContactPicker({
             </li>
           ))}
         </ul>
+      )}
+      {canCreateFromTerm && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full min-w-0 justify-start"
+          onClick={() => onCreateFromTerm(settledTerm)}
+        >
+          <Plus className="size-4 shrink-0" />
+          <span className="min-w-0 truncate">
+            {mode === 'commander'
+              ? `Create commander contact “${settledTerm}”`
+              : `Create contact “${settledTerm}”`}
+          </span>
+        </Button>
       )}
       {mode === 'commander' && allowCreateCommander && (
         <Button variant="outline" size="sm" onClick={onCreateCommander}>

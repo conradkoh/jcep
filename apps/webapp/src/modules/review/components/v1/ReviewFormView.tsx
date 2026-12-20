@@ -12,6 +12,7 @@ import { useReviewFormAccess } from '../../hooks/useReviewFormAccess';
 import { getSectionAccessRules } from '../../utils/sectionAccessControl';
 import type { AccessLevel } from '../../utils/sectionAccessControl';
 
+import { DIRECTORY_MANAGE_PERMISSION, useHasPermission } from '@/application/auth';
 import { useAgeGroupOptions } from '@/modules/jcep/hooks/useAgeGroupOptions';
 
 interface ReviewFormViewProps {
@@ -26,17 +27,20 @@ export function ReviewFormView({ formId, accessToken }: ReviewFormViewProps) {
     isLoading,
     sectionCompletion,
     canEditParticulars,
+    canEditContactLinks,
     canEditBuddyEvaluation,
     canEditJCReflection,
     canEditJCFeedback,
     isAdmin,
     updateParticulars,
+    saveContactField,
     updateBuddyEvaluation,
     updateJCReflection,
     updateJCFeedback,
   } = useReviewFormAccess(formId, accessToken);
 
   const ageGroups = useAgeGroupOptions();
+  const canManageDirectory = useHasPermission(DIRECTORY_MANAGE_PERMISSION);
 
   // Determine access level for section locking
   const accessLevel = useMemo<AccessLevel>(() => {
@@ -147,9 +151,13 @@ export function ReviewFormView({ formId, accessToken }: ReviewFormViewProps) {
         <ParticularsSection
           form={form}
           canEdit={canEditParticulars}
+          canEditContactLinks={canEditContactLinks}
+          showContactLinks={!accessToken}
+          canManageDirectory={canManageDirectory}
           onUpdate={async (updates) => {
             await updateParticulars({ formId, ...updates });
           }}
+          onSaveContact={async (input) => await saveContactField({ formId, ...input })}
           buddyName={form.buddyName}
           juniorCommanderName={form.juniorCommanderName}
           ageGroup={form.ageGroup}

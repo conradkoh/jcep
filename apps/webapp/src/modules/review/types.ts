@@ -135,6 +135,26 @@ export interface AllReviewFormsReturn {
   totalCount: number;
 }
 
+// Contact field types for the Buddy and Junior Commander fields
+export type ContactFieldRole = 'buddy' | 'juniorCommander';
+
+export type ContactFieldSave =
+  | { contactId: Id<'contacts'> }
+  | {
+      create: {
+        displayName: string;
+        phone?: string;
+        email?: string;
+        birthYear?: number;
+      };
+    };
+
+export interface ContactFieldSaveResult {
+  contactId: Id<'contacts'>;
+  memberId: string;
+  duplicateMemberIds: string[];
+}
+
 // Mutation parameter types
 export interface CreateReviewFormParams {
   rotationYear: number;
@@ -153,8 +173,6 @@ export interface UpdateParticularsParams {
   formId: Id<'reviewForms'>;
   rotationYear?: number;
   rotationNumber?: number;
-  buddyName?: string;
-  juniorCommanderName?: string;
   ageGroup?: AgeGroup;
   evaluationDate?: number;
 }

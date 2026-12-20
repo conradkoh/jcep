@@ -97,8 +97,6 @@ export function useUpdateParticularsByToken(accessToken: string | null | undefin
       formId: Id<'reviewForms'>;
       rotationYear?: number;
       rotationNumber?: number;
-      buddyName?: string;
-      juniorCommanderName?: string;
       ageGroup?: AgeGroup;
       evaluationDate?: number;
     }) => {

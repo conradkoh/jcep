@@ -1,16 +1,26 @@
 'use client';
 
+import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { CalendarIcon, Check, Pencil, X } from 'lucide-react';
 import { DateTime } from 'luxon';
+import Link from 'next/link';
 import { useState } from 'react';
 
-import type { AgeGroup, ReviewForm } from '../../types';
+import { FormContactField, type ContactNotice } from './FormContactField';
+import type {
+  AgeGroup,
+  ContactFieldRole,
+  ContactFieldSave,
+  ContactFieldSaveResult,
+  ReviewForm,
+} from '../../types';
 import {
   formatRotationLabel,
   getReviewFormRotationNumber,
   getRotationNumberOptions,
 } from '../../utils/rotationUtils';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Input } from '@/components/ui/input';
@@ -30,14 +40,22 @@ import type { AgeGroupOption } from '@/modules/jcep/types';
 interface ParticularsSectionProps {
   form: ReviewForm;
   canEdit: boolean;
+  /** R6: signed-in, form edit authority, directory:manage, not submitted. */
+  canEditContactLinks: boolean;
+  /** True on the signed-in route; false on the token route. */
+  showContactLinks: boolean;
+  canManageDirectory: boolean;
   onUpdate: (updates: {
     rotationYear?: number;
     rotationNumber?: number;
-    buddyName?: string;
-    juniorCommanderName?: string;
     ageGroup?: AgeGroup;
     evaluationDate?: number;
   }) => Promise<void>;
+  onSaveContact: (input: {
+    role: ContactFieldRole;
+    expectedContactId: Id<'contacts'> | null;
+    save: ContactFieldSave;
+  }) => Promise<ContactFieldSaveResult>;
   buddyName: string;
   juniorCommanderName: string;
   ageGroup: AgeGroup;
@@ -45,19 +63,16 @@ interface ParticularsSectionProps {
   ageGroupOptions: readonly AgeGroupOption[];
 }
 
-type EditableField =
-  | 'rotationYear'
-  | 'rotationNumber'
-  | 'buddyName'
-  | 'juniorCommanderName'
-  | 'ageGroup'
-  | 'evaluationDate'
-  | null;
+type EditableField = 'rotationYear' | 'rotationNumber' | 'ageGroup' | 'evaluationDate' | null;
 
 export function ParticularsSection({
   form,
   canEdit,
+  canEditContactLinks,
+  showContactLinks,
+  canManageDirectory,
   onUpdate,
+  onSaveContact,
   buddyName: buddyNameProp,
   juniorCommanderName: juniorCommanderNameProp,
   ageGroup: ageGroupProp,
@@ -67,11 +82,10 @@ export function ParticularsSection({
   const [editingField, setEditingField] = useState<EditableField>(null);
   const [rotationYear, setRotationYear] = useState(form.rotationYear);
   const [rotationNumber, setRotationNumber] = useState(getReviewFormRotationNumber(form));
-  const [buddyName, setBuddyName] = useState(form.buddyName);
-  const [jcName, setJcName] = useState(form.juniorCommanderName);
   const [ageGroup, setAgeGroup] = useState<AgeGroup>(form.ageGroup);
   const [evaluationDate, setEvaluationDate] = useState(new Date(form.evaluationDate));
   const [isSaving, setIsSaving] = useState(false);
+  const [contactNotice, setContactNotice] = useState<ContactNotice | null>(null);
 
   // Enable editing if form exists and is not submitted (fallback check)
   const isEditable = canEdit || (!isSubmitted && form.status !== 'submitted');
@@ -97,12 +111,6 @@ export function ParticularsSection({
           // Save both rotation year and number together
           updates.rotationYear = rotationYear;
           updates.rotationNumber = rotationNumber;
-          break;
-        case 'buddyName':
-          updates.buddyName = buddyName;
-          break;
-        case 'juniorCommanderName':
-          updates.juniorCommanderName = jcName;
           break;
         case 'ageGroup':
           updates.ageGroup = ageGroup;
@@ -131,12 +139,6 @@ export function ParticularsSection({
         break;
       case 'rotationNumber':
         setRotationNumber(getReviewFormRotationNumber(form));
-        break;
-      case 'buddyName':
-        setBuddyName(form.buddyName);
-        break;
-      case 'juniorCommanderName':
-        setJcName(form.juniorCommanderName);
         break;
       case 'ageGroup':
         setAgeGroup(form.ageGroup);
@@ -246,102 +248,32 @@ export function ParticularsSection({
         </div>
 
         {/* Buddy */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex-1 min-w-0">
-            <p className="text-xs text-muted-foreground">Buddy</p>
-            {editingField === 'buddyName' ? (
-              <div className="mt-1 space-y-2">
-                <Input
-                  value={buddyName}
-                  onChange={(e) => setBuddyName(e.target.value)}
-                  className="h-7 text-sm"
-                  autoFocus
-                />
-                <div className="flex gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2"
-                    onClick={() => handleFieldSave('buddyName')}
-                    disabled={isSaving}
-                  >
-                    <Check className="h-3 w-3" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2"
-                    onClick={() => handleFieldCancel('buddyName')}
-                    disabled={isSaving}
-                  >
-                    <X className="h-3 w-3" />
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <p className="font-medium text-foreground">{form.buddyName}</p>
-            )}
-          </div>
-          {isEditable && editingField !== 'buddyName' && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-4 w-4 p-0 text-muted-foreground hover:text-foreground self-center"
-              onClick={() => startEditing('buddyName')}
-            >
-              <Pencil className="h-2.5 w-2.5" />
-            </Button>
-          )}
-        </div>
+        <FormContactField
+          role="buddy"
+          label="Buddy"
+          name={form.buddyName}
+          contactId={form.buddyContactId ?? null}
+          memberId={form.buddyMemberId ?? null}
+          showLinkState={showContactLinks}
+          canEdit={canEditContactLinks}
+          canLinkMemberId={canManageDirectory}
+          onSave={onSaveContact}
+          onNotice={setContactNotice}
+        />
 
         {/* Junior Commander */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex-1 min-w-0">
-            <p className="text-xs text-muted-foreground">Junior Commander</p>
-            {editingField === 'juniorCommanderName' ? (
-              <div className="mt-1 space-y-2">
-                <Input
-                  value={jcName}
-                  onChange={(e) => setJcName(e.target.value)}
-                  className="h-7 text-sm"
-                  autoFocus
-                />
-                <div className="flex gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2"
-                    onClick={() => handleFieldSave('juniorCommanderName')}
-                    disabled={isSaving}
-                  >
-                    <Check className="h-3 w-3" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2"
-                    onClick={() => handleFieldCancel('juniorCommanderName')}
-                    disabled={isSaving}
-                  >
-                    <X className="h-3 w-3" />
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <p className="font-medium text-foreground">{form.juniorCommanderName}</p>
-            )}
-          </div>
-          {isEditable && editingField !== 'juniorCommanderName' && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-4 w-4 p-0 text-muted-foreground hover:text-foreground self-center"
-              onClick={() => startEditing('juniorCommanderName')}
-            >
-              <Pencil className="h-2.5 w-2.5" />
-            </Button>
-          )}
-        </div>
+        <FormContactField
+          role="juniorCommander"
+          label="Junior Commander"
+          name={form.juniorCommanderName}
+          contactId={form.juniorCommanderContactId ?? null}
+          memberId={form.juniorCommanderMemberId ?? null}
+          showLinkState={showContactLinks}
+          canEdit={canEditContactLinks}
+          canLinkMemberId={canManageDirectory}
+          onSave={onSaveContact}
+          onNotice={setContactNotice}
+        />
 
         {/* Age Group */}
         <div className="flex items-center justify-between gap-2">
@@ -459,6 +391,17 @@ export function ParticularsSection({
           )}
         </div>
       </div>
+
+      {contactNotice !== null && (
+        <Alert className="border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            <span>{`This contact may duplicate ${contactNotice.duplicateMemberIds.join(', ')}.`}</span>
+            <Link href={`/app/contacts/${contactNotice.createdMemberId}`} className="underline">
+              Open record
+            </Link>
+          </AlertDescription>
+        </Alert>
+      )}
     </div>
   );
 }

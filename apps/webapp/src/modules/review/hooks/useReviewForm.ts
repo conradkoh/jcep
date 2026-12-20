@@ -9,6 +9,9 @@ import { useMemo } from 'react';
 
 import type {
   AllReviewFormsReturn,
+  ContactFieldRole,
+  ContactFieldSave,
+  ContactFieldSaveResult,
   CreateReviewFormParams,
   CreateReviewFormResponse,
   RegenerateTokensResponse,
@@ -166,6 +169,28 @@ export function useUpdateParticulars() {
 
   return async (params: UpdateParticularsParams): Promise<void> => {
     await updateMutation(params);
+  };
+}
+
+/**
+ * Link an existing contact, or create and link a new one, for one contact field of a form.
+ * One mutation owns both writes; the result carries the member ID and any duplicate hints.
+ */
+export function useUpdateParticularsContact() {
+  const mutation = useSessionMutation(api.reviewForms.updateParticularsContact);
+
+  return async (args: {
+    formId: Id<'reviewForms'>;
+    role: ContactFieldRole;
+    expectedContactId: Id<'contacts'> | null;
+    save: ContactFieldSave;
+  }): Promise<ContactFieldSaveResult> => {
+    const result = await mutation(args);
+    return {
+      contactId: result.contactId,
+      memberId: result.memberId,
+      duplicateMemberIds: result.possibleDuplicates.map((match) => match.memberId),
+    };
   };
 }
 

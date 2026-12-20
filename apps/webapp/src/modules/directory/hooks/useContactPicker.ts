@@ -1,5 +1,6 @@
 'use client';
 
+import { normalizeName } from '@workspace/backend/application/directory/contract';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useSessionQuery } from 'convex-helpers/react/sessions';
@@ -52,14 +53,20 @@ export function useContactPicker(
     mode === 'rotation' && !isTooShort && rotationId ? { rotationId, search: trimmed } : 'skip'
   );
 
-  const rows =
+  const matched =
     mode === 'rotation' ? (rotationResult ?? []) : (listResult?.items ?? []).map(toPickerRow);
+  const key = normalizeName(trimmed);
   return {
-    rows,
+    rows: matched.slice(0, PICKER_LIMIT),
     isLoading:
       mode === 'rotation'
         ? !isTooShort && rotationResult === undefined
         : !isTooShort && listResult === undefined,
     isTooShort,
+    settledTerm: trimmed,
+    hasExactMatch:
+      !isTooShort &&
+      trimmed !== '' &&
+      matched.some((row) => normalizeName(row.displayName) === key),
   };
 }
