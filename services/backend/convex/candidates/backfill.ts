@@ -1,41 +1,18 @@
 /**
- * One-time candidate identity migrations: ratchet the id counter, create contacts, open memberships,
- * convert the legacy birth-year catalogue to batch years, then open the candidate role and write one
- * tag per membership. The deploy runs these steps through `migrations.runAll`. This runner stays for
+ * One-time candidate identity migrations: create contacts, open memberships, convert the legacy
+ * birth-year catalogue to batch years, then open the candidate role and write one tag per
+ * membership. The deploy runs these steps through `migrations.runAll`. This runner stays for
  * a dry run and a reset rerun. Every step is idempotent.
  */
 import { internal } from '../_generated/api';
 import { migrations } from '../migrations';
 import { ensureBatchYear } from './store';
 import { BATCH_NAMESPACE } from '../../application/directory/tags';
-import { readCandidateSequence } from '../../application/programme/candidateIds';
 import { addRole } from '../directory/store';
 import { addTag, TAG_HISTORY_LIMIT } from '../directory/tagStore';
 
 /** The one-time rule the old runtime used: a candidate born in N sat in batch N + 19. */
 const LEGACY_BATCH_YEAR_OFFSET = 19;
-
-/** Ratchet the counter above every existing candidate id, deleted rows included. */
-export const seedCandidateIdCounter = migrations.define({
-  table: 'programmeCandidates',
-  migrateOne: async (ctx, candidate) => {
-    const sequence = readCandidateSequence(candidate.candidateId);
-    if (sequence === null)
-      throw new Error(`Candidate id is not canonical: ${candidate.candidateId}`);
-    const counter = await ctx.db
-      .query('programmeCandidateIdCounter')
-      .withIndex('by_key', (q) => q.eq('key', 'candidate'))
-      .first();
-    if (counter === null) {
-      await ctx.db.insert('programmeCandidateIdCounter', {
-        key: 'candidate',
-        lastIssued: sequence,
-      });
-    } else if (sequence > counter.lastIssued) {
-      await ctx.db.patch('programmeCandidateIdCounter', counter._id, { lastIssued: sequence });
-    }
-  },
-});
 
 /** One open membership per active candidate, from the legacy birth-year rule. */
 export const backfillCandidateMemberships = migrations.define({
@@ -134,12 +111,11 @@ export const backfillCandidateTags = migrations.define({
 /**
  * The identity series. The deploy runs these same steps inside `migrations.runAll`; use this runner
  * to rehearse with `dryRun` or to restart the series with `reset`.
- * A rerun writes no membership and issues no id.
+ * A rerun writes no membership and adds no tag.
  * Usage: `npx convex run candidates/backfill:runCandidateIdentityMigration '{"dryRun":true}'`.
  */
 export const runCandidateIdentityMigration = migrations.runner([
   internal.migrations.seedCandidates,
-  internal.candidates.backfill.seedCandidateIdCounter,
   internal.directory.backfill.backfillCandidateContacts,
   internal.candidates.backfill.backfillCandidateMemberships,
   internal.candidates.backfill.convertCandidateBatches,

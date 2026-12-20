@@ -532,7 +532,6 @@ const RUN_ALL_STEPS: MigrationFunctionReference[] = [
   internal.migrations.seedProgrammeSchedule,
   internal.migrations.seedReviewQuestionBanks,
   internal.migrations.seedProgrammeContent,
-  internal.candidates.backfill.seedCandidateIdCounter,
   internal.directory.backfill.backfillCandidateContacts,
   internal.candidates.backfill.backfillCandidateMemberships,
   internal.candidates.backfill.convertCandidateBatches,

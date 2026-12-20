@@ -698,10 +698,10 @@ export default defineSchema({
     .index('by_rotation', ['rotationId']),
 
   /**
-   * Programme candidate directory. One row per candidate, keyed by the server-issued `candidateId`.
+   * Programme candidate directory. One row per candidate, keyed by the opaque legacy
+   * `candidateId` string. The id has no format rule and no ordering meaning.
    * `contactId` links the candidate to its contact; identity and name live on the row.
    * Batch assignment lives in `programmeCandidateMemberships`, never in a birth year here.
-   * Active rows are ordered by birth year descending, then candidate id descending.
    * FROZEN since the contact-tag release: no product writes; delete in a later change.
    */
   programmeCandidates: defineTable({
@@ -717,8 +717,9 @@ export default defineSchema({
     .index('by_contact', ['contactId']),
 
   /**
-   * One row per deployment; allocates candidate ids inside the writing transaction.
-   * FROZEN since the contact-tag release: no product writes; delete in a later change.
+   * Frozen counter table. No code reads or writes it. A deployment holds a row only when the
+   * removed `seedCandidateIdCounter` step ran before the contact-tag release.
+   * FROZEN since the contact-tag release: delete in a later change.
    */
   programmeCandidateIdCounter: defineTable({
     key: v.literal('candidate'),

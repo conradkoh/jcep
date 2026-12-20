@@ -15,7 +15,7 @@ afterEach(() => {
 type TestConvex = ReturnType<typeof createReferenceTestConvex>;
 
 /**
- * The deploy order: the twelve older steps, then the eight backfill steps and the two tag steps.
+ * The deploy order: the twelve older steps, then the seven backfill steps and the two tag steps.
  * The directory and candidate steps run in the order the design fixes, not the runner order.
  */
 const EXPECTED_STEP_NAMES = [
@@ -31,7 +31,6 @@ const EXPECTED_STEP_NAMES = [
   'migrations:seedProgrammeSchedule',
   'migrations:seedReviewQuestionBanks',
   'migrations:seedProgrammeContent',
-  'candidates/backfill:seedCandidateIdCounter',
   'directory/backfill:backfillCandidateContacts',
   'candidates/backfill:backfillCandidateMemberships',
   'candidates/backfill:convertCandidateBatches',
@@ -237,9 +236,7 @@ function expectConverted(state: FinalState, fixture: LegacyDeployment): void {
   expect(deleted[0]?.contactId).toBeUndefined();
   expect(state.memberships.filter((row) => row.candidateRowId === deleted[0]?._id)).toHaveLength(0);
 
-  // The counter sits above every seeded id, so the next create issues cand-040.
-  expect(state.counter).toHaveLength(1);
-  expect(state.counter[0]?.lastIssued).toBe(39);
+  expect(state.counter).toEqual([]);
 
   // The catalogue holds batch years only.
   expect(
@@ -345,9 +342,9 @@ describe('deploy migration series', () => {
     const fixture = await seedLegacyDeployment(t);
     await t.run(async (ctx) => {
       await ctx.db.insert('programmeCandidates', {
-        candidateId: 'cand-xyz',
-        fullName: 'Malformed Identifier',
-        birthYear: 2005,
+        candidateId: 'cand-legacy-bad',
+        fullName: 'Malformed Legacy Row',
+        birthYear: 1899,
         revision: 1,
         deleted: false,
       });
@@ -359,9 +356,9 @@ describe('deploy migration series', () => {
     expect(stopped.state).toBe('failed');
     expect(stopped.failed).toHaveLength(1);
     expect(stopped.failed[0]?.name).toBe(
-      getFunctionName(internal.candidates.backfill.seedCandidateIdCounter)
+      getFunctionName(internal.directory.backfill.backfillCandidateContacts)
     );
-    expect(stopped.failed[0]?.error).toContain('cand-xyz');
+    expect(stopped.failed[0]?.error).toBeTruthy();
     // The twelve older steps finished, so the backfill order is proven from the run itself.
     const seeds = await t.query(internal.migrations.getReferenceSeedStatus, {});
     expect(seeds.pending).toEqual([]);
@@ -381,7 +378,7 @@ describe('deploy migration series', () => {
     await t.run(async (ctx) => {
       const rows = await ctx.db
         .query('programmeCandidates')
-        .withIndex('by_candidate_id', (q) => q.eq('candidateId', 'cand-xyz'))
+        .withIndex('by_candidate_id', (q) => q.eq('candidateId', 'cand-legacy-bad'))
         .collect();
       for (const row of rows) await ctx.db.delete('programmeCandidates', row._id);
     });
@@ -393,6 +390,41 @@ describe('deploy migration series', () => {
     expect(resumed.pending).toEqual([]);
     expect(resumed.failed).toEqual([]);
     expectConverted(await readState(t), fixture);
+  });
+
+  test('accepts any legacy candidate id without a pattern', async () => {
+    const t = createReferenceTestConvex();
+    await seedLegacyDeployment(t);
+    const legacyIds = ['cand-40', 'cand-0040', 'LEGACY-0001'];
+    await t.run(async (ctx) => {
+      for (const candidateId of legacyIds) {
+        await ctx.db.insert('programmeCandidates', {
+          candidateId,
+          fullName: `Legacy ${candidateId}`,
+          birthYear: 2006,
+          revision: 1,
+          deleted: false,
+        });
+      }
+    });
+
+    await runSeedSeries(t);
+
+    const status = await t.query(internal.migrations.getRunAllStatus, {});
+    expect(status.state).toBe('done');
+    expect(status.pending).toEqual([]);
+    expect(status.failed).toEqual([]);
+    const state = await readState(t);
+    expect(state.counter).toEqual([]);
+    for (const candidateId of legacyIds) {
+      const row = state.candidates.find((candidate) => candidate.candidateId === candidateId);
+      expect(row?.contactId).toBeDefined();
+      const roles = state.roles.filter(
+        (role) => role.contactId === row?.contactId && role.role === 'candidate'
+      );
+      expect(roles.every((role) => role.endedAt === undefined)).toBe(true);
+      expect(roles.map((role) => role.sourceRef)).toEqual([candidateId]);
+    }
   });
 
   test('the standalone runners are no-ops after the deploy series', async () => {

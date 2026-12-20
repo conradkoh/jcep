@@ -132,8 +132,7 @@ describe('candidate identity migration', () => {
       expect(row.birthYear).toBeUndefined();
       expect(row.activeCount).toBeUndefined();
     }
-    expect(first.counter).toHaveLength(1);
-    expect(first.counter[0]?.lastIssued).toBe(39);
+    expect(first.counter).toEqual([]);
 
     await runIdentityMigration(t);
     expect(await snapshot(t)).toEqual(first);
@@ -150,7 +149,6 @@ describe('candidate identity migration', () => {
     );
     const identitySteps = [
       internal.migrations.seedCandidates,
-      internal.candidates.backfill.seedCandidateIdCounter,
       internal.directory.backfill.backfillCandidateContacts,
       internal.candidates.backfill.backfillCandidateMemberships,
       internal.candidates.backfill.convertCandidateBatches,

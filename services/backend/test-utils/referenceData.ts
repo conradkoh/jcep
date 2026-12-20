@@ -29,14 +29,13 @@ export async function seedAuditedData(
 }
 
 const IDENTITY_STEPS = [
-  internal.candidates.backfill.seedCandidateIdCounter,
   internal.candidates.backfill.backfillCandidateMemberships,
   internal.candidates.backfill.convertCandidateBatches,
 ] as const;
 
 /**
- * The identity steps that follow the frozen candidate seed: the id counter, the memberships and
- * the catalogue conversion. The contact backfill stays out, so contact counts stay unchanged.
+ * The identity steps that follow the frozen candidate seed: the memberships and the catalogue
+ * conversion. The contact backfill stays out, so contact counts stay unchanged.
  */
 export async function seedCandidateIdentity(
   t: ReturnType<typeof createReferenceTestConvex>
@@ -65,7 +64,7 @@ export async function seedCandidateTags(
   }
 }
 
-/** The seeded candidate read model: frozen rows, the id counter and the memberships. */
+/** The seeded candidate read model: frozen rows, the memberships and the catalogue. */
 export async function seedCandidatesWithIdentity(
   t: ReturnType<typeof createReferenceTestConvex>
 ): Promise<void> {
