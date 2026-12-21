@@ -106,7 +106,7 @@ describe('DirectoryListPage', () => {
   it('shows the skeleton while the list loads', () => {
     const { container } = render(<DirectoryListPage />);
     expect(container.querySelectorAll('.h-14')).toHaveLength(6);
-    expect(container.querySelectorAll('.h-\\[173px\\]')).toHaveLength(3);
+    expect(container.querySelectorAll('.h-\\[62px\\]')).toHaveLength(6);
   });
 
   it('shows the create state for an empty directory', () => {

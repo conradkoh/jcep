@@ -38,7 +38,7 @@ export function DirectoryNotFoundCard({ memberId }: { memberId: string }) {
   );
 }
 
-/** Six table rows at md+ and three cards below md. */
+/** Six table rows at md+ and six compact cards below md. */
 export function DirectoryListSkeleton() {
   return (
     <div className="space-y-3" aria-hidden>
@@ -48,8 +48,8 @@ export function DirectoryListSkeleton() {
         ))}
       </div>
       <div className="space-y-3 md:hidden">
-        {[0, 1, 2].map((card) => (
-          <Skeleton key={card} className="h-[173px] w-full" />
+        {[0, 1, 2, 3, 4, 5].map((card) => (
+          <Skeleton key={card} className="h-[62px] w-full" />
         ))}
       </div>
     </div>
