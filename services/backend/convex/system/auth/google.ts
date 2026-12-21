@@ -1,11 +1,9 @@
-import { ConvexError, v } from 'convex/values';
+import { v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import {
-  AUTH_PROVIDER_MANAGE_PERMISSION,
-  requireAuthenticatedPermission,
-} from '../../../application/auth';
+import { requireSystemAdminAccess } from '../../../application/auth';
 import { getAuthUser } from '../../../modules/auth/session';
+import { appError } from '../../../modules/errors/appError';
 import { api, internal } from '../../_generated/api';
 import type { Id } from '../../_generated/dataModel';
 import { action, internalMutation, mutation, query } from '../../_generated/server';
@@ -13,7 +11,7 @@ import { action, internalMutation, mutation, query } from '../../_generated/serv
 /**
  * Google Authentication Provider Configuration Management
  *
- * All functions require the `auth:provider:manage` permission (not a role name check).
+ * All functions require `system_admin:access` (platform system administration gate).
  */
 
 /**
@@ -41,8 +39,8 @@ export const getConfig = query({
   },
   handler: async (ctx, args): Promise<GoogleAuthConfigData | null> => {
     const user = await getAuthUser(ctx, args);
-    requireAuthenticatedPermission(user, AUTH_PROVIDER_MANAGE_PERMISSION, {
-      unauthorizedMessage: 'Only system administrators can view Google Auth configuration',
+    requireSystemAdminAccess(user, {
+      unauthorizedMessage: 'You must be logged in to view Google Auth configuration',
     });
 
     const config = await ctx.db
@@ -86,7 +84,7 @@ export const updateConfig = mutation({
   },
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, args);
-    requireAuthenticatedPermission(user, AUTH_PROVIDER_MANAGE_PERMISSION, {
+    requireSystemAdminAccess(user, {
       unauthorizedMessage: 'You must be logged in to configure Google Auth',
     });
 
@@ -96,18 +94,14 @@ export const updateConfig = mutation({
       .first();
 
     if (!args.clientId.trim()) {
-      throw new ConvexError({
-        code: 'VALIDATION_ERROR',
-        message: 'Client ID is required',
-      });
+      throw appError('INVALID_INPUT', 'Client ID is required', { field: 'clientId' });
     }
 
     const hasExistingSecret = existingConfig && !!existingConfig.clientSecret;
 
     if (!hasExistingSecret && !args.clientSecret.trim()) {
-      throw new ConvexError({
-        code: 'VALIDATION_ERROR',
-        message: 'Client Secret is required for new configuration',
+      throw appError('INVALID_INPUT', 'Client Secret is required for new configuration', {
+        field: 'clientSecret',
       });
     }
 
@@ -115,10 +109,7 @@ export const updateConfig = mutation({
       try {
         new URL(uri);
       } catch {
-        throw new ConvexError({
-          code: 'VALIDATION_ERROR',
-          message: `Invalid redirect URI: ${uri}`,
-        });
+        throw appError('INVALID_INPUT', 'Invalid redirect URI', { field: 'redirectUris' });
       }
     }
 
@@ -159,7 +150,7 @@ export const toggleEnabled = mutation({
   },
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, args);
-    requireAuthenticatedPermission(user, AUTH_PROVIDER_MANAGE_PERMISSION, {
+    requireSystemAdminAccess(user, {
       unauthorizedMessage: 'You must be logged in to toggle Google Auth',
     });
 
@@ -213,13 +204,13 @@ export const testConfig = action({
   }> => {
     const authState = await ctx.runQuery(api.auth.getState, { sessionId: args.sessionId });
     if (authState.state !== 'authenticated') {
-      throw new ConvexError({
-        code: 'UNAUTHORIZED',
-        message: 'You must be logged in to test Google Auth configuration',
-      });
+      throw appError(
+        'NOT_AUTHENTICATED',
+        'You must be logged in to test Google Auth configuration'
+      );
     }
 
-    requireAuthenticatedPermission(authState.user, AUTH_PROVIDER_MANAGE_PERMISSION);
+    requireSystemAdminAccess(authState.user);
 
     let clientSecret = args.clientSecret;
 
@@ -255,8 +246,8 @@ export const getClientSecretForTesting = internalMutation({
   },
   handler: async (ctx, args): Promise<string | null> => {
     const user = await getAuthUser(ctx, args);
-    requireAuthenticatedPermission(user, AUTH_PROVIDER_MANAGE_PERMISSION, {
-      unauthorizedMessage: 'Only system administrators can access client secret for testing',
+    requireSystemAdminAccess(user, {
+      unauthorizedMessage: 'You must be logged in to access the client secret for testing',
     });
 
     const config = await ctx.db
@@ -299,7 +290,7 @@ async function _testNewCredentials(
 
   try {
     const tokenEndpoint = 'https://oauth2.googleapis.com/token';
-    const testRedirectUri = 'http://localhost:3000/login/google/callback';
+    const testRedirectUri = 'http://localhost:3000/api/auth/google/callback';
 
     const response = await fetch(tokenEndpoint, {
       method: 'POST',
@@ -366,7 +357,7 @@ export const resetConfig = mutation({
   },
   handler: async (ctx, args) => {
     const user = await getAuthUser(ctx, args);
-    requireAuthenticatedPermission(user, AUTH_PROVIDER_MANAGE_PERMISSION, {
+    requireSystemAdminAccess(user, {
       unauthorizedMessage: 'You must be logged in to reset Google Auth configuration',
     });
 

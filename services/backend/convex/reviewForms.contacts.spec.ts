@@ -1489,7 +1489,11 @@ describe('review form contact links', () => {
         save: { contactId: commander.contactId },
       })
     ).rejects.toMatchObject({
-      data: { code: 'FORBIDDEN', message: 'Forbidden: missing permission directory:manage' },
+      data: {
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to perform this action',
+        details: { permission: 'directory:manage' },
+      },
     });
     await expect(
       t.mutation(api.reviewForms.updateParticularsContact, {
@@ -1500,14 +1504,18 @@ describe('review form contact links', () => {
         save: { create: { displayName: 'Forbidden Create' } },
       })
     ).rejects.toMatchObject({
-      data: { code: 'FORBIDDEN', message: 'Forbidden: missing permission directory:manage' },
+      data: {
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to perform this action',
+        details: { permission: 'directory:manage' },
+      },
     });
 
     expect(await storedForm(formId)).toEqual(before);
     expect(await contactsCount()).toEqual(contactsBefore);
   });
 
-  test('updateParticularsContact refuses an unauthenticated caller with UNAUTHORIZED', async () => {
+  test('updateParticularsContact refuses an unauthenticated caller with NOT_AUTHENTICATED', async () => {
     const { sessionId: adminSession, userId: adminUserId } = await loginAs({
       roleNames: ['jcep_admin'],
     });
@@ -1531,7 +1539,7 @@ describe('review form contact links', () => {
         save: { contactId: commander.contactId },
       })
     ).rejects.toMatchObject({
-      data: { code: 'UNAUTHORIZED', message: 'You must be logged in' },
+      data: { code: 'NOT_AUTHENTICATED', message: 'You must be logged in' },
     });
   });
 

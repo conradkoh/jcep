@@ -3,6 +3,7 @@
 import { execSync } from 'node:child_process';
 
 import { isTemplateRemote, TEMPLATE_OWNER_REPO } from './template-repo';
+import { classifyUpstreamFile } from './upstream-guard-policy';
 
 const ACK_ENV_VAR = 'UPSTREAM_MODIFY_ACKNOWLEDGED';
 const ACK_GIT_CONFIG = 'template.allowUpstreamModifications';
@@ -25,6 +26,18 @@ function tryGit(command: string): string | null {
   }
 }
 
+// Expected-negative ref and file-existence probes must not leak git diagnostics.
+function probeGit(command: string): string | null {
+  try {
+    return execSync(`git ${command}`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
 function hasAcknowledgement(): boolean {
   if (process.argv.includes(ACK_CLI_FLAG)) {
     return true;
@@ -38,7 +51,7 @@ function hasAcknowledgement(): boolean {
 }
 
 function getRemoteUrl(remoteName: string): string | null {
-  return tryGit(`remote get-url ${remoteName}`);
+  return probeGit(`remote get-url ${remoteName}`);
 }
 
 function isDerivedFromTemplate(): boolean {
@@ -55,7 +68,7 @@ function isDerivedFromTemplate(): boolean {
 
 function resolveUpstreamRef(): string | null {
   const candidates = ['upstream/master', 'upstream/main', 'upstream/HEAD'];
-  const found = candidates.find((candidate) => tryGit(`rev-parse --verify ${candidate}`));
+  const found = candidates.find((candidate) => probeGit(`rev-parse --verify ${candidate}`));
   if (found) {
     return found;
   }
@@ -66,11 +79,15 @@ function resolveUpstreamRef(): string | null {
   }
 
   const remoteRef = symbolicRef.replace('refs/remotes/', '');
-  return tryGit(`rev-parse --verify ${remoteRef}`) ? remoteRef : null;
+  return probeGit(`rev-parse --verify ${remoteRef}`) ? remoteRef : null;
 }
 
 function fileExistsInUpstream(upstreamRef: string, filePath: string): boolean {
-  return tryGit(`cat-file -e ${upstreamRef}:${filePath}`) !== null;
+  return probeGit(`cat-file -e ${upstreamRef}:${filePath}`) !== null;
+}
+
+function isUpstreamTrackedFile(upstreamRef: string, filePath: string): boolean {
+  return fileExistsInUpstream(upstreamRef, filePath);
 }
 
 function parseStagedChange(
@@ -110,31 +127,64 @@ function getStagedFileChanges(): StagedChange[] {
   return changes;
 }
 
+type UpstreamFileReport = {
+  blocking: string[];
+  warnings: string[];
+};
+
+function classifyStagedFile(
+  filePath: string,
+  report: { blocking: Set<string>; warnings: Set<string> }
+): void {
+  const tier = classifyUpstreamFile(filePath);
+  if (tier === 'block') {
+    report.blocking.add(filePath);
+  } else if (tier === 'warn') {
+    report.warnings.add(filePath);
+  }
+}
+
+function collectStagedPaths(stagedChanges: StagedChange[]): string[] {
+  return stagedChanges.filter(({ status }) => status !== 'A').flatMap(({ paths }) => paths);
+}
+
 function collectUpstreamModifiedFiles(
   stagedChanges: StagedChange[],
   upstreamRef: string
-): string[] {
-  return [
-    ...new Set(
-      stagedChanges.flatMap(({ status, paths }) => {
-        if (status === 'A') {
-          return [];
-        }
+): UpstreamFileReport {
+  const report = { blocking: new Set<string>(), warnings: new Set<string>() };
+  const upstreamPaths = collectStagedPaths(stagedChanges).filter((filePath) =>
+    isUpstreamTrackedFile(upstreamRef, filePath)
+  );
 
-        return paths.filter((filePath) => fileExistsInUpstream(upstreamRef, filePath));
-      })
-    ),
-  ];
+  for (const filePath of upstreamPaths) {
+    classifyStagedFile(filePath, report);
+  }
+
+  return { blocking: [...report.blocking], warnings: [...report.warnings] };
+}
+
+function printWarningMessage(filePaths: string[]): void {
+  console.warn(
+    '\nℹ️  Heads up: this commit changes files that also come from the template repository.'
+  );
+  console.warn('   Not blocked, but worth a look:');
+  for (const filePath of filePaths) {
+    console.warn(`   - ${filePath}`);
+  }
+  console.warn('   If this change is a general improvement, consider contributing it upstream.\n');
 }
 
 function warnMissingUpstreamRef(): void {
   console.warn(
-    '⚠️  Skipping upstream file check: could not resolve an upstream branch ref (try `git fetch upstream`).'
+    'ℹ️  Skipping template file check: no upstream branch found. Run `git fetch upstream` to enable it.'
   );
 }
 
 function printBlockedMessage(upstreamRef: string, upstreamFiles: string[]): void {
-  console.error('\n❌ Pre-commit blocked: staged changes modify files from the template upstream.');
+  console.error(
+    '\n⚠️  This commit changes core files that also come from the template repository.'
+  );
   console.error(`   Template: ${TEMPLATE_OWNER_REPO}`);
   console.error(`   Upstream ref: ${upstreamRef}`);
   console.error('\n   Files:');
@@ -142,34 +192,30 @@ function printBlockedMessage(upstreamRef: string, upstreamFiles: string[]): void
     console.error(`   - ${filePath}`);
   }
 
-  console.error('\n   General fixes and improvements to these core files should be contributed');
-  console.error('   upstream via a pull request to the template repository.');
-  console.error('\n   If you still intend to modify them in this fork, re-run your commit with an');
-  console.error('   explicit acknowledgement using one of:');
+  console.error(
+    '\n   If this is a general fix, consider contributing it to the template via a pull request.'
+  );
+  console.error(
+    '   If the change is specific to this fork, acknowledge it and commit again with one of:'
+  );
   console.error(`     ${ACK_ENV_VAR}=1 git commit ...`);
   console.error(`     git -c ${ACK_GIT_CONFIG}=true commit ...`);
   console.error(`     bun scripts/check-upstream-modifications.ts ${ACK_CLI_FLAG}`);
-  console.error('\n   Passing this flag confirms you understand upstream is the right place for');
-  console.error('   general template changes, and your local edits are fork-specific.\n');
+  console.error('\n   Acknowledging means these edits are intentionally fork-specific.\n');
 }
 
 function shouldSkipCheck(): boolean {
   return hasAcknowledgement() || !isDerivedFromTemplate();
 }
 
-function getBlockedUpstreamFiles(): { upstreamRef: string; upstreamFiles: string[] } | null {
-  const upstreamRef = resolveUpstreamRef();
-  if (!upstreamRef) {
-    warnMissingUpstreamRef();
-    return null;
+function reportUpstreamChanges(upstreamRef: string, report: UpstreamFileReport): void {
+  if (report.blocking.length > 0) {
+    printBlockedMessage(upstreamRef, report.blocking);
+    process.exit(1);
   }
-
-  const upstreamFiles = collectUpstreamModifiedFiles(getStagedFileChanges(), upstreamRef);
-  if (upstreamFiles.length === 0) {
-    return null;
+  if (report.warnings.length > 0) {
+    printWarningMessage(report.warnings);
   }
-
-  return { upstreamRef, upstreamFiles };
 }
 
 function main(): void {
@@ -177,13 +223,16 @@ function main(): void {
     return;
   }
 
-  const blocked = getBlockedUpstreamFiles();
-  if (!blocked) {
+  const upstreamRef = resolveUpstreamRef();
+  if (!upstreamRef) {
+    warnMissingUpstreamRef();
     return;
   }
 
-  printBlockedMessage(blocked.upstreamRef, blocked.upstreamFiles);
-  process.exit(1);
+  reportUpstreamChanges(
+    upstreamRef,
+    collectUpstreamModifiedFiles(getStagedFileChanges(), upstreamRef)
+  );
 }
 
 main();

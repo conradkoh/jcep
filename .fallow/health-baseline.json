@@ -1,0 +1,839 @@
+{
+  "finding_counts": {
+    "apps/cli/src/modules/programmeCandidates/write.ts": {
+      "crap_high": {
+        "count": 2
+      }
+    },
+    "apps/webapp/scripts/generate-icons.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/app/ProgrammeAdministrationSection.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/app/applications/[id]/edit/page.tsx": {
+      "crap_high": {
+        "count": 2
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/app/app/applications/[id]/page.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/app/applications/page.tsx": {
+      "crap_critical": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/app/app/contacts/[memberId]/edit/page.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/app/app/page.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/app/profile/page.tsx": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/app/app/review/my-jcs/page.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/app/rotations/[rotationId]/page.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/apply/page.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/developer/components/date-picker/page.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/recover/page.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/app/review/token/[token]/page.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/components/markdown-editor/extensions/codeBlockLineBoundarySelection.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/components/markdown-editor/extensions/codeBlockVisualLines.ts": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/components/markdown-editor/hooks/useMarkdownEditor.ts": {
+      "crap_high": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/components/markdown-editor/utils/emptyParagraph.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/components/markdown-editor/utils/pasteMarkdown.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/attendance/components/Attendance.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 3
+      }
+    },
+    "apps/webapp/src/modules/attendance/components/AttendanceCopyDialog.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/attendance/components/AttendanceDialog.tsx": {
+      "complexity_critical": {
+        "count": 2
+      },
+      "crap_critical": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/attendance/hooks/useAttendanceData.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "apps/webapp/src/modules/auth/AuthProvider.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/auth/LoginCodeGenerator.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/auth/LoginWithCode.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/auth/google-oauth-errors.ts": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/checklist/checklist.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/checklist/use-checklist-sync.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/AddContactTagDialog.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/AuditTimelineCard.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/BackfillReportPage.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/CommanderPicker.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/ContactForm.tsx": {
+      "crap_critical": {
+        "count": 2
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/ContactIdentityHeader.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/ContactRecordPage.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/CreateContactDialog.tsx": {
+      "crap_high": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/directory/components/DirectoryFilters.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/DirectoryListItem.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/DirectoryListPage.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/DuplicateSuggestionsPanel.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/LinkAccountDialog.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/directory/components/MergeContactsDialog.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/directory/components/ReviewFormLinkDialog.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/components/ReviewFormQueuePanel.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/directory/components/SelfRecordPage.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/hooks/useContactMerge.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/hooks/useContactPicker.ts": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/hooks/useDirectory.ts": {
+      "crap_high": {
+        "count": 2
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/utils/merge.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/directory/utils/tags.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/discussion/discussion-conclusion.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/discussion/discussion-form.tsx": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/discussion/discussion.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/discussion/use-discussion-sync.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/password-protection/PasswordProtect.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/password-protection/PasswordProtectContext.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/password-protection/PasswordProtectedConditionalRender.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/password-protection/password-utils.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/presentation/presentation-container.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/presentation/presentation-controls.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/presentation/use-presentation-sync.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "apps/webapp/src/modules/profile/NameEditForm.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review-management/components/ReviewManagementParticipantListItem.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review-management/components/ReviewManagementRotationPanel.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/ParticipantInfoCard.tsx": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/components/ReviewFormCard.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/ReviewFormList.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/ReviewFormProgressBadges.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/ReviewFormRouter.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/ReviewFormStatusBadge.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/ReviewFormVisibilityToggle.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/admin/AdminReviewDashboard.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/admin/AdminReviewExport.tsx": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/admin/AdminReviewFilters.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/admin/AdminReviewListingListItem.tsx": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/admin/AdminReviewListingTable.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/components/admin/AdminReviewTable.tsx": {
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "apps/webapp/src/modules/review/components/admin/VisibilityControls.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/v1/BuddyEvaluationSection.tsx": {
+      "crap_critical": {
+        "count": 2
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/v1/JCFeedbackSection.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/v1/JCReflectionSection.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 2
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/v1/ParticularsSection.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/components/v1/ReviewFormCreate.tsx": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/components/v1/ReviewFormView.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 3
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/hooks/useAutosave.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/hooks/useReviewForm.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/hooks/useReviewFormByToken.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/utils/autosaveHelpers.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/review/utils/formValidation.ts": {
+      "crap_critical": {
+        "count": 2
+      },
+      "crap_high": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/utils/sectionAccessControl.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/utils/sectionCompletionHelpers.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/review/utils/visibilityHelpers.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/rotations/components/AddContactToRotationDialog.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/rotations/components/RotationRosterListItem.tsx": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "apps/webapp/src/modules/rotations/components/RotationRosterTable.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "apps/webapp/src/modules/rotations/components/UnmatchedReviewFormsPanel.tsx": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/shared/src/utilities/markdown/decodeHtmlEntities.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "scripts/convex-dev-env.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/application/directory/tags.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/admin/users.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/appinfo.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/attendance.ts": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/candidates/backfill.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "services/backend/convex/directory/backfill.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 4
+      }
+    },
+    "services/backend/convex/directory/candidates.ts": {
+      "crap_critical": {
+        "count": 3
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/directory/contacts.ts": {
+      "complexity_critical": {
+        "count": 2
+      },
+      "crap_critical": {
+        "count": 2
+      },
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 4
+      }
+    },
+    "services/backend/convex/directory/merges.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/directory/reviewLinks.ts": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/directory/scope.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/directory/store.ts": {
+      "complexity_critical": {
+        "count": 2
+      },
+      "crap_critical": {
+        "count": 3
+      },
+      "crap_high": {
+        "count": 2
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/directory/tagStore.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "services/backend/convex/directory/tags.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/jcepApplications.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 2
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "services/backend/convex/reviewForms.ts": {
+      "crap_critical": {
+        "count": 4
+      },
+      "crap_high": {
+        "count": 10
+      },
+      "crap_moderate": {
+        "count": 8
+      }
+    },
+    "services/backend/convex/rotations.ts": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 3
+      },
+      "crap_moderate": {
+        "count": 6
+      }
+    },
+    "services/backend/convex/sessions.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "services/backend/convex/system/auth/google.ts": {
+      "crap_critical": {
+        "count": 2
+      }
+    }
+  },
+  "runtime_coverage_findings": [],
+  "target_keys": [
+    "apps/webapp/src/application/auth/resolve.ts:dead code",
+    "services/backend/application/auth/resolve.ts:dead code",
+    "apps/webapp/src/modules/review/utils/formValidation.ts:dead code",
+    "apps/webapp/src/modules/directory/components/ContactPicker.tsx:complexity",
+    "scripts/package-versions.ts:dead code",
+    "apps/webapp/src/modules/review/components/v1/FormContactPickerDialog.tsx:complexity",
+    "apps/webapp/src/modules/directory/utils/tags.ts:high impact",
+    "apps/webapp/src/modules/directory/components/DirectoryBatchFilter.tsx:dead code",
+    "apps/webapp/src/modules/review/utils/autosaveHelpers.ts:dead code",
+    "apps/webapp/src/modules/review/utils/sectionAccessControl.ts:dead code",
+    "services/backend/application/auth/requirePermission.ts:dead code",
+    "apps/webapp/src/modules/directory/components/DirectoryListPage.tsx:complexity",
+    "services/backend/convex/directory/store.ts:complexity",
+    "packages/shared/src/domain/errors/payload.ts:untested risk",
+    "apps/cli/src/adapters/deploymentResolver.ts:untested risk",
+    "apps/cli/src/adapters/nodeTerminal.ts:untested risk",
+    "apps/webapp/src/modules/attendance/components/AttendanceDialog.tsx:complexity",
+    "apps/webapp/src/modules/presentation/presentation-controls.tsx:complexity",
+    "apps/webapp/src/modules/auth/LoginCodeGenerator.tsx:complexity",
+    "apps/webapp/src/modules/checklist/use-checklist-sync.ts:complexity",
+    "apps/webapp/src/modules/presentation/use-presentation-sync.ts:complexity"
+  ]
+}

@@ -8,6 +8,8 @@
  * @module
  */
 
+import type * as admin_invites from "../admin/invites.js";
+import type * as admin_users from "../admin/users.js";
 import type * as ageGroups from "../ageGroups.js";
 import type * as appinfo from "../appinfo.js";
 import type * as attendance from "../attendance.js";
@@ -45,10 +47,9 @@ import type * as reviewForms from "../reviewForms.js";
 import type * as reviewQuestionBanks from "../reviewQuestionBanks.js";
 import type * as rotations from "../rotations.js";
 import type * as serviceDesk from "../serviceDesk.js";
+import type * as sessionActivity from "../sessionActivity.js";
 import type * as sessions from "../sessions.js";
 import type * as system_auth_google from "../system/auth/google.js";
-import type * as system_invites from "../system/invites.js";
-import type * as system_users from "../system/users.js";
 import type * as utils_referencePagination from "../utils/referencePagination.js";
 import type * as utils_referenceWrites from "../utils/referenceWrites.js";
 import type * as utils_tokenUtils from "../utils/tokenUtils.js";
@@ -61,6 +62,8 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "admin/invites": typeof admin_invites;
+  "admin/users": typeof admin_users;
   ageGroups: typeof ageGroups;
   appinfo: typeof appinfo;
   attendance: typeof attendance;
@@ -98,10 +101,9 @@ declare const fullApi: ApiFromModules<{
   reviewQuestionBanks: typeof reviewQuestionBanks;
   rotations: typeof rotations;
   serviceDesk: typeof serviceDesk;
+  sessionActivity: typeof sessionActivity;
   sessions: typeof sessions;
   "system/auth/google": typeof system_auth_google;
-  "system/invites": typeof system_invites;
-  "system/users": typeof system_users;
   "utils/referencePagination": typeof utils_referencePagination;
   "utils/referenceWrites": typeof utils_referenceWrites;
   "utils/tokenUtils": typeof utils_tokenUtils;

@@ -2,6 +2,8 @@
 
 Add fork-specific UI tests here. Do **not** modify `specs/upstream/` unless contributing back to the template.
 
+E2E runs in CI on pull requests to `master` — see [Local gates](../../../../../../AGENTS.md#local-gates) and [End-to-End (E2E) Tests](../../README.md#ci-suite-selection). Forks with no `@downstream` specs get a CI skip.
+
 ## Conventions
 
 1. Create specs in this folder with Playwright native tag `TAG_DOWNSTREAM` from `support/tags.ts`.

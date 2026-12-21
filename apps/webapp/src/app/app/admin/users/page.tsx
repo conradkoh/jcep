@@ -2,13 +2,14 @@
 
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
+import type { EffectiveRole } from '@workspace/backend/convex/admin/users';
 import { useSessionMutation, useSessionQuery } from 'convex-helpers/react/sessions';
-import { Users } from 'lucide-react';
+import { AlertCircle, Users } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import { toast } from 'sonner';
 
 import { AdminListSkeleton } from '@/app/app/admin/AdminListSkeleton';
-import { getErrorMessage } from '@/app/app/admin/convexError';
+import { SYSTEM_ADMIN_ACCESS_PERMISSION, useHasPermission } from '@/application/auth';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -18,12 +19,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
-type EffectiveRole = 'standard_user' | 'jcep_admin' | 'system_admin';
+import { describeError } from '@/lib/errors';
 
 const ROLE_LABELS: Record<EffectiveRole, string> = {
   standard_user: 'Standard User',
   jcep_admin: 'JCEP Admin',
+  admin: 'Admin',
   system_admin: 'System Administrator',
 };
 
@@ -33,18 +34,23 @@ const TYPE_LABELS: Record<'full' | 'anonymous', string> = {
 };
 
 export default function UserRolesPage() {
-  const users = useSessionQuery(api.system.users.listUsers);
-  const updateRoles = useSessionMutation(api.system.users.updateUserRoles);
+  const users = useSessionQuery(api.admin.users.listUsers);
+  const updateRoles = useSessionMutation(api.admin.users.updateUserRoles);
   const [savingUserId, setSavingUserId] = useState<Id<'users'> | null>(null);
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const canManageSystemAdmins = useHasPermission(SYSTEM_ADMIN_ACCESS_PERMISSION);
+  const assignableRoles = (Object.keys(ROLE_LABELS) as EffectiveRole[]).filter(
+    (r) => canManageSystemAdmins || r !== 'system_admin'
+  );
 
   const handleRoleChange = useCallback(
     async (userId: Id<'users'>, effectiveRole: EffectiveRole) => {
+      setRoleError(null);
       setSavingUserId(userId);
       try {
         await updateRoles({ userId, effectiveRole });
-        toast.success('User role updated');
       } catch (error) {
-        toast.error(getErrorMessage(error, 'Failed to update role'));
+        setRoleError(describeError(error, { fallback: 'Failed to update role' }).message);
       } finally {
         setSavingUserId(null);
       }
@@ -62,6 +68,13 @@ export default function UserRolesPage() {
           View and assign roles for all users
         </p>
       </div>
+
+      {roleError && (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertDescription>{roleError}</AlertDescription>
+        </Alert>
+      )}
 
       <Card>
         <CardHeader>
@@ -101,7 +114,7 @@ export default function UserRolesPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {(Object.keys(ROLE_LABELS) as EffectiveRole[]).map((role) => (
+                      {assignableRoles.map((role) => (
                         <SelectItem key={role} value={role}>
                           {ROLE_LABELS[role]}
                         </SelectItem>

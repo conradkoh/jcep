@@ -1,5 +1,5 @@
-import { render } from '@testing-library/react';
-import { describe, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Toaster } from './sonner';
 
@@ -8,7 +8,9 @@ vi.mock('next-themes', () => ({
 }));
 
 describe('Toaster', () => {
-  it('renders without crashing', () => {
+  it('renders the notification region', () => {
     render(<Toaster />);
+
+    expect(screen.getByRole('region', { name: /notifications/i })).toBeInTheDocument();
   });
 });

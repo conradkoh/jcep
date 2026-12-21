@@ -1,7 +1,7 @@
 import { ConvexError } from 'convex/values';
 import { describe, expect, it } from 'vitest';
 
-import { AUTH_PROVIDER_MANAGE_PERMISSION, APPLICATIONS_MANAGE_PERMISSION } from './permissions';
+import { APPLICATIONS_MANAGE_PERMISSION, SYSTEM_ADMIN_ACCESS_PERMISSION } from './permissions';
 import { requireAuthenticatedPermission, requirePermissionForUser } from './requirePermission';
 
 describe('requirePermissionForUser', () => {
@@ -13,7 +13,11 @@ describe('requirePermissionForUser', () => {
       requirePermissionForUser({ accessLevel: 'user' }, APPLICATIONS_MANAGE_PERMISSION);
     } catch (error) {
       expect(error).toMatchObject({
-        data: { code: 'FORBIDDEN', message: expect.stringContaining('applications:manage') },
+        data: {
+          code: 'FORBIDDEN',
+          message: 'You do not have permission to perform this action',
+          details: { permission: 'applications:manage' },
+        },
       });
     }
   });
@@ -31,21 +35,21 @@ describe('requirePermissionForUser', () => {
     expect(() =>
       requirePermissionForUser(
         { accessLevel: 'user', roleNames: ['jcep_admin'] },
-        AUTH_PROVIDER_MANAGE_PERMISSION
+        SYSTEM_ADMIN_ACCESS_PERMISSION
       )
     ).toThrow(ConvexError);
   });
 });
 
 describe('requireAuthenticatedPermission', () => {
-  it('throws UNAUTHORIZED when user is null', () => {
+  it('throws NOT_AUTHENTICATED when user is null', () => {
     expect(() => requireAuthenticatedPermission(null, APPLICATIONS_MANAGE_PERMISSION)).toThrow(
       ConvexError
     );
     try {
       requireAuthenticatedPermission(null, APPLICATIONS_MANAGE_PERMISSION);
     } catch (error) {
-      expect(error).toMatchObject({ data: { code: 'UNAUTHORIZED' } });
+      expect(error).toMatchObject({ data: { code: 'NOT_AUTHENTICATED' } });
     }
   });
 
@@ -53,7 +57,7 @@ describe('requireAuthenticatedPermission', () => {
     expect(() =>
       requireAuthenticatedPermission(
         { accessLevel: 'system_admin' },
-        AUTH_PROVIDER_MANAGE_PERMISSION
+        SYSTEM_ADMIN_ACCESS_PERMISSION
       )
     ).not.toThrow();
   });

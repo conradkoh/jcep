@@ -15,6 +15,8 @@ This is a starter application using NextJS and Convex, managed with Turbo for mo
 1. Run `pnpm install` to install the dependencies
 2. Run `pnpm run setup` to initialize the Convex backend and configure the webapp
 
+   - **Bumps minor version** — When branding is customized, increments the minor version across all workspace `package.json` files (root is canonical). This updates `services/backend/package.json`, which triggers the Production Deployment workflow on push to `master`.
+
    This script will:
    - **Check and update branding** - Detects if you're using template branding and prompts you to customize:
      - Application name and short name
@@ -24,6 +26,7 @@ This is a starter application using NextJS and Convex, managed with Turbo for mo
    - Initialize the Convex backend using `npx convex dev --once`
    - Extract the CONVEX_URL from the backend's .env.local file
    - Create/update the webapp's .env.local file with the NEXT_PUBLIC_CONVEX_URL
+   - Assign a random `PORT` in the IANA ephemeral range (49152–65535) to `apps/webapp/.env.local` if not already configured
 
    The setup script is **idempotent** - you can run it multiple times safely. It will:
    - Show ✅ CONFIGURED for branding that's already customized
@@ -49,7 +52,7 @@ This is a starter application using NextJS and Convex, managed with Turbo for mo
 
 3. Run `pnpm dev` in the root directory to start the NextJS application and Convex backend
 
-   After pulling schema changes, run `pnpm migrate` while `convex dev` is running (see [AGENTS.md](AGENTS.md#database-migrations)).
+   `pnpm dev` pushes the Convex code and runs pending migrations against the development deployment that `convex dev` uses. Its `CONVEX_DEPLOYMENT` comes from your shell environment first, then from `services/backend/.env.local`. `pnpm dev` refuses to start when `CONVEX_DEPLOYMENT` selects a production (`prod:`) deployment, or when `CONVEX_DEPLOY_KEY` is set in either place. To re-run migrations by hand, use `pnpm migrate` (see [AGENTS.md](AGENTS.md#database-migrations)). Set `SKIP_DEV_MIGRATIONS=1` to skip them for one run.
 
 #### Manual Setup (Alternative)
 
@@ -62,6 +65,91 @@ If you prefer to set up manually:
    NEXT_PUBLIC_CONVEX_URL=<your-convex-project-url> # copy this from the backend .env.local file
    ```
 3. Run `pnpm dev` in the root directory to start both services
+
+## Deployment
+
+The included [production workflow](.github/workflows/deploy-prod.yml) deploys
+Convex and runs pending migrations. Frontend deployments are handled by Vercel's
+GitHub integration for this project. The workflow retains a commented Vercel
+GitHub Actions path for projects that do not use that integration; before
+enabling it, add support for multiple collaborators so deployment access and
+ownership do not depend on a single collaborator's Vercel key.
+
+### 1. Create the production projects
+
+1. In the [Convex dashboard](https://dashboard.convex.dev), open the production
+   deployment and copy its deployment URL. Generate a production deploy key from
+   **Project Settings → Settings → General**.
+2. Import the repository into Vercel and set its **Root Directory** to
+   `apps/webapp`. Configure the production `NEXT_PUBLIC_CONVEX_URL` environment
+   variable in Vercel for deployments from its GitHub integration.
+3. If you plan to enable the optional commented Vercel GitHub Actions path,
+   create a Vercel access token. Run `pnpm exec vercel link --repo` from the
+   repository root if needed, then read the `apps/webapp` entry in
+   `.vercel/repo.json` to obtain its `orgId` and `id`. Do not commit the
+   `.vercel` directory.
+
+### 2. Configure GitHub Actions secrets and variables
+
+Open **GitHub repository → Settings → Secrets and variables → Actions → New
+repository secret** and add:
+
+| Secret                   | Value                                             |
+| ------------------------ | ------------------------------------------------- |
+| `CONVEX_DEPLOY_KEY_PROD` | Convex production deploy key                      |
+| `VERCEL_TOKEN`           | Vercel access token for the optional Actions path |
+
+Then open the **Variables** tab, create these repository variables, and add:
+
+| Variable                 | Value                                                                                                 |
+| ------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_CONVEX_URL` | Convex production deployment URL                                                                      |
+| `VERCEL_TEAM_ID`         | `orgId` from Vercel project metadata (optional Actions path)                                          |
+| `VERCEL_PROJECT_ID`      | `projectId` from Vercel project metadata (optional Actions path)                                      |
+| `VERCEL_USER_EMAIL`      | Email of a Vercel team member (required only when the optional Vercel GitHub Actions path is enabled) |
+
+The active workflow requires `CONVEX_DEPLOY_KEY_PROD` for the backend deployment.
+The Vercel token and Vercel metadata variables are required only if you
+intentionally re-enable the commented frontend jobs. Additional build-time
+values can follow the same pattern: store them as GitHub Actions secrets and
+expose them only to the optional frontend build job. Values that must remain
+available to server functions at runtime should be configured in Vercel or
+passed explicitly by a customized deploy step.
+
+The optional Vercel GitHub Actions path rewrites the latest commit's author
+email only in the CI runner's local checkout before invoking the Vercel CLI. Set
+`VERCEL_USER_EMAIL` to an email address associated with a member of the Vercel
+team so Vercel can identify the deployment author. The amended commit is local
+to the workflow, is never pushed back to the repository, and is not performed
+by the current default workflow.
+
+When the optional Actions path is enabled, the workflow recreates Vercel's
+repository-level monorepo link in
+`.vercel/repo.json`. It also writes the transient, settings-only project metadata
+that `vercel build` expects beneath `apps/webapp`; project identity remains in
+the repository link. Both build and deploy run from the repository root. The
+optional path intentionally does not run `vercel pull`, so Vercel project
+environment variables are not downloaded into CI.
+
+### 3. Deploy
+
+Push a deployment-related change to `master`. The active workflow then:
+
+1. Deploys Convex and runs pending idempotent migrations.
+
+Vercel's GitHub integration handles the frontend deployment separately. If you
+intentionally enable the optional commented Vercel GitHub Actions path, it also
+builds the Vercel production output exactly once and promotes that prebuilt
+output only after the requested backend deployment and migrations succeed.
+
+The workflow runs for changes under `apps/webapp`, `packages/shared`, or
+`services/backend`, as well as workspace and deployment configuration files. It
+can also be started from **GitHub Actions → Production Deployment → Run
+workflow**, where backend deployment can be enabled or skipped.
+
+> If you forked this template with existing git history, workflows only run on
+> new pushes after the workflow file exists; they are not replayed for old
+> commits.
 
 ## System Administration Setup
 
@@ -106,7 +194,7 @@ pnpm run dev
 
 This will start:
 
-- The webapp at http://localhost:3000
+- The webapp at http://localhost:<PORT> (see `PORT` in `apps/webapp/.env.local`, assigned during setup)
 - The Convex backend development server
 
 ## Documentation
@@ -152,48 +240,6 @@ To add a new project to the monorepo:
 1. Create the project in the appropriate directory (`apps/` or `services/`)
 2. Add a `project.json` file to define the project's targets
 3. Update the root `package.json` to include the new project in the dev command if needed
-
-## Deployment
-
-### Convex Backend Deployment
-
-To deploy your Convex backend to production:
-
-1. Generate a deployment key from the Convex dashboard:
-   - Go to your project in the [Convex dashboard](https://dashboard.convex.dev)
-   - Navigate to Project Settings > Settings > General > Generate Production Deploy Key
-   - Create a new deployment key
-
-2. Add the deployment key to GitHub Secrets:
-   - Go to your GitHub repository
-   - Navigate to Settings > Secrets and variables > Actions
-   - Click "New repository secret"
-   - Name: `CONVEX_DEPLOY_KEY_PROD`
-   - Value: Your deployment key from the Convex dashboard
-
-3. The GitHub Action workflow included in this template will handle deployment of your Convex backend automatically when you push to the main branch.
-
-This setup allows for secure automated deployments of your Convex functions and schema without exposing your credentials.
-
-### Vercel Frontend Deployment
-
-To deploy your NextJS frontend to Vercel:
-
-1. Navigate to your Convex dashboard:
-   - Go to [Convex dashboard](https://dashboard.convex.dev)
-   - Navigate to Settings > URL & Deploy Key
-   - Copy the Deployment URL
-
-2. Set up the Vercel deployment
-   - Go to the Vercel dashboard
-   - Navigate to Project Settings > Build and Deployment > Root Directory
-     - Set the Root Directory to `apps/webapp`
-   - Navigate to Project Settings > Environment Variables
-     - Add a new variable:
-     - Name: `NEXT_PUBLIC_CONVEX_URL`
-     - Value: Paste the Deployment URL you copied from Convex
-
-3. Deploy your NextJS application to Vercel as usual.
 
 <br/>
 

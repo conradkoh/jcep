@@ -8,6 +8,17 @@ import reactHooksPlugin from 'eslint-plugin-react-hooks';
 import reactYouMightNotNeedAnEffect from 'eslint-plugin-react-you-might-not-need-an-effect';
 import globals from 'globals';
 
+import noRawConvexError from './eslint-rules/no-raw-convex-error.mjs';
+import noToast from './eslint-rules/no-toast.mjs';
+
+/** Repo-local rules (eslint-rules/). One shared plugin object: flat config forbids redefining `local` with a different object. */
+const localPlugin = {
+  rules: {
+    'no-toast': noToast,
+    'no-raw-convex-error': noRawConvexError,
+  },
+};
+
 /**
  * ESLint Configuration
  *
@@ -27,6 +38,7 @@ import globals from 'globals';
  * - @typescript-eslint/no-inferrable-types - Disallow explicit types for inferrable values
  * - no-else-return - Disallow unnecessary else blocks
  * - @typescript-eslint/array-type - Enforce consistent array type syntax
+ * - no-restricted-syntax (native temporal inputs) - Use DatePicker/DatePickerField instead of native date/time inputs
  */
 
 /** @type {import('eslint').Linter.Config[]} */
@@ -291,5 +303,202 @@ export default [
     rules: {
       'no-console': 'off',
     },
+  },
+
+  // Native date/time inputs render unreliable controls on iOS Safari (dark-mode width,
+  // alignment, auto-modified values). Use DatePicker / DatePickerField from
+  // @/components/ui/date-picker. See docs/developer/ios-native-date-input.md.
+  {
+    files: ['**/*.{ts,tsx,js,jsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "JSXAttribute[name.name='type'][value.value=/^(date|datetime-local|month|time|week)$/]",
+          message:
+            'Native date/time inputs are not allowed. Use DatePicker or DatePickerField from @/components/ui/date-picker.',
+        },
+        {
+          selector:
+            "JSXAttribute[name.name='type'] > JSXExpressionContainer > Literal[value=/^(date|datetime-local|month|time|week)$/]",
+          message:
+            'Native date/time inputs are not allowed. Use DatePicker or DatePickerField from @/components/ui/date-picker.',
+        },
+      ],
+    },
+  },
+
+  // Raw <input> elements bypass Input's non-temporal type restriction. Render inputs through Input.
+  {
+    files: ['**/*.{ts,tsx,js,jsx}'],
+    rules: {
+      'react/forbid-elements': [
+        'error',
+        {
+          forbid: [
+            {
+              element: 'input',
+              message:
+                'Use Input from @/components/ui/input (or DatePickerField from @/components/ui/date-picker for dates).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  // Product code must not bypass Input by importing the Base UI primitive, and
+  // NativeTemporalInput is for the developer harness only. Relative imports are matched via patterns.
+  {
+    files: ['**/*.{ts,tsx,js,jsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@base-ui/react/input',
+              message: 'Use Input from @/components/ui/input.',
+            },
+            {
+              name: '@base-ui/react',
+              importNames: ['Input', 'Field'],
+              message:
+                'Use Input from @/components/ui/input. Do not render Base UI Field.Control directly.',
+            },
+            {
+              name: '@base-ui/react/field',
+              message:
+                'Use Input from @/components/ui/input. Do not render Base UI Field.Control directly.',
+            },
+          ],
+          patterns: [
+            {
+              regex: '(^|/)ui/input$|^\\./input$',
+              importNamePattern: '^NativeTemporalInput$',
+              message:
+                'NativeTemporalInput is for the developer component harness only. Use DatePickerField from @/components/ui/date-picker.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // The type test intentionally imports NativeTemporalInput to assert Input rejects it.
+  {
+    files: ['**/components/ui/input.type-test.tsx'],
+    rules: { 'no-restricted-imports': 'off' },
+  },
+  // input.tsx is the one place that wraps the Base UI primitive.
+  {
+    files: ['**/components/ui/input.tsx'],
+    rules: { 'no-restricted-imports': 'off' },
+  },
+  // The developer harness may use NativeTemporalInput. Re-declare the rule with only the Base UI entry,
+  // because a flat-config override replaces the rule's options.
+  {
+    files: ['**/app/developer/**/*.{ts,tsx,js,jsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: '@base-ui/react/input', message: 'Use Input from @/components/ui/input.' },
+            {
+              name: '@base-ui/react',
+              importNames: ['Input', 'Field'],
+              message:
+                'Use Input from @/components/ui/input. Do not render Base UI Field.Control directly.',
+            },
+            {
+              name: '@base-ui/react/field',
+              message:
+                'Use Input from @/components/ui/input. Do not render Base UI Field.Control directly.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  // Toasts are banned: feedback renders inline (docs/application/design/theme.md, Feedback & Notifications).
+  // The local/no-toast rule blocks toast libraries and shadcn toast modules in product code.
+  {
+    files: ['**/*.{ts,tsx,js,jsx}'],
+    plugins: { local: localPlugin },
+    rules: {
+      'local/no-toast': 'error',
+    },
+  },
+
+  // Backend errors go through appError() (docs/developer/error-handling.md).
+  {
+    files: ['services/backend/**/*.ts'],
+    ignores: [
+      'services/backend/modules/errors/**',
+      '**/*.spec.ts',
+      '**/*.test.ts',
+      '**/_generated/**',
+    ],
+    plugins: { local: localPlugin },
+    rules: { 'local/no-raw-convex-error': 'error' },
+  },
+
+  // JCEP fork exceptions. These fork-owned modules predate the upstream rules and keep the
+  // fork's behaviour: sonner toasts, and the flat ConvexError payload the JCEP CLI parses.
+  // Remove an entry when the module moves to inline feedback or appError().
+  {
+    files: [
+      'apps/webapp/src/app/app/applications/\\[id\\]/edit/page.tsx',
+      'apps/webapp/src/app/app/applications/page.tsx',
+      'apps/webapp/src/app/app/contacts/\\[memberId\\]/edit/page.tsx',
+      'apps/webapp/src/app/app/rotations/\\[rotationId\\]/page.tsx',
+      'apps/webapp/src/app/apply/page.tsx',
+      'apps/webapp/src/app/layout.tsx',
+      'apps/webapp/src/components/ui/sonner.test.tsx',
+      'apps/webapp/src/components/ui/sonner.tsx',
+      'apps/webapp/src/modules/directory/components/AddContactTagDialog.tsx',
+      'apps/webapp/src/modules/directory/components/CommanderPicker.tsx',
+      'apps/webapp/src/modules/directory/components/ContactRecordPage.tsx',
+      'apps/webapp/src/modules/directory/components/ContactTagsEditor.tsx',
+      'apps/webapp/src/modules/directory/components/CreateContactDialog.tsx',
+      'apps/webapp/src/modules/directory/components/DirectoryFlow.test.tsx',
+      'apps/webapp/src/modules/directory/components/DirectoryListPage.tsx',
+      'apps/webapp/src/modules/directory/components/DuplicateSuggestionsPanel.tsx',
+      'apps/webapp/src/modules/directory/components/LinkAccountDialog.test.tsx',
+      'apps/webapp/src/modules/directory/components/LinkAccountDialog.tsx',
+      'apps/webapp/src/modules/directory/components/MergeContactsDialog.tsx',
+      'apps/webapp/src/modules/directory/components/ReviewFormLinkDialog.tsx',
+      'apps/webapp/src/modules/directory/components/ReviewFormQueuePanel.tsx',
+      'apps/webapp/src/modules/review-management/components/CopyReviewFormLinkButton.tsx',
+      'apps/webapp/src/modules/review-management/components/GenerateReviewFormDialog.tsx',
+      'apps/webapp/src/modules/review/components/ReviewFormVisibilityToggle.tsx',
+      'apps/webapp/src/modules/review/components/admin/AdminReviewExport.tsx',
+      'apps/webapp/src/modules/review/components/admin/AdminReviewListingTable.tsx',
+      'apps/webapp/src/modules/review/components/admin/AdminReviewTable.tsx',
+      'apps/webapp/src/modules/review/components/admin/TokenDisplay.tsx',
+      'apps/webapp/src/modules/review/components/admin/VisibilityControls.tsx',
+      'apps/webapp/src/modules/review/components/v1/FormContactPickerDialog.tsx',
+      'apps/webapp/src/modules/review/components/v1/ReviewFormCreate.tsx',
+      'apps/webapp/src/modules/rotations/components/AddContactToRotationDialog.tsx',
+      'apps/webapp/src/modules/rotations/components/AddToRotationDialog.tsx',
+      'apps/webapp/src/modules/rotations/components/AssociateReviewFormDialog.tsx',
+      'apps/webapp/src/modules/rotations/components/RotationCreateForm.tsx',
+      'apps/webapp/src/modules/rotations/components/RotationRosterTable.tsx',
+    ],
+    rules: { 'local/no-toast': 'off' },
+  },
+  {
+    files: [
+      'services/backend/convex/ageGroups.ts',
+      'services/backend/convex/directory/accounts.ts',
+      'services/backend/convex/e2e.ts',
+      'services/backend/convex/programmeSchedule.ts',
+      'services/backend/convex/reviewForms.ts',
+      'services/backend/convex/utils/referenceWrites.ts',
+      'services/backend/convex/utils/versionedPublication.ts',
+    ],
+    rules: { 'local/no-raw-convex-error': 'off' },
   },
 ];

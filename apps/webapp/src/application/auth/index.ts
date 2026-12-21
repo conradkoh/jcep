@@ -1,9 +1,11 @@
-export { SYSTEM_ADMIN_ACCESS_PERMISSION, type Permission } from './permissions';
 export {
+  ADMIN_ACCESS_PERMISSION,
   REVIEWS_MANAGE_PERMISSION,
   ROTATIONS_MANAGE_PERMISSION,
   APPLICATIONS_MANAGE_PERMISSION,
   DIRECTORY_MANAGE_PERMISSION,
+  SYSTEM_ADMIN_ACCESS_PERMISSION,
+  type Permission,
 } from './permissions';
 export { authStateHasPermission, type UserForPermissions } from './resolve';
 export { RequirePermission, type RequirePermissionProps } from './RequirePermission';

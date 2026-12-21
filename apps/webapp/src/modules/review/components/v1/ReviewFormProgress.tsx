@@ -1,8 +1,10 @@
 'use client';
 
 import { CheckCircle2, Circle } from 'lucide-react';
-import { Progress } from '@/components/ui/progress';
+
 import type { SectionCompletion } from '../../types';
+
+import { Progress } from '@/components/ui/progress';
 
 interface ReviewFormProgressProps {
   sectionCompletion: SectionCompletion;

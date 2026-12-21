@@ -12,14 +12,38 @@ pnpm e2e
 cd apps/webapp && pnpm e2e
 ```
 
-`pnpm e2e` is also wired into the git **pre-push** hook (alongside `test` and `typecheck`), so admin specs require the Convex env setup below before pushing.
+See [Local gates](../../../../AGENTS.md#local-gates) for hook and CI responsibilities. Pull requests targeting `master` select the repository-owned suite in GitHub Actions. CI starts an ephemeral open-source Convex backend, deploys the backend functions, and enables E2E seeding before running Playwright. For a fork or downstream repository, CI also runs `pnpm migrate` against that deployment so the downstream specs see the seeded reference tables.
+
+## CI Suite Selection
+
+The `Discover selected E2E suite` shell step in `.github/workflows/e2e.yml` uses `github.repository` to select the suite:
+
+- **Template repository** (`conradkoh/next-convex-starter-app`) → `@upstream` specs
+- **Fork or downstream repository** → `@downstream` specs
+
+If the selected suite has no specs, CI skips E2E infrastructure and execution. Add fork-specific specs under `specs/downstream/` when those flows need coverage.
+
+`pnpm e2e` remains available for explicit full-suite compatibility checks on every checkout.
+
+Convenience scripts (values match `support/tags.ts`):
+
+```bash
+cd apps/webapp && pnpm e2e:upstream
+cd apps/webapp && pnpm e2e:downstream
+```
 
 ## Prerequisites
 
-- `apps/webapp/.env.local` must exist with a valid `NEXT_PUBLIC_CONVEX_URL`
+- `apps/webapp/.env.local` must exist with a valid `NEXT_PUBLIC_CONVEX_URL` for local runs; CI supplies its self-hosted URL automatically
 - The Convex dev deployment must be reachable from the dev server
 - Playwright browsers installed (`npx playwright install` if needed)
 - **For admin specs:** `E2E_SEEDING_ENABLED` must be set on the Convex deployment (see [E2E Admin Seeding](#e2e-admin-seeding) below)
+
+### Port configuration
+
+`pnpm run setup` assigns a random `PORT` (49152–65535, IANA ephemeral range) to `apps/webapp/.env.local` on first run if not already set.
+E2e tests resolve port in order: `process.env.PORT` (if set) → `.env.local` `PORT` → `3000`.
+Do not assume `localhost:3000`.
 
 ## Folder Structure
 
@@ -34,7 +58,7 @@ tests/e2e/
     auth.fixture.ts        # authenticatedPage fixture (anonymous login)
     admin.fixture.ts       # systemAdminPage fixture (anonymous login + promote + verify)
   support/
-    tags.ts                # TAG_UPSTREAM / TAG_DOWNSTREAM / TAG_AUTH / TAG_NAV / TAG_ADMIN
+    tags.ts                # TAG_UPSTREAM / TAG_DOWNSTREAM / TAG_AUTH / TAG_NAV / TAG_ADMIN / TAG_MARKDOWN
     upstream-flows.ts      # registry of upstream-owned routes (regression baseline)
     env.ts                 # shared .env.local reader
     convex-client.ts       # ConvexHttpClient wrapper (promoteSessionToSystemAdmin)
@@ -48,11 +72,13 @@ tests/e2e/
     login.page.ts          # /login
     app-dashboard.page.ts  # /app
     profile.page.ts        # /app/profile
-    admin-dashboard.page.ts      # /app/admin
+    admin-dashboard.page.ts      # /app/system-admin
     admin-users.page.ts          # /app/admin/users
-    admin-google-auth.page.ts    # /app/admin/google-auth
+    admin-google-auth.page.ts    # /app/system-admin/google-auth
+    markdown-editor.page.ts      # /test/markdown-editor
   specs/
     upstream/              # template-owned flows (tagged @upstream)
+      markdown-editor.spec.ts    # /test/markdown-editor
     downstream/            # fork-specific flows (tagged @downstream)
 ```
 
@@ -77,7 +103,10 @@ Filter with `--grep`:
 cd apps/webapp && pnpm exec playwright test --config=tests/e2e/playwright.config.ts --grep @upstream
 cd apps/webapp && pnpm exec playwright test --config=tests/e2e/playwright.config.ts --grep @downstream
 cd apps/webapp && pnpm exec playwright test --config=tests/e2e/playwright.config.ts --grep @admin
+cd apps/webapp && pnpm exec playwright test --config=tests/e2e/playwright.config.ts --grep @markdown
 ```
+
+`TAG_MARKDOWN` (`@markdown`) — markdown editor/viewer demo flows.
 
 ## `support/upstream-flows.ts` Registry
 
@@ -94,13 +123,14 @@ cd apps/webapp && pnpm exec playwright test --config=tests/e2e/playwright.config
 
 Admin specs promote the anonymous test user to `system_admin` via a dev-only, env-gated Convex mutation (`services/backend/convex/e2e.ts`). The gate is the deployment env var `E2E_SEEDING_ENABLED`.
 
-**Mandatory one-time setup** on the deployment matching `NEXT_PUBLIC_CONVEX_URL` in `apps/webapp/.env.local`:
+For local runs, perform this setup once on the deployment matching `NEXT_PUBLIC_CONVEX_URL` in `apps/webapp/.env.local`:
 
 ```bash
 cd services/backend && npx convex env set E2E_SEEDING_ENABLED true
 ```
 
 - **Never set `E2E_SEEDING_ENABLED` on production deployments** — local/dev only.
+- GitHub Actions sets `E2E_SEEDING_ENABLED` on its ephemeral self-hosted Convex deployment automatically.
 - The mutation is safe by default: when the env var is missing it throws `FORBIDDEN`.
 - If the env var is missing, the `systemAdminPage` fixture fails fast with actionable setup instructions (`support/seed-guard.ts`).
 
@@ -173,7 +203,7 @@ test('shows dashboard when authenticated', async ({ authenticatedPage }) => {
 });
 ```
 
-`fixtures/admin.fixture.ts` provides `systemAdminPage` — anonymous login, promotion to `system_admin` (via the seeding mutation), a page reload, and a verification that `/app/admin` shows the `Admin Dashboard` heading before the test body runs:
+`fixtures/admin.fixture.ts` provides `systemAdminPage` — anonymous login, promotion to `system_admin` (via the seeding mutation), a page reload, and a verification that `/app/system-admin` shows the `Admin Dashboard` heading before the test body runs:
 
 ```typescript
 import { test } from '../../fixtures/admin.fixture';
@@ -185,7 +215,7 @@ test('shows the admin dashboard', async ({ systemAdminPage }) => {
 
 ## Excluded Pages
 
-`/test/*` demo pages are explicitly **excluded** from e2e coverage by policy. Login code (`/login/code`) and account recovery (`/recover`) flows are also excluded for now (phased for later slices).
+`/test/markdown-editor` is covered by e2e (it demos a template-owned reusable component). Other `/test/*` demo pages remain explicitly **excluded** from e2e coverage by policy. Login code (`/login/code`) and account recovery (`/recover`) flows are also excluded for now (phased for later slices).
 
 ## Standing Policy
 
@@ -196,5 +226,6 @@ New UI features/changes should add matching e2e tests in the appropriate folder:
 
 ## Troubleshooting
 
+- **Port mismatch / connection refused:** Verify `PORT` in `apps/webapp/.env.local` matches the running dev server. Unset a conflicting shell `PORT` (`unset PORT`). Kill stale `next dev` processes before re-running e2e. Check Playwright startup log: `[e2e] Using port …`.
 - **Auth tests fail mysteriously with `reuseExistingServer: true`:** you may have `pnpm dev` running from `apps/webapp` only (Next.js without Convex). Kill it and either let Playwright start the server, or run `pnpm dev` from **repo root**.
 - **Cold start:** the turbo dev server may take up to 120s to start both webapp and Convex (the `webServer` timeout is set to 120_000ms).
