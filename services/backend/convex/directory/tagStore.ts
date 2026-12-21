@@ -109,7 +109,7 @@ export async function removeTag(
 
   await ctx.db.patch('contactTags', open._id, {
     endedAt: meta.endedAt ?? Date.now(),
-    endedBy: meta.actor.kind === 'system' ? undefined : (meta.actor.userId ?? undefined),
+    endedBy: 'userId' in meta.actor ? (meta.actor.userId ?? undefined) : undefined,
   });
 
   if (meta.audit !== false) {

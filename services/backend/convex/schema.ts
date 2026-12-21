@@ -629,7 +629,12 @@ export default defineSchema({
       v.literal('tag_remove'),
       v.literal('duplicate_dismiss')
     ),
-    actorKind: v.union(v.literal('user'), v.literal('public_application'), v.literal('system')),
+    actorKind: v.union(
+      v.literal('user'),
+      v.literal('public_application'),
+      v.literal('system'),
+      v.literal('access_link')
+    ),
     actorUserId: v.optional(v.id('users')),
     at: v.number(),
     changes: v.array(

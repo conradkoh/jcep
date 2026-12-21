@@ -14,10 +14,17 @@ interface AuditTimelineCardProps {
   onLoadMore: () => void;
 }
 
+/** One label per audit actor kind; a new kind must add a label here. */
+const ACTOR_LABELS: Record<AuditEntryView['actorKind'], string> = {
+  user: 'System',
+  public_application: 'Public application',
+  access_link: 'Access link',
+  system: 'System',
+};
+
 function actorLabel(entry: AuditEntryView, currentUserId: string | null): string {
   if (entry.actorUserId !== null && entry.actorUserId === currentUserId) return 'You';
-  if (entry.actorKind === 'public_application') return 'Public application';
-  return 'System';
+  return ACTOR_LABELS[entry.actorKind];
 }
 
 /** Insert-only audit trail. Newest first; 20 entries per page. */

@@ -221,6 +221,22 @@ describe('ContactRecordPage', () => {
     expect(screen.getAllByText('Contact updated').length).toBeGreaterThan(0);
   });
 
+  it('labels a token access link actor in the audit timeline', () => {
+    fake.audit.results = [
+      {
+        action: 'link_review_form',
+        actorKind: 'access_link',
+        actorUserId: null,
+        at: 1,
+        changes: [],
+        relatedId: null,
+      },
+    ];
+    render(<ContactRecordPage memberId="M00012" />);
+    expect(screen.getAllByText(/· Access link$/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/· System$/)).not.toBeInTheDocument();
+  });
+
   it('renders the four tabs at 390', () => {
     render(<ContactRecordPage memberId="M00012" />);
     ['Details', 'Rotations', 'Reviews', 'History'].forEach((tab) => {

@@ -32,6 +32,7 @@ import {
 export type AuditActor =
   | { kind: 'user'; userId: Id<'users'> }
   | { kind: 'public_application'; userId: Id<'users'> | null }
+  | { kind: 'access_link' }
   | { kind: 'system' };
 
 export type AuditChange = {
@@ -78,7 +79,7 @@ export async function appendAudit(
     relatedId?: string;
   }
 ): Promise<void> {
-  const actorUserId = entry.actor.kind === 'system' ? undefined : (entry.actor.userId ?? undefined);
+  const actorUserId = 'userId' in entry.actor ? (entry.actor.userId ?? undefined) : undefined;
   await ctx.db.insert('contactAuditEntries', {
     contactId: entry.contactId,
     action: entry.action,
