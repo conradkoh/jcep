@@ -27,11 +27,19 @@ async function sessionIdFrom(page: Page): Promise<SessionId> {
   return sessionId as SessionId;
 }
 
-/** Open `/app/contacts`, search one member by ID, and wait for its visible link. */
+/**
+ * Open `/app/contacts`, search one member by ID, and wait for the filtered list to settle.
+ *
+ * The search is debounced, so the unfiltered list shows the member link first. Wait for the
+ * footer count, which proves the filtered query rendered, before the card assertions run.
+ */
 async function searchMember(page: Page, memberId: string): Promise<void> {
   const search = page.getByPlaceholder('Search name, member ID, phone or email');
   await expect(search).toBeVisible({ timeout: 15_000 });
   await search.fill(memberId);
+  await expect(page.getByText('1 contacts loaded', { exact: true })).toHaveCount(1, {
+    timeout: 15_000,
+  });
   await expect(page.locator(`a[href="/app/contacts/${memberId}"]:visible`).first()).toBeVisible({
     timeout: 15_000,
   });
