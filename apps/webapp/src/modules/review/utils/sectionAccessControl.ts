@@ -23,7 +23,6 @@ export interface SectionAccessRules {
  * @param form - The review form
  * @returns Section access rules
  *
- * @remarks
  * Access logic with visibility control:
  * - Buddy can always access and edit their own Buddy Evaluation section
  * - Buddy can VIEW JC sections if admin enables jcResponsesVisibleToBuddy
