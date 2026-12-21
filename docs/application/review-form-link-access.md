@@ -41,13 +41,16 @@ Do not tighten these behaviours without a product decision. This includes adding
 
 Evidence: review `mn7dp90tm23f6zs0qf7yx9rzmx8kecch@1`.
 
-## Token route: contact names are read-only
+## Token route: contact selection
 
-The Buddy and Junior Commander names on `/review/token/[token]` are owned by the contact directory. They are read-only on the token route (PRD R8, D12).
+The Buddy and Junior Commander names on `/review/token/[token]` come from the contact directory. A holder of either valid, unexpired access token selects an existing contact for either field (PRD R8, D12).
 
-- The token page shows no commander picker, no member ID, and no directory data.
-- `updateParticularsByToken` refuses `buddyName` and `juniorCommanderName` arguments and leaves the form unchanged.
-- The token read payload carries no contact links and no member IDs. `toTokenForm` omits both contact link fields.
-- Rotation, age group, and evaluation date stay editable for an unexpired token on an unsubmitted form.
+- `listContactOptionsByToken` serves the picker options without a session. It requires a valid, unexpired token for a form that is not submitted. Either token can request either role scope: `buddy` returns active commanders, and `juniorCommander` returns all active contacts.
+- `listContactOptionsByToken` requires a trimmed search term of 2 or more characters. It returns at most 20 rows and no total count. Each row carries only the display name, member ID, stage, masked phone last four, and birth year. It never returns a full phone number, an email address, tags, account data, a user id, audit data, or form links.
+- The token page shows the linked member ID as plain text, or `Not linked` when the link is empty. It does not link the member ID to the directory record.
+- Token holders cannot create a contact. The picker shows no create action and directs the holder to a signed-in editor or an administrator.
+- `updateParticularsContactByToken` links an existing contact to one field in one transaction. It writes `link_review_form` audit rows on the previous and the new contact with the `access_link` audit actor and no user id. A same-contact save refreshes the stored name and writes no audit row.
+- `updateParticularsByToken` keeps refusing `buddyName` and `juniorCommanderName` arguments. Rotation, age group, and evaluation date stay editable for an unexpired token on an unsubmitted form.
+- `getReviewFormByToken` returns `buddyContactId`, `juniorCommanderContactId`, `buddyMemberId`, and `juniorCommanderMemberId` for the form's own two contacts. An unlinked field returns null for the contact and the member ID. No other directory field enters the payload.
 
 Signed-in editors with form edit authority and `directory:manage` change both names through the contact picker or create-and-link flow in `updateParticularsContact`.
