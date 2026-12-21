@@ -2,6 +2,7 @@
 
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { Id } from '@workspace/backend/convex/_generated/dataModel';
+import type { EffectiveRole } from '@workspace/backend/convex/admin/users';
 import { useSessionMutation, useSessionQuery } from 'convex-helpers/react/sessions';
 import { AlertCircle, Users } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -19,8 +20,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { describeError } from '@/lib/errors';
-
-type EffectiveRole = 'standard_user' | 'jcep_admin' | 'admin' | 'system_admin';
 
 const ROLE_LABELS: Record<EffectiveRole, string> = {
   standard_user: 'Standard User',
