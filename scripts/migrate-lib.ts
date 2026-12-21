@@ -27,6 +27,66 @@ export interface RunAllStatus {
   failed: { name: string; error: string | null }[];
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function isRunAllState(value: unknown): value is RunAllStatus['state'] {
+  return value === 'done' || value === 'running' || value === 'failed' || value === 'idle';
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isFailedSteps(value: unknown): value is RunAllStatus['failed'] {
+  return (
+    Array.isArray(value) &&
+    value.every((step) => {
+      const record = asRecord(step);
+      return (
+        record !== null &&
+        typeof record.name === 'string' &&
+        (record.error === null || typeof record.error === 'string')
+      );
+    })
+  );
+}
+
+function statusOutputMessage(raw: string): string {
+  return `Unexpected migration status output: ${raw}`;
+}
+
+function isRunAllStatus(
+  value: Record<string, unknown>
+): value is Record<string, unknown> & RunAllStatus {
+  return isRunAllState(value.state) && isStringArray(value.pending) && isFailedSteps(value.failed);
+}
+
+/** Read the JSON object from the CLI output. The CLI can print a notice before it. */
+function parseStatusJson(raw: string): unknown {
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end < start) throw new Error(statusOutputMessage(raw));
+  try {
+    return JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    throw new Error(statusOutputMessage(raw));
+  }
+}
+
+/**
+ * Parse the CLI output of `migrations:getRunAllStatus`.
+ * A value that does not match the status shape fails with one message, so a malformed
+ * answer stops the wait instead of spinning until the time limit.
+ */
+// fallow-ignore-next-line unused-export
+export function parseRunAllStatus(raw: string): RunAllStatus {
+  const status = asRecord(parseStatusJson(raw));
+  if (status === null || !isRunAllStatus(status)) throw new Error(statusOutputMessage(raw));
+  return status;
+}
+
 /** Resolve the target for this run: production iff CONVEX_DEPLOY_KEY is set, else the dev deployment. */
 export async function resolveMigrationTarget(): Promise<ConvexTarget> {
   return resolveConvexTarget({
@@ -93,11 +153,7 @@ export async function waitForAcceptance(
 
 /** Read the status of the deploy series. */
 export async function getMigrationStatus(target: ConvexTarget): Promise<RunAllStatus> {
-  const raw = await convexRun(target, 'migrations:getRunAllStatus');
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start < 0 || end < start) throw new Error(`Unexpected status output: ${raw}`);
-  return JSON.parse(raw.slice(start, end + 1)) as RunAllStatus;
+  return parseRunAllStatus(await convexRun(target, 'migrations:getRunAllStatus'));
 }
 
 /** Run one internal function and return its raw standard output. */
