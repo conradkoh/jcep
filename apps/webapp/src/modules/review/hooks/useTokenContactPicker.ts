@@ -1,6 +1,5 @@
 'use client';
 
-import { normalizeName } from '@workspace/backend/application/directory/contract';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type {
   ContactOptionRefusal,
@@ -13,10 +12,10 @@ import type { ContactFieldRole } from '../types';
 import {
   PICKER_LIMIT,
   PICKER_MIN_LENGTH,
+  hasExactNameMatch,
   type ContactPickerSearch,
 } from '@/modules/directory/hooks/useContactPicker';
 import { useDebouncedValue } from '@/modules/directory/hooks/useDebouncedValue';
-import type { ContactPickerRow } from '@/modules/directory/types';
 
 export interface TokenContactPickerSearch extends ContactPickerSearch {
   refusal: ContactOptionRefusal | null;
@@ -41,13 +40,6 @@ function toQueryArgs(
   return { accessToken, role, search };
 }
 
-/** An exact match compares normalised display names, ignoring case and repeated spaces. */
-function hasExactName(rows: ContactPickerRow[], term: string, isTooShort: boolean): boolean {
-  if (isTooShort || term === '') return false;
-  const key = normalizeName(term);
-  return rows.some((row) => normalizeName(row.displayName) === key);
-}
-
 function toSearchState(
   result: TokenContactOptionsResult | undefined,
   trimmed: string,
@@ -61,7 +53,7 @@ function toSearchState(
     isLoading: canQuery && result === undefined,
     isTooShort,
     settledTerm: trimmed,
-    hasExactMatch: hasExactName(rows, trimmed, isTooShort),
+    hasExactMatch: hasExactNameMatch(rows, trimmed, isTooShort),
     refusal: options.refusal,
   };
 }
@@ -79,7 +71,6 @@ export function useTokenContactPicker(
   const trimmed = useDebouncedValue(term, 250).trim();
   const isTooShort = trimmed.length < PICKER_MIN_LENGTH;
   const args = toQueryArgs(accessToken, role, trimmed, isTooShort);
-  const result = useQuery(api.reviewForms.listContactOptionsByToken, args) as
-    TokenContactOptionsResult | undefined;
+  const result = useQuery(api.reviewForms.listContactOptionsByToken, args);
   return toSearchState(result, trimmed, isTooShort, args !== 'skip');
 }

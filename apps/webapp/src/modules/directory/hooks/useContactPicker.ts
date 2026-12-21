@@ -34,6 +34,17 @@ export interface ContactPickerSearch {
   hasExactMatch: boolean;
 }
 
+/** An exact match compares normalised display names, ignoring case and repeated spaces. */
+export function hasExactNameMatch(
+  rows: ContactPickerRow[],
+  term: string,
+  isTooShort: boolean
+): boolean {
+  if (isTooShort || term === '') return false;
+  const key = normalizeName(term);
+  return rows.some((row) => normalizeName(row.displayName) === key);
+}
+
 /**
  * Picker search. `rotation` mode searches the directory minus the contacts already on that
  * rotation; `commander` mode returns active commander contacts only; `directory` mode returns
@@ -64,7 +75,6 @@ export function useContactPicker(
 
   const matched =
     mode === 'rotation' ? (rotationResult ?? []) : (listResult?.items ?? []).map(toPickerRow);
-  const key = normalizeName(trimmed);
   return {
     rows: matched.slice(0, PICKER_LIMIT),
     isLoading:
@@ -73,9 +83,6 @@ export function useContactPicker(
         : !isTooShort && listResult === undefined,
     isTooShort,
     settledTerm: trimmed,
-    hasExactMatch:
-      !isTooShort &&
-      trimmed !== '' &&
-      matched.some((row) => normalizeName(row.displayName) === key),
+    hasExactMatch: hasExactNameMatch(matched, trimmed, isTooShort),
   };
 }
