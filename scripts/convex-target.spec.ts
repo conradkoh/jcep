@@ -145,6 +145,12 @@ describe('resolveDevTarget', () => {
     ).toBe('hosted-dev');
   });
 
+  it('classifies a loopback CONVEX_URL from the process env as a local target', () => {
+    const target = resolveDevTarget({ env: { CONVEX_URL: 'http://127.0.0.1:3210' } });
+    expect(target).toEqual({ kind: 'local', url: 'http://127.0.0.1:3210' });
+    expect(buildConvexRunArgs(target, 'migrations:runAll')).toEqual(['run', 'migrations:runAll']);
+  });
+
   it('lets process env CONVEX_DEPLOYMENT override .env.local', () => {
     expect(
       resolveDevTarget({ env: { CONVEX_DEPLOYMENT: 'local:other-2' }, envFile: hostedEnvFile })

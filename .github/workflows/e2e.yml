@@ -50,6 +50,10 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
 
+      - name: Set up Bun
+        if: steps.discover.outputs.has_tests == 'true' && github.repository != 'conradkoh/next-convex-starter-app'
+        uses: oven-sh/setup-bun@v2
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -96,8 +100,17 @@ jobs:
         run: |
           pnpm --filter @workspace/backend exec convex deploy --typecheck enable --yes
           pnpm --filter @workspace/backend exec convex env set E2E_SEEDING_ENABLED true
-          # JCEP fork: the downstream reference-data spec publishes a revision.
+
+      - name: Seed downstream reference data
+        if: steps.discover.outputs.has_tests == 'true' && github.repository != 'conradkoh/next-convex-starter-app'
+        env:
+          # scripts/convex-target.ts classifies a loopback CONVEX_URL as a local target.
+          # The Convex CLI targets the self-hosted backend from CONVEX_SELF_HOSTED_*.
+          CONVEX_URL: http://127.0.0.1:3210
+        run: |
+          # JCEP fork: the downstream specs read the seeded reference tables and publish a revision.
           pnpm --filter @workspace/backend exec convex env set JCEP_REFERENCE_WRITES_ENABLED true
+          pnpm migrate
 
       - name: Install Playwright browsers
         if: steps.discover.outputs.has_tests == 'true'

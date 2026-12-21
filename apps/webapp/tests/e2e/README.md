@@ -12,7 +12,7 @@ pnpm e2e
 cd apps/webapp && pnpm e2e
 ```
 
-See [Local gates](../../../../AGENTS.md#local-gates) for hook and CI responsibilities. Pull requests targeting `master` select the repository-owned suite in GitHub Actions. CI starts an ephemeral open-source Convex backend, deploys the backend functions, and enables E2E seeding before running Playwright.
+See [Local gates](../../../../AGENTS.md#local-gates) for hook and CI responsibilities. Pull requests targeting `master` select the repository-owned suite in GitHub Actions. CI starts an ephemeral open-source Convex backend, deploys the backend functions, and enables E2E seeding before running Playwright. For a fork or downstream repository, CI also runs `pnpm migrate` against that deployment so the downstream specs see the seeded reference tables.
 
 ## CI Suite Selection
 
