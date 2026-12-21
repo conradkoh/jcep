@@ -7,13 +7,8 @@ import {
   applyNavigationBranding,
 } from './branding';
 
-// Template defaults as the upstream template ships them. A branded fork rewrites its own
-// files, so these tests use fixtures instead of reading the repository content.
-const TEMPLATE_APP_NAME = 'Next Convex App';
-const TEMPLATE_APP_SHORT_NAME = 'Next Convex';
-const TEMPLATE_APP_DESCRIPTION = 'A Next.js app with Convex backend';
-const TEMPLATE_LANDING_PAGE_TITLE = 'Convex + Next Starter App';
-
+// Fixtures hold the template defaults as the upstream template ships them. A branded fork
+// rewrites its own files, so these tests use fixtures instead of reading the repository content.
 const values = {
   appName: 'Acme Widgets',
   appShortName: 'Acme',
@@ -21,42 +16,39 @@ const values = {
   landingPageTitle: 'Welcome to Acme',
 };
 
-const navigationSource = `const APP_SHORT_NAME = '${TEMPLATE_APP_SHORT_NAME}';
+const navigationSource = `const APP_SHORT_NAME = 'Next Convex';
 `;
 
 const manifestSource = `export default function manifest() {
   return {
-    name: '${TEMPLATE_APP_NAME}',
-    short_name: '${TEMPLATE_APP_SHORT_NAME}',
-    description: '${TEMPLATE_APP_DESCRIPTION}',
+    name: 'Next Convex App',
+    short_name: 'Next Convex',
+    description: 'A Next.js app with Convex backend',
   };
 }
 `;
 
 const layoutSource = `export const metadata: Metadata = {
-  title: '${TEMPLATE_APP_NAME}',
-  description: '${TEMPLATE_APP_DESCRIPTION}',
+  title: 'Next Convex App',
+  description: 'A Next.js app with Convex backend',
   appleWebApp: {
     capable: true,
-    title: '${TEMPLATE_APP_NAME}',
+    title: 'Next Convex App',
   },
-  applicationName: '${TEMPLATE_APP_NAME}',
+  applicationName: 'Next Convex App',
 };
 `;
 
 const landingPageSource = `<main className="flex">
-  <h1>${TEMPLATE_LANDING_PAGE_TITLE}</h1>
+  <h1>Convex + Next Starter App</h1>
 </main>
 `;
 
 describe('applyNavigationBranding', () => {
   it('rewrites the single brand constant so loading and resolved states agree', () => {
-    expect(navigationSource).toContain(TEMPLATE_APP_SHORT_NAME);
-
-    const output = applyNavigationBranding(navigationSource, values.appShortName);
-
-    expect(output).toContain(`const APP_SHORT_NAME = '${values.appShortName}';`);
-    expect(output).not.toContain(TEMPLATE_APP_SHORT_NAME);
+    expect(applyNavigationBranding(navigationSource, values.appShortName)).toBe(
+      `const APP_SHORT_NAME = 'Acme';\n`
+    );
   });
 
   it('is idempotent', () => {
@@ -69,41 +61,43 @@ describe('applyNavigationBranding', () => {
 
 describe('applyManifestBranding', () => {
   it('removes template strings and writes the new values', () => {
-    expect(manifestSource).toContain(TEMPLATE_APP_NAME);
-    expect(manifestSource).toContain(TEMPLATE_APP_DESCRIPTION);
-
-    const output = applyManifestBranding(manifestSource, values);
-
-    expect(output).not.toContain(TEMPLATE_APP_NAME);
-    expect(output).not.toContain(TEMPLATE_APP_DESCRIPTION);
-    expect(output).toContain(`name: '${values.appName}'`);
-    expect(output).toContain(`short_name: '${values.appShortName}'`);
-    expect(output).toContain(`description: '${values.appDescription}'`);
+    expect(applyManifestBranding(manifestSource, values)).toBe(
+      `export default function manifest() {
+  return {
+    name: 'Acme Widgets',
+    short_name: 'Acme',
+    description: 'Acme description',
+  };
+}
+`
+    );
   });
 });
 
 describe('applyLayoutBranding', () => {
   it('removes template strings and writes the new values', () => {
-    expect(layoutSource).toContain(TEMPLATE_APP_NAME);
-    expect(layoutSource).toContain(TEMPLATE_APP_DESCRIPTION);
-
-    const output = applyLayoutBranding(layoutSource, values);
-
-    expect(output).not.toContain(TEMPLATE_APP_NAME);
-    expect(output).not.toContain(TEMPLATE_APP_DESCRIPTION);
-    expect(output).toContain(`title: '${values.appName}'`);
-    expect(output).toContain(`description: '${values.appDescription}'`);
-    expect(output).toContain(`applicationName: '${values.appName}'`);
+    expect(applyLayoutBranding(layoutSource, values)).toBe(
+      `export const metadata: Metadata = {
+  title: 'Acme Widgets',
+  description: 'Acme description',
+  appleWebApp: {
+    capable: true,
+    title: 'Acme Widgets',
+  },
+  applicationName: 'Acme Widgets',
+};
+`
+    );
   });
 });
 
 describe('applyLandingPageBranding', () => {
   it('removes the template title and writes the new value', () => {
-    expect(landingPageSource).toContain(TEMPLATE_LANDING_PAGE_TITLE);
-
-    const output = applyLandingPageBranding(landingPageSource, values.landingPageTitle);
-
-    expect(output).not.toContain(TEMPLATE_LANDING_PAGE_TITLE);
-    expect(output).toContain(values.landingPageTitle);
+    expect(applyLandingPageBranding(landingPageSource, values.landingPageTitle)).toBe(
+      `<main className="flex">
+  <h1>Welcome to Acme</h1>
+</main>
+`
+    );
   });
 });
