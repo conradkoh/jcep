@@ -1337,6 +1337,8 @@ export const listContactOptionsByToken = query({
 
     const stage = args.role === 'buddy' ? 'commander' : undefined;
     const found = await lookupBySearchTerm(ctx, term, 'active', stage);
+    // Only the name search index applies status and stage; the other index kinds return
+    // unfiltered rows, so the role scope filter runs here for every lookup kind.
     const rows = found
       .filter(
         (contact) => contact.status === 'active' && (stage === undefined || contact.stage === stage)
