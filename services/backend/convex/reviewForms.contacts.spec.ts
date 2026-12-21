@@ -129,11 +129,14 @@ const CONTACT_OPTION_ROW_KEYS = [
   'stage',
 ];
 
-/** Count every audit row and return the form, to assert a refusal wrote nothing. */
+/** Snapshot every table a refused save must leave unchanged. */
 async function refusalSnapshot(formId: Id<'reviewForms'>) {
   return await t.run(async (ctx) => ({
     form: await ctx.db.get('reviewForms', formId),
     auditCount: (await ctx.db.query('contactAuditEntries').collect()).length,
+    contacts: await ctx.db.query('contacts').collect(),
+    roleCount: (await ctx.db.query('contactRoles').collect()).length,
+    duplicateHintCount: (await ctx.db.query('contactDuplicateSuggestions').collect()).length,
   }));
 }
 
@@ -428,22 +431,32 @@ describe('review form contact links', () => {
   });
 
   test('token read returns both contact links and member IDs for a linked form', async () => {
+    const evaluationDate = Date.UTC(2130, 0, 1);
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
-    const buddy = await createCommander(sessionId, 'Token Link Buddy');
-    const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
-      sessionId,
-      displayName: 'Token Link Junior',
+    const { rotationId, participantId } = await seedParticipant(sessionId, {
+      year: 2130,
+      slot: 1,
+      name: 'Token Link Junior',
+      ageGroup: 'AR',
+      evaluationDate,
     });
+    const participant = await t.run((ctx) => ctx.db.get('rotationParticipants', participantId));
+    const participantContactId = participant?.contactId;
+    if (!participantContactId) throw new Error('Participant contact missing');
+    const juniorCommander = await t.run((ctx) => ctx.db.get('contacts', participantContactId));
+    if (!juniorCommander) throw new Error('Junior Commander contact missing');
+    const buddy = await createCommander(sessionId, 'Token Link Buddy');
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
       sessionId,
-      rotationYear: 2086,
-      rotationNumber: 3,
+      rotationYear: 2130,
+      rotationNumber: 1,
       buddyUserId: null,
       buddyContactId: buddy.contactId,
       juniorCommanderUserId: null,
-      juniorCommanderContactId: juniorCommander.contactId,
       ageGroup: 'AR',
-      evaluationDate: Date.UTC(2086, 0, 1),
+      evaluationDate,
+      rotationId,
+      rotationParticipantId: participantId,
     });
     const stored = await storedForm(formId);
     if (!stored) throw new Error('Form missing after create');
@@ -462,7 +475,7 @@ describe('review form contact links', () => {
       accessLevel: 'buddy',
     });
     expect(buddyRead?.form.buddyContactId).toBe(buddy.contactId);
-    expect(buddyRead?.form.juniorCommanderContactId).toBe(juniorCommander.contactId);
+    expect(buddyRead?.form.juniorCommanderContactId).toBe(juniorCommander._id);
     expect(Object.keys(buddyRead ?? {}).sort()).toEqual(['accessLevel', 'form']);
     expect(Object.keys(buddyRead?.form ?? {}).sort()).toEqual([
       '_creationTime',
@@ -487,7 +500,9 @@ describe('review form contact links', () => {
       'juniorCommanderUserId',
       'nextRotationPreference',
       'questionBankGeneration',
+      'rotationId',
       'rotationNumber',
+      'rotationParticipantId',
       'rotationYear',
       'schemaVersion',
       'status',
@@ -534,12 +549,26 @@ describe('review form contact links', () => {
       expect(result?.form.buddyMemberId).toBeNull();
       expect(result?.form.juniorCommanderMemberId).toBeNull();
     }
+  });
 
+  test('token read throws on an expired token', async () => {
+    const { userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2110,
+      rotationNumber: 2,
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
     await t.run((ctx) =>
       ctx.db.patch('reviewForms', formId, { tokenExpiresAt: Date.now() - 1000 })
     );
+
     await expect(
       t.query(api.reviewForms.getReviewFormByToken, { accessToken: stored.buddyAccessToken })
+    ).rejects.toThrow('Access token has expired');
+    await expect(
+      t.query(api.reviewForms.getReviewFormByToken, { accessToken: stored.jcAccessToken })
     ).rejects.toThrow('Access token has expired');
   });
 
@@ -1834,7 +1863,7 @@ describe('review form contact links', () => {
     expect(Object.keys(result).sort()).toEqual(['refusal', 'rows']);
   });
 
-  test('listContactOptionsByToken refuses an unknown token and keeps any valid token read-only', async () => {
+  test('listContactOptionsByToken refuses an unknown token and returns role-scoped rows for another form token', async () => {
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
     const commander = await t.mutation(api.directory.contacts.createContact, {
       sessionId,
