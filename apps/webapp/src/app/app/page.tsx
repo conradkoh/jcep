@@ -71,7 +71,7 @@ export default function AppPage() {
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <NavCard
-                    href="/app/admin"
+                    href="/app/system-admin"
                     icon={<Settings className="h-6 w-6 text-primary" />}
                     title="System Admin"
                     description="System configuration and administration"

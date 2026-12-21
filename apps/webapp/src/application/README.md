@@ -28,6 +28,7 @@ Append to `roleDefinitions` in both packages. Custom roles are assignable via `u
 
 - Guide: `docs/features/rbac/define-new-role.md`
 - System admin link: `components/UserMenu.tsx` (`system_admin:access`)
-- System admin layout: `app/app/admin/layout.tsx` (`RequirePermission` + `system_admin:access`)
+- System admin layout: `app/app/system-admin/layout.tsx` (`RequirePermission` + `system_admin:access`)
+- Business admin layout: `app/app/admin/layout.tsx` (`RequirePermission` + `admin:access`)
 
 Do not use bare `admin` for permissions or roles — see `docs/features/rbac/define-new-role.md` (system admin vs business admin).
