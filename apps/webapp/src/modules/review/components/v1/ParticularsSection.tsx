@@ -40,10 +40,11 @@ import type { AgeGroupOption } from '@/modules/jcep/types';
 interface ParticularsSectionProps {
   form: ReviewForm;
   canEdit: boolean;
-  /** R6: signed-in, form edit authority, directory:manage, not submitted. */
+  /** Valid token on an unsubmitted form (token route), or session editor with directory:manage. */
   canEditContactLinks: boolean;
-  /** True on the signed-in route; false on the token route. */
-  showContactLinks: boolean;
+  /** Token route: search the public token options endpoint. Signed-in: null. */
+  accessToken?: string | null;
+  /** True only on the signed-in route with directory:manage: the member ID links to the record. */
   canManageDirectory: boolean;
   onUpdate: (updates: {
     rotationYear?: number;
@@ -69,7 +70,7 @@ export function ParticularsSection({
   form,
   canEdit,
   canEditContactLinks,
-  showContactLinks,
+  accessToken = null,
   canManageDirectory,
   onUpdate,
   onSaveContact,
@@ -254,7 +255,7 @@ export function ParticularsSection({
           name={form.buddyName}
           contactId={form.buddyContactId ?? null}
           memberId={form.buddyMemberId ?? null}
-          showLinkState={showContactLinks}
+          accessToken={accessToken}
           canEdit={canEditContactLinks}
           canLinkMemberId={canManageDirectory}
           onSave={onSaveContact}
@@ -268,7 +269,7 @@ export function ParticularsSection({
           name={form.juniorCommanderName}
           contactId={form.juniorCommanderContactId ?? null}
           memberId={form.juniorCommanderMemberId ?? null}
-          showLinkState={showContactLinks}
+          accessToken={accessToken}
           canEdit={canEditContactLinks}
           canLinkMemberId={canManageDirectory}
           onSave={onSaveContact}

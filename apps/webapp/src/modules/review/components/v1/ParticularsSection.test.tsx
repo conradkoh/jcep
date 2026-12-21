@@ -24,6 +24,10 @@ vi.mock('convex-helpers/react/sessions', () => ({
   useSessionAction: () => vi.fn(),
 }));
 
+vi.mock('convex/react', () => ({
+  useQuery: () => undefined,
+}));
+
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
@@ -81,7 +85,6 @@ function renderSection(overrides: Partial<Parameters<typeof ParticularsSection>[
       form={FORM}
       canEdit
       canEditContactLinks
-      showContactLinks
       canManageDirectory
       onUpdate={onUpdate}
       onSaveContact={onSaveContact}
@@ -173,24 +176,42 @@ describe('ParticularsSection', () => {
     expect(screen.getByRole('link', { name: 'M00042' })).toBeInTheDocument();
   });
 
-  it('hides member IDs and Not linked on the token route while keeping other edits', async () => {
+  it('shows plain member IDs and both name pencils on the token route while keeping other edits', async () => {
     const { container } = renderSection({
-      showContactLinks: false,
-      canEditContactLinks: false,
+      accessToken: 'token-1',
+      canEditContactLinks: true,
       canManageDirectory: false,
       canEdit: true,
     });
-    expect(screen.queryByText(/M\d{5}/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Not linked')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit Buddy' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit Junior Commander' })).not.toBeInTheDocument();
-    expect(container.querySelectorAll('.lucide-pencil')).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Edit Buddy' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Junior Commander' })).toBeInTheDocument();
+    expect(screen.getByText('M00042').tagName).toBe('SPAN');
+    expect(screen.queryByRole('link', { name: 'M00042' })).not.toBeInTheDocument();
+    expect(screen.getByText('Not linked')).toBeInTheDocument();
     expect(screen.getByText('Alex Tan', { exact: true })).toBeInTheDocument();
     expect(screen.getByText('Tan Ah Kow', { exact: true })).toBeInTheDocument();
+    expect(container.querySelectorAll('.lucide-pencil')).toHaveLength(5);
 
     await editRotationAndSave(container);
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
     expect(onUpdate.mock.calls[0][0]).toEqual({ rotationYear: 2025, rotationNumber: 1 });
+  });
+
+  it('hides the name pencils and keeps plain member IDs on a submitted token form', () => {
+    renderSection({
+      accessToken: 'token-1',
+      canEdit: false,
+      canEditContactLinks: false,
+      canManageDirectory: false,
+      isSubmitted: true,
+      form: { ...FORM, status: 'submitted' },
+    });
+    expect(screen.getByText('Submitted')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit Buddy' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit Junior Commander' })).not.toBeInTheDocument();
+    expect(screen.getByText('M00042').tagName).toBe('SPAN');
+    expect(screen.queryByRole('link', { name: 'M00042' })).not.toBeInTheDocument();
+    expect(screen.getByText('Not linked')).toBeInTheDocument();
   });
 
   it('shows the duplicate alert after a create and clears it when a field dialog opens', async () => {

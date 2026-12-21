@@ -27,9 +27,10 @@ export interface FormContactFieldProps {
   name: string;
   contactId: Id<'contacts'> | null;
   memberId: string | null;
-  /** Signed-in route: show the member ID or Not linked under the name. Token route: false. */
-  showLinkState: boolean;
+  /** Token route: search the public token options endpoint. Signed-in: null. */
+  accessToken?: string | null;
   canEdit: boolean;
+  /** True only on the signed-in route with directory:manage. Token route: false → plain member ID. */
   canLinkMemberId: boolean;
   onSave: (input: {
     role: ContactFieldRole;
@@ -40,17 +41,14 @@ export interface FormContactFieldProps {
 }
 
 function ContactLinkState({
-  showLinkState,
   contactId,
   memberId,
   canLinkMemberId,
 }: {
-  showLinkState: boolean;
   contactId: Id<'contacts'> | null;
   memberId: string | null;
   canLinkMemberId: boolean;
 }) {
-  if (!showLinkState) return null;
   return (
     <div className="mt-0.5">
       {contactId !== null && memberId !== null ? (
@@ -80,7 +78,7 @@ export function FormContactField({
   name,
   contactId,
   memberId,
-  showLinkState,
+  accessToken = null,
   canEdit,
   canLinkMemberId,
   onSave,
@@ -114,7 +112,6 @@ export function FormContactField({
         <p className="text-xs text-muted-foreground">{label}</p>
         <p className="break-words font-medium text-foreground">{name}</p>
         <ContactLinkState
-          showLinkState={showLinkState}
           contactId={contactId}
           memberId={memberId}
           canLinkMemberId={canLinkMemberId}
@@ -138,6 +135,7 @@ export function FormContactField({
         role={role}
         currentName={name}
         currentLinked={contactId !== null}
+        accessToken={accessToken}
         onLink={async (selectedContactId) => {
           await onSave({
             role,

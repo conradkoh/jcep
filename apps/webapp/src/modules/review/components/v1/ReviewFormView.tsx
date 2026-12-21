@@ -152,8 +152,8 @@ export function ReviewFormView({ formId, accessToken }: ReviewFormViewProps) {
           form={form}
           canEdit={canEditParticulars}
           canEditContactLinks={canEditContactLinks}
-          showContactLinks={!accessToken}
-          canManageDirectory={canManageDirectory}
+          accessToken={accessToken ?? null}
+          canManageDirectory={!accessToken && canManageDirectory}
           onUpdate={async (updates) => {
             await updateParticulars({ formId, ...updates });
           }}
