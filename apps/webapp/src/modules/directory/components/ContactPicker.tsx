@@ -4,7 +4,7 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { useContactPicker } from '../hooks/useContactPicker';
+import { useContactPicker, type ContactPickerSearch } from '../hooks/useContactPicker';
 import type { ContactPickerMode, ContactPickerRow } from '../types';
 import { ContactStageBadge, MaskedPhone, MemberId } from './DirectoryPrimitives';
 
@@ -28,6 +28,14 @@ export interface ContactPickerProps {
   onTermChange?: (term: string) => void;
   /** Typed-value create. Shown only for a settled term of 2+ characters with no exact match. */
   onCreateFromTerm?: (term: string) => void;
+  /** Caller-provided search results (token route). The built-in session search stays skipped. */
+  search?: ContactPickerSearch;
+  /**
+   * Explain a settled term with no exact match: replaces the built-in zero-row text and
+   * renders below partial rows. The token dialog states that only a signed-in editor can add
+   * a contact. When set, the exact-match line also shows.
+   */
+  noMatchMessage?: (term: string) => string;
 }
 
 /** The one contact picker. Consumers pass a mode; nothing else differs. */
@@ -45,17 +53,29 @@ export function ContactPicker({
   term,
   onTermChange,
   onCreateFromTerm,
+  search,
+  noMatchMessage,
 }: ContactPickerProps) {
   const [innerTerm, setInnerTerm] = useState('');
   const searchTerm = term ?? innerTerm;
   const setSearchTerm = onTermChange ?? setInnerTerm;
-  const { rows, isLoading, isTooShort, settledTerm, hasExactMatch } = useContactPicker(
+  const builtIn = useContactPicker(
     mode,
-    searchTerm,
+    search === undefined ? searchTerm : '',
     rotationId ?? null
   );
+  const { rows, isLoading, isTooShort, settledTerm, hasExactMatch } = search ?? builtIn;
   const canCreateFromTerm =
     onCreateFromTerm !== undefined && !isTooShort && !isLoading && !hasExactMatch;
+  const showExactMatchNote =
+    (onCreateFromTerm !== undefined || noMatchMessage !== undefined) &&
+    !isTooShort &&
+    !isLoading &&
+    hasExactMatch;
+  const noMatchText =
+    noMatchMessage !== undefined && !isTooShort && !isLoading && !hasExactMatch
+      ? noMatchMessage(settledTerm)
+      : null;
 
   if (value !== null) {
     return (
@@ -97,7 +117,7 @@ export function ContactPicker({
           autoFocus={autoFocus}
         />
       </div>
-      {onCreateFromTerm !== undefined && !isTooShort && !isLoading && hasExactMatch && (
+      {showExactMatchNote && (
         <p className="text-xs text-muted-foreground">
           A contact with this name already exists. Select one below.
         </p>
@@ -107,11 +127,15 @@ export function ContactPicker({
       ) : isLoading ? (
         <p className="text-xs text-muted-foreground">Searching…</p>
       ) : rows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {mode === 'commander'
-            ? `No commander contacts match “${searchTerm.trim()}”.`
-            : `No contacts match “${searchTerm.trim()}”.`}
-        </p>
+        noMatchText !== null ? (
+          <p className="text-xs text-muted-foreground">{noMatchText}</p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {mode === 'commander'
+              ? `No commander contacts match “${searchTerm.trim()}”.`
+              : `No contacts match “${searchTerm.trim()}”.`}
+          </p>
+        )
       ) : (
         <ul className="max-h-56 space-y-2 overflow-y-auto">
           {rows.map((row) => (
@@ -141,6 +165,9 @@ export function ContactPicker({
             </li>
           ))}
         </ul>
+      )}
+      {rows.length > 0 && noMatchText !== null && (
+        <p className="text-xs text-muted-foreground">{noMatchText}</p>
       )}
       {canCreateFromTerm && (
         <Button

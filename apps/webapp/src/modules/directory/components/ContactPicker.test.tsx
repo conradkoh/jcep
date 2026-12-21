@@ -4,6 +4,7 @@ import { getFunctionName } from 'convex/server';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ContactPickerSearch } from '../hooks/useContactPicker';
 import type { ContactPickerRow } from '../types';
 import { ContactPicker } from './ContactPicker';
 
@@ -260,5 +261,85 @@ describe('ContactPicker', () => {
     const detail = screen.getByText('M00042').closest('span.flex-wrap');
     expect(detail).not.toBeNull();
     expect(detail).toHaveClass('flex-wrap', 'items-center', 'gap-x-2', 'gap-y-1');
+  });
+});
+
+describe('ContactPicker injected search', () => {
+  function tokenSearch(overrides: Partial<ContactPickerSearch> = {}): ContactPickerSearch {
+    return {
+      rows: [],
+      isLoading: false,
+      isTooShort: false,
+      settledTerm: 'Jane',
+      hasExactMatch: false,
+      ...overrides,
+    };
+  }
+
+  it('uses the injected search rows without sending a listContacts query', () => {
+    render(
+      <ContactPicker
+        mode="commander"
+        value={null}
+        onChange={vi.fn()}
+        search={tokenSearch({ rows: [ROW] })}
+        noMatchMessage={(term) => `No contact matches “${term}”.`}
+      />
+    );
+    expect(screen.getByText('Jane Tan')).toBeInTheDocument();
+    expect(screen.getByText('M00042')).toBeInTheDocument();
+    expect(fake.queries).toHaveLength(0);
+  });
+
+  it('shows the no-match message for zero rows and no create button', () => {
+    const noMatchMessage = vi.fn((term: string) => `No contact matches “${term}”.`);
+    render(
+      <ContactPicker
+        mode="commander"
+        value={null}
+        onChange={vi.fn()}
+        search={tokenSearch({ settledTerm: 'Nobody' })}
+        noMatchMessage={noMatchMessage}
+      />
+    );
+    expect(screen.getByText('No contact matches “Nobody”.')).toBeInTheDocument();
+    expect(noMatchMessage).toHaveBeenCalledWith('Nobody');
+    expect(screen.queryByText('No commander contacts match “Nobody”.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the injected rows and the no-match message below the list', () => {
+    render(
+      <ContactPicker
+        mode="commander"
+        value={null}
+        onChange={vi.fn()}
+        search={tokenSearch({ rows: [ROW], settledTerm: 'Ja' })}
+        noMatchMessage={(term) => `No contact matches “${term}”.`}
+      />
+    );
+    const list = screen.getByRole('list');
+    const message = screen.getByText('No contact matches “Ja”.');
+    expect(list.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Jane Tan')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the exact-match line and no no-match message for an exact match', () => {
+    render(
+      <ContactPicker
+        mode="commander"
+        value={null}
+        onChange={vi.fn()}
+        search={tokenSearch({ rows: [ROW], settledTerm: 'Jane Tan', hasExactMatch: true })}
+        noMatchMessage={(term) => `No contact matches “${term}”.`}
+      />
+    );
+    expect(
+      screen.getByText('A contact with this name already exists. Select one below.')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Jane Tan')).toBeInTheDocument();
+    expect(screen.queryByText(/No contact matches/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
   });
 });
