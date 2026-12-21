@@ -1,10 +1,10 @@
 export {
-  AUTH_PROVIDER_MANAGE_PERMISSION,
   REVIEWS_MANAGE_PERMISSION,
   ROTATIONS_MANAGE_PERMISSION,
   APPLICATIONS_MANAGE_PERMISSION,
   DIRECTORY_MANAGE_PERMISSION,
   INVITES_MANAGE_PERMISSION,
+  SYSTEM_ADMIN_ACCESS_PERMISSION,
   type Permission,
 } from './permissions';
 export {
@@ -15,4 +15,4 @@ export {
   type WildcardGrant,
 } from './roles';
 export { getResolvedPermissionsForUser, hasPermission, type UserForPermissions } from './resolve';
-export { requireAuthenticatedPermission } from './requirePermission';
+export { requireAuthenticatedPermission, requireSystemAdminAccess } from './requirePermission';

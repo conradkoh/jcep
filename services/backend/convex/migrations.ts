@@ -16,6 +16,7 @@ import {
   SEED_GROUPS,
   type SeedGroup,
 } from './migrationData/auditedDataV1.js';
+import { upsertSessionActivity } from './sessionActivity.js';
 
 export const migrations = new Migrations<DataModel>(components.migrations);
 
@@ -88,6 +89,21 @@ export const stripManagerRoleNames = migrations.define({
     }
     const filtered = user.roleNames.filter((role) => role !== 'manager');
     return { roleNames: filtered.length > 0 ? filtered : ['user'] };
+  },
+});
+
+/**
+ * Migration: Backfill the `sessionActivity` projection from the legacy
+ * `sessions.lastActivityAt` mirror. Idempotent: delegates to the canonical
+ * `upsertSessionActivity` helper (create-if-absent / repair-if-newer
+ * max-wins). Returns no session patch.
+ */
+export const backfillSessionActivity = migrations.define({
+  table: 'sessions',
+  migrateOne: async (ctx, session) => {
+    if (session.lastActivityAt === undefined) return;
+
+    await upsertSessionActivity(ctx, session._id, session.lastActivityAt);
   },
 });
 
@@ -524,6 +540,7 @@ const RUN_ALL_STEPS: MigrationFunctionReference[] = [
   internal.migrations.setUserAccessLevelDefault,
   internal.migrations.backfillUserRoleNames,
   internal.migrations.stripManagerRoleNames,
+  internal.migrations.backfillSessionActivity,
   internal.migrations.backfillReviewFormRotationNumber,
   internal.migrations.verifyReviewFormRotationNumber,
   internal.migrations.clearMisassignedBuddyOnReviewForms,

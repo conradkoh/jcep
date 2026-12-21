@@ -8,6 +8,10 @@ import { Button } from '@/components/ui/button';
 import { UserMenu } from '@/components/UserMenu';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 
+// Brand label shown in the header. Keep as a single literal: scripts/branding.ts
+// rewrites `const APP_SHORT_NAME = '...';` during branding setup.
+const APP_SHORT_NAME = 'JCEP';
+
 /**
  * Main navigation header component with authentication state handling.
  * Shows login button for unauthenticated users and user menu for authenticated users.
@@ -28,12 +32,18 @@ export function Navigation() {
     <header className="z-50 w-full shrink-0 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <div className="flex h-16 items-center px-4 sm:px-6">
         <div className="mr-6 flex">
-          <Link
-            href={authStatus.isAuthenticated ? '/app' : '/'}
-            className="flex items-center whitespace-nowrap"
-          >
-            <span className="font-bold text-lg">JCEP</span>
-          </Link>
+          {authStatus.isLoading ? (
+            <span className="flex items-center whitespace-nowrap">
+              <span className="font-bold text-lg">{APP_SHORT_NAME}</span>
+            </span>
+          ) : (
+            <Link
+              href={authStatus.isAuthenticated ? '/app' : '/'}
+              className="flex items-center whitespace-nowrap"
+            >
+              <span className="font-bold text-lg">{APP_SHORT_NAME}</span>
+            </Link>
+          )}
         </div>
         <nav className="flex items-center justify-between w-full">
           <div className="flex gap-6 text-sm">{/* Navigation links removed */}</div>

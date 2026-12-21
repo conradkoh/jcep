@@ -3,15 +3,17 @@
 // Imports
 import { EyeOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { BUDDY_EVALUATION_QUESTIONS } from './formQuestions';
+import { SaveIndicator } from './SaveIndicator';
+import { useAutosave } from '../../hooks/useAutosave';
+import type { QuestionResponse, ReviewForm } from '../../types';
+import { validatePayload } from '../../utils/autosaveHelpers';
+
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { useAutosave } from '../../hooks/useAutosave';
-import type { QuestionResponse, ReviewForm } from '../../types';
-import { validatePayload } from '../../utils/autosaveHelpers';
-import { BUDDY_EVALUATION_QUESTIONS } from './formQuestions';
-import { SaveIndicator } from './SaveIndicator';
 
 // Public interfaces and types
 /**
@@ -46,11 +48,7 @@ export interface BuddyEvaluationSectionProps {
 /**
  * Field names available in the buddy evaluation section.
  */
-export type FieldName =
-  | 'tasksParticipated'
-  | 'strengths'
-  | 'areasForImprovement'
-  | 'wordsOfEncouragement';
+type FieldName = 'tasksParticipated' | 'strengths' | 'areasForImprovement' | 'wordsOfEncouragement';
 
 // Internal types
 type _SaveStatus = 'saved' | 'modified' | 'none';

@@ -54,7 +54,7 @@ export interface JCReflectionSectionProps {
 /**
  * Field names available in the JC reflection section (excluding nextRotationPreference which is handled separately).
  */
-export type FieldName =
+type FieldName =
   'activitiesParticipated' | 'learningsFromJCEP' | 'whatToDoDifferently' | 'goalsForNextRotation';
 
 // Internal types

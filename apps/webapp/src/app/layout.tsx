@@ -4,13 +4,19 @@ import { Geist, Geist_Mono } from 'next/font/google';
 import Script from 'next/script';
 
 import './globals.css';
+import { AppMain } from '@/app/AppMain';
 import { ConvexClientProvider } from '@/app/ConvexClientProvider';
 import { Navigation } from '@/components/Navigation';
 import { Toaster } from '@/components/ui/sonner';
 import { AppInfoProvider } from '@/modules/app/AppInfoProvider';
 import { AuthProvider } from '@/modules/auth/AuthProvider';
+import { AppUnavailable } from '@/modules/errors/AppUnavailable';
+import { ErrorBoundary } from '@/modules/errors/ErrorBoundary';
+import { NavigationFallback } from '@/modules/errors/NavigationFallback';
 import { PwaInstallProvider } from '@/modules/pwa-install';
 import { ThemeProvider, themeScript } from '@/modules/theme/ThemeProvider';
+import { uiScaleScript } from '@/modules/ui-scale/ui-scale-script';
+import { UiScaleProvider } from '@/modules/ui-scale/UiScaleProvider';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -25,7 +31,6 @@ const geistMono = Geist_Mono({
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
   themeColor: '#ffffff',
 };
 
@@ -46,7 +51,9 @@ export const metadata: Metadata = {
 
 /**
  * Root layout component that wraps the entire application with providers and global structure.
- * Sets up authentication, theming, navigation, and toast notifications for all pages.
+ * Sets up authentication, theming, and navigation for all pages.
+ * Contains two error boundaries: providers (whole-app screen) and navigation (minimal header),
+ * so a render failure is contained to its smallest region.
  */
 export default function RootLayout({
   children,
@@ -66,26 +73,33 @@ export default function RootLayout({
         <Script id="theme-init" strategy="beforeInteractive">
           {themeScript}
         </Script>
+        <Script id="ui-scale-init" strategy="beforeInteractive">
+          {uiScaleScript}
+        </Script>
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-        <ConvexClientProvider>
-          <ConvexQueryCacheProvider>
-            <AppInfoProvider>
-              <AuthProvider>
-                <ThemeProvider>
-                  <PwaInstallProvider>
-                    <div className="flex h-dvh flex-col overflow-hidden">
-                      <Navigation />
-                      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
-                        {children}
-                      </main>
-                    </div>
-                  </PwaInstallProvider>
-                </ThemeProvider>
-              </AuthProvider>
-            </AppInfoProvider>
-          </ConvexQueryCacheProvider>
-        </ConvexClientProvider>
+        <ErrorBoundary scope="app-providers" fallback={<AppUnavailable />}>
+          <ConvexClientProvider>
+            <ConvexQueryCacheProvider>
+              <AppInfoProvider>
+                <AuthProvider>
+                  <ThemeProvider>
+                    <UiScaleProvider>
+                      <PwaInstallProvider>
+                        <div className="flex h-dvh flex-col overflow-hidden">
+                          <ErrorBoundary scope="navigation" fallback={<NavigationFallback />}>
+                            <Navigation />
+                          </ErrorBoundary>
+                          <AppMain>{children}</AppMain>
+                        </div>
+                      </PwaInstallProvider>
+                    </UiScaleProvider>
+                  </ThemeProvider>
+                </AuthProvider>
+              </AppInfoProvider>
+            </ConvexQueryCacheProvider>
+          </ConvexClientProvider>
+        </ErrorBoundary>
         <Toaster />
         {/* React Grab for development */}
         {process.env.NODE_ENV === 'development' && (

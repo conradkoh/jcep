@@ -43,7 +43,7 @@ export class AdminGoogleAuthPage extends BasePage {
     return this.page.getByRole('button', { name: /Show password|Hide password/i });
   }
 
-  override async navigate(path = '/app/admin/google-auth'): Promise<void> {
+  override async navigate(path = '/app/system-admin/google-auth'): Promise<void> {
     await this.page.goto(path);
     await expect(this.heading).toBeVisible();
     await expect(this.loadedSignal).toBeVisible();
@@ -83,9 +83,13 @@ export class AdminGoogleAuthPage extends BasePage {
     // Show/hide secret is UI-only — safe to click
     await this.showSecretButton.click();
 
-    // Mutation buttons: assert present, do not click
+    // Mutation buttons: assert present when applicable, do not click
     await expect(this.saveButton).toBeVisible();
-    await expect(this.resetButton).toBeVisible();
+    // Reset only renders when existing Google auth config is loaded from Convex.
+    // Fresh CI deploys have no config, so the button is correctly absent.
+    if ((await this.resetButton.count()) > 0) {
+      await expect(this.resetButton).toBeVisible();
+    }
 
     // Copy buttons (origins + redirect URI) — enabled only, no click
     const copyButtons = this.page.getByRole('button', { name: 'Copy' });

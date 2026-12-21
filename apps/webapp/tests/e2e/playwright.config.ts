@@ -1,40 +1,19 @@
-import fs from 'node:fs';
-import path from 'node:path';
-
 import { defineConfig, devices } from '@playwright/test';
 
-/**
- * Reads the PORT value from the webapp's .env.local file.
- * Falls back to 3000 if the file doesn't exist or PORT is not set.
- */
-function getPort(): string {
-  const envPath = path.resolve(__dirname, '../../.env.local');
-  try {
-    const content = fs.readFileSync(envPath, 'utf-8');
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('#') || trimmed === '') continue;
-      const eqIndex = trimmed.indexOf('=');
-      if (eqIndex === -1) continue;
-      const key = trimmed.slice(0, eqIndex).trim();
-      const value = trimmed.slice(eqIndex + 1).trim();
-      if (key === 'PORT') return value;
-    }
-  } catch {
-    // .env.local not found — use default
-  }
-  return '3000';
-}
+import { getWebappBaseUrl, getWebappPort } from './support/env';
 
-const port = getPort();
-const baseURL = `http://localhost:${port}`;
+const port = getWebappPort();
+const baseURL = getWebappBaseUrl();
+
+// eslint-disable-next-line no-console -- intentional: logs the resolved port and baseURL once at config load to aid debugging of e2e target mismatches
+console.log(`[e2e] Using port ${port} (baseURL: ${baseURL})`);
 
 /**
  * Playwright configuration for e2e tests.
  * See https://playwright.dev/docs/test-configuration.
  */
 export default defineConfig({
-  testDir: '.',
+  testDir: './specs',
   /* Purge e2e residue before the first test and after the last one. */
   globalSetup: './global-setup.ts',
   globalTeardown: './global-teardown.ts',
@@ -63,11 +42,17 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
     },
+    {
+      name: 'webkit-markdown',
+      testMatch: /specs\/upstream\/markdown-editor\.spec\.ts/,
+      use: { ...devices['Desktop Safari'] },
+    },
   ],
 
   /* Run your local dev server before starting the tests */
   webServer: {
-    command: 'pnpm dev',
+    // CI starts the self-hosted Convex backend separately, so only start Next.js here.
+    command: process.env.CI ? 'pnpm --filter @workspace/webapp dev' : 'pnpm dev',
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     cwd: '../../..', // repo root — turbo starts webapp + Convex

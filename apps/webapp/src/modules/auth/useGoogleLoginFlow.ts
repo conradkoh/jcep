@@ -1,56 +1,93 @@
 'use client';
 
 import { api } from '@workspace/backend/convex/_generated/api';
+import { useQuery } from 'convex/react';
 import { useSessionMutation } from 'convex-helpers/react/sessions';
-import { useRouter } from 'next/navigation';
 import { useCallback, useState } from 'react';
-import { toast } from 'sonner';
+
+import { buildGoogleOAuthUrl, createOAuthState, redirectToGoogleOAuth } from './google-oauth';
 
 import { useGoogleAuthAvailable } from '@/modules/app/useAppInfo';
 
 /**
- * Hook for managing the new Google login flow with backend-driven OAuth.
- * Creates a login request and redirects to the login page.
+ * Readiness of the Google login option.
+ *
+ * - `initializing`: app info and/or the OAuth config query have not resolved yet.
+ *   Clicks must be silent no-ops (the button is disabled).
+ * - `ready`: both resolved and Google is configured with a client ID.
+ * - `unavailable`: Google is genuinely not configured (app info says disabled,
+ *   or the config row is missing/disabled or has no client ID).
  */
-export function useGoogleLoginFlow() {
+export type GoogleLoginStatus = 'initializing' | 'ready' | 'unavailable';
+
+type GoogleOAuthConfig = { enabled: boolean; clientId: string | null };
+
+/**
+ * Derives the Google login readiness from the two independent sources.
+ *
+ * Constraints:
+ * - App info reporting `false` wins immediately: waiting on the config query
+ *   cannot make Google available, so the state is `unavailable`, not `initializing`.
+ * - Either source being unresolved otherwise keeps the state `initializing`.
+ * - Only an enabled config with a client ID is `ready`.
+ *
+ * Covered end-to-end through `useGoogleLoginFlow` by GoogleLoginButton.test.tsx.
+ */
+// fallow-ignore-next-line complexity
+function deriveGoogleLoginStatus(
+  googleAuthAvailable: boolean | null,
+  googleConfig: GoogleOAuthConfig | undefined
+): GoogleLoginStatus {
+  if (googleAuthAvailable === false) return 'unavailable';
+  if (googleAuthAvailable === null || googleConfig === undefined) return 'initializing';
+  return googleConfig.enabled && googleConfig.clientId ? 'ready' : 'unavailable';
+}
+
+export function useGoogleLoginFlow(returnTo?: string | null) {
   const [isLoading, setIsLoading] = useState(false);
-  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
   const googleAuthAvailable = useGoogleAuthAvailable();
+  const googleConfig = useQuery(api.auth.google.getConfig);
   const createLoginRequest = useSessionMutation(api.auth.google.createLoginRequest);
 
-  /**
-   * Initiates the Google login flow by creating a login request and redirecting.
-   */
+  const status = deriveGoogleLoginStatus(googleAuthAvailable, googleConfig);
+
+  // fallow-ignore-next-line complexity
   const startGoogleLogin = useCallback(async () => {
-    // Check if Google auth is enabled
-    if (!googleAuthAvailable) {
-      toast.error('Google authentication is currently disabled or not configured');
+    // While initializing the button is disabled; a click here must stay silent
+    // so the user never sees a misleading "not configured" error.
+    if (status === 'initializing') return;
+
+    setError(null);
+    if (status === 'unavailable' || !googleConfig?.clientId) {
+      setError('Google authentication is currently disabled or not configured');
       return;
     }
 
     setIsLoading(true);
     try {
-      // Generate redirect URI from current window location
-      if (typeof window === 'undefined') {
-        throw new Error('Window is not available');
-      }
-
       const redirectUri = `${window.location.origin}/api/auth/google/callback`;
-
-      // Create a login request in the backend
       const result = await createLoginRequest({ redirectUri });
 
-      // Redirect to the login page with the loginRequestId
-      router.push(`/login/${result.loginId}`);
-    } catch (_error) {
-      toast.error('Failed to start Google login. Please try again.');
+      const returnPath = returnTo || '/app';
+      const state = createOAuthState('login', result.loginId, returnPath);
+      const authUrl = buildGoogleOAuthUrl({
+        clientId: googleConfig.clientId,
+        redirectUri,
+        state,
+      });
+
+      redirectToGoogleOAuth(authUrl);
+    } catch {
+      setError('Failed to start Google login. Please try again.');
       setIsLoading(false);
     }
-  }, [googleAuthAvailable, createLoginRequest, router]);
+  }, [status, googleConfig, createLoginRequest, returnTo]);
 
   return {
     startGoogleLogin,
     isLoading,
-    isAvailable: !!googleAuthAvailable,
+    status,
+    error,
   };
 }

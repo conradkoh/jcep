@@ -9,6 +9,10 @@ Application-specific (non-framework) documentation.
 - Backend: `services/backend/application/README.md`
 - Frontend: `apps/webapp/src/application/README.md`
 
+## Appearance
+
+- **Display Size (UI scale):** [Per-device display size preference](design/display-size.md)
+
 ## Review forms
 
 - **Decision:** [Review form access links need no login](./review-form-link-access.md) — bearer-link model and accepted risks
