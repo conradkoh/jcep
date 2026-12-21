@@ -3,8 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { getFunctionName } from 'convex/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContactListRow } from '../types';
+import type { ContactFilters, ContactListRow } from '../types';
 import { DirectoryListPage } from './DirectoryListPage';
+
+/** Base UI Select opens through timers, so the dialog tests get a narrow CI margin. */
+const FILTER_DIALOG_TIMEOUT_MS = 15_000;
+const FIND_TIMEOUT = { timeout: 5_000 };
 
 const fake = vi.hoisted(() => ({
   page: undefined as
@@ -65,6 +69,23 @@ function row(index: number): ContactListRow {
 
 function page(items: ContactListRow[], nextCursor: string | null = null, truncated = false) {
   return { items, nextCursor, truncated };
+}
+
+function sentFilters(): ContactFilters[] {
+  return fake.queries.map((args) => (args as { filters: ContactFilters }).filters);
+}
+
+/** Opens the Filters dialog, selects one option, and applies the draft filters. */
+async function applyDialogFilter(
+  user: ReturnType<typeof userEvent.setup>,
+  control: string,
+  option: string
+): Promise<void> {
+  await user.click(screen.getByText('More filters').closest('button') as HTMLElement);
+  const dialog = await screen.findByRole('dialog', {}, FIND_TIMEOUT);
+  await user.click(within(dialog).getByRole('combobox', { name: control }));
+  await user.click(await screen.findByRole('option', { name: option }, FIND_TIMEOUT));
+  await user.click(within(dialog).getByRole('button', { name: 'Apply' }));
 }
 
 beforeEach(() => {
@@ -170,30 +191,47 @@ describe('DirectoryListPage', () => {
     expect(container).toBeTruthy();
   });
 
-  it('sends the stage, review status, and account filters', async () => {
-    fake.page = page([row(12)]);
-    render(<DirectoryListPage />);
-    const moreFilters = screen.getByText('More filters').closest('button');
-    expect(moreFilters).not.toBeNull();
-    await userEvent.click(moreFilters as HTMLElement);
-    const dialog = await screen.findByRole('dialog');
-    const selects = within(dialog).getAllByRole('combobox');
-    await userEvent.click(selects[0]);
-    await userEvent.click(await screen.findByRole('option', { name: 'Applicant' }));
-    await userEvent.click(selects[5]);
-    await userEvent.click(await screen.findByRole('option', { name: 'Submitted' }));
-    await userEvent.click(selects[6]);
-    await userEvent.click(await screen.findByRole('option', { name: 'Linked' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
-    await waitFor(() => {
-      const filters = fake.queries.map(
-        (args) => (args as { filters: Record<string, unknown> }).filters
-      );
-      expect(filters.some((item) => item.stage === 'applicant')).toBe(true);
-      expect(filters.some((item) => item.reviewStatus === 'submitted')).toBe(true);
-      expect(filters.some((item) => item.hasAccount === true)).toBe(true);
-    });
-  });
+  it(
+    'sends the stage filter chosen in the Filters dialog',
+    async () => {
+      const user = userEvent.setup({ delay: null });
+      fake.page = page([]);
+      render(<DirectoryListPage />);
+      await applyDialogFilter(user, 'Stage', 'Applicant');
+      await waitFor(() => {
+        expect(sentFilters().some((filters) => filters.stage === 'applicant')).toBe(true);
+      });
+    },
+    FILTER_DIALOG_TIMEOUT_MS
+  );
+
+  it(
+    'sends the review status filter chosen in the Filters dialog',
+    async () => {
+      const user = userEvent.setup({ delay: null });
+      fake.page = page([]);
+      render(<DirectoryListPage />);
+      await applyDialogFilter(user, 'Review status', 'Submitted');
+      await waitFor(() => {
+        expect(sentFilters().some((filters) => filters.reviewStatus === 'submitted')).toBe(true);
+      });
+    },
+    FILTER_DIALOG_TIMEOUT_MS
+  );
+
+  it(
+    'sends the account link filter chosen in the Filters dialog',
+    async () => {
+      const user = userEvent.setup({ delay: null });
+      fake.page = page([]);
+      render(<DirectoryListPage />);
+      await applyDialogFilter(user, 'Account link', 'Linked');
+      await waitFor(() => {
+        expect(sentFilters().some((filters) => filters.hasAccount === true)).toBe(true);
+      });
+    },
+    FILTER_DIALOG_TIMEOUT_MS
+  );
 
   it('renders one advanced filter entry point inside the toolbar card', () => {
     fake.page = page([row(12)]);
@@ -211,31 +249,35 @@ describe('DirectoryListPage', () => {
     expect(container.querySelector('.hidden.lg\\:block')).toBeNull();
   });
 
-  it('shows the chips row with Clear all and resets every filter', async () => {
-    fake.page = page([row(12)]);
-    render(<DirectoryListPage />);
-    const input = screen.getByPlaceholderText('Search name, member ID, phone or email');
-    fireEvent.change(input, { target: { value: 'Jane' } });
+  it(
+    'shows the chips row with Clear all and resets every filter',
+    async () => {
+      const user = userEvent.setup({ delay: null });
+      fake.page = page([row(12)]);
+      render(<DirectoryListPage />);
+      const input = screen.getByPlaceholderText('Search name, member ID, phone or email');
+      fireEvent.change(input, { target: { value: 'Jane' } });
 
-    await userEvent.click(screen.getByText('More filters').closest('button') as HTMLElement);
-    const dialog = await screen.findByRole('dialog');
-    const selects = within(dialog).getAllByRole('combobox');
-    await userEvent.click(selects[2]);
-    await userEvent.click(await screen.findByRole('option', { name: 'Candidate' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
-    const chip = await screen.findByText('Role: Candidate');
+      await user.click(screen.getByText('More filters').closest('button') as HTMLElement);
+      const dialog = await screen.findByRole('dialog', {}, FIND_TIMEOUT);
+      await user.click(within(dialog).getByRole('combobox', { name: 'Role' }));
+      await user.click(await screen.findByRole('option', { name: 'Candidate' }, FIND_TIMEOUT));
+      await user.click(within(dialog).getByRole('button', { name: 'Apply' }));
+      const chip = await screen.findByText('Role: Candidate', {}, FIND_TIMEOUT);
 
-    await userEvent.click(document.getElementById('batch-filter') as HTMLElement);
-    await userEvent.click(await screen.findByRole('checkbox', { name: '2028' }));
-    await userEvent.keyboard('{Escape}');
-    expect(document.getElementById('batch-filter')).toHaveTextContent('2028');
+      await user.click(document.getElementById('batch-filter') as HTMLElement);
+      await user.click(await screen.findByRole('checkbox', { name: '2028' }, FIND_TIMEOUT));
+      await user.keyboard('{Escape}');
+      expect(document.getElementById('batch-filter')).toHaveTextContent('2028');
 
-    const chipsRow = chip.closest('div') as HTMLElement;
-    await userEvent.click(within(chipsRow).getByRole('button', { name: 'Clear all' }));
-    expect(screen.queryByText('Role: Candidate')).toBeNull();
-    expect(document.getElementById('batch-filter')).toHaveTextContent('All');
-    expect(input).toHaveValue('');
-  });
+      const chipsRow = chip.closest('div') as HTMLElement;
+      await user.click(within(chipsRow).getByRole('button', { name: 'Clear all' }));
+      expect(screen.queryByText('Role: Candidate')).toBeNull();
+      expect(document.getElementById('batch-filter')).toHaveTextContent('All');
+      expect(input).toHaveValue('');
+    },
+    FILTER_DIALOG_TIMEOUT_MS
+  );
 
   it('confirms an archive before calling the mutation', async () => {
     fake.page = page([row(12)]);
