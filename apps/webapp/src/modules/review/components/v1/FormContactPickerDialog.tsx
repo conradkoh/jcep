@@ -4,8 +4,14 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useTokenContactPicker } from '../../hooks/useTokenContactPicker';
 import type { ContactFieldCreate, ContactFieldRole, ContactFieldSaveResult } from '../../types';
-import { contactSaveErrorMessage, type ContactRefusal } from '../../utils/contactSaveError';
+import {
+  ACCESS_LINK_INVALID_MESSAGE,
+  FORM_SUBMITTED_MESSAGE,
+  contactSaveErrorMessage,
+  type ContactRefusal,
+} from '../../utils/contactSaveError';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -32,9 +38,16 @@ export interface FormContactPickerDialogProps {
   role: ContactFieldRole;
   currentName: string;
   currentLinked: boolean;
+  /** Token route: search the public token options endpoint and offer no create action. */
+  accessToken?: string | null;
   onLink: (contactId: Id<'contacts'>) => Promise<void>;
   onCreateAndLink: (draft: ContactFieldCreate) => Promise<ContactFieldSaveResult>;
   onCreated: (result: ContactFieldSaveResult) => void;
+}
+
+/** The token no-match copy (PRD R8). The holder cannot save typed text and cannot create. */
+function tokenNoMatchMessage(term: string): string {
+  return `No contact matches “${term}”. Only a signed-in editor can add a new contact. Check the spelling or ask an administrator to add the contact.`;
 }
 
 function buildCreateDraft(values: ContactFormValues): ContactFieldCreate {
@@ -56,6 +69,7 @@ export function FormContactPickerDialog({
   role,
   currentName,
   currentLinked,
+  accessToken = null,
   onLink,
   onCreateAndLink,
   onCreated,
@@ -68,9 +82,19 @@ export function FormContactPickerDialog({
   const [refusal, setRefusal] = useState<ContactRefusal | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  const tokenMode = Boolean(accessToken);
   const roleLabel = role === 'buddy' ? 'Buddy' : 'Junior Commander';
   const mode = role === 'buddy' ? 'commander' : 'directory';
-  const isCreate = view === 'create';
+  const isCreate = !tokenMode && view === 'create';
+
+  const tokenSearch = useTokenContactPicker(tokenMode ? (accessToken ?? null) : null, role, term);
+  const tokenRefusal: ContactRefusal | null =
+    tokenMode && tokenSearch.refusal === 'invalid_token'
+      ? { kind: 'reload', message: ACCESS_LINK_INVALID_MESSAGE }
+      : tokenMode && tokenSearch.refusal === 'form_submitted'
+        ? { kind: 'reload', message: FORM_SUBMITTED_MESSAGE }
+        : null;
+  const activeRefusal = tokenRefusal ?? refusal;
 
   useEffect(() => {
     if (open) return;
@@ -130,9 +154,13 @@ export function FormContactPickerDialog({
     ? role === 'buddy'
       ? 'This contact gets the Commander role. It links to the Buddy field in the same save.'
       : 'This contact links to the Junior Commander field in the same save.'
-    : role === 'buddy'
-      ? 'Search active commander contacts, or create one from the name you type.'
-      : 'Search active contacts, or create one from the name you type.';
+    : tokenMode
+      ? role === 'buddy'
+        ? 'Search active commander contacts.'
+        : 'Search active contacts.'
+      : role === 'buddy'
+        ? 'Search active commander contacts, or create one from the name you type.'
+        : 'Search active contacts, or create one from the name you type.';
 
   return (
     <Dialog
@@ -142,15 +170,15 @@ export function FormContactPickerDialog({
       }}
     >
       <FixedSizeDialog
-        showCloseButton={refusal?.kind !== 'reload'}
+        showCloseButton={activeRefusal?.kind !== 'reload'}
         className="sm:h-[min(85vh,36rem)] sm:max-h-[36rem] sm:w-[32rem] sm:max-w-[32rem]"
       >
         <FixedSizeDialogTitle>{title}</FixedSizeDialogTitle>
         <FixedSizeDialogDescription>{description}</FixedSizeDialogDescription>
         <FixedSizeDialogContent className="space-y-4">
-          {refusal !== null && (
+          {activeRefusal !== null && (
             <Alert variant="destructive">
-              <AlertDescription>{refusal.message}</AlertDescription>
+              <AlertDescription>{activeRefusal.message}</AlertDescription>
             </Alert>
           )}
           {!isCreate && (
@@ -158,21 +186,30 @@ export function FormContactPickerDialog({
               <p className="truncate text-xs text-muted-foreground">
                 {currentLinked ? `Current: ${currentName}` : `Current: ${currentName} · Not linked`}
               </p>
-              <ContactPicker
-                mode={mode}
-                value={selected}
-                onChange={setSelected}
-                term={term}
-                onTermChange={setTerm}
-                onCreateFromTerm={(value) => {
-                  setCreateValues({ ...EMPTY_CONTACT_FORM, displayName: value });
-                  setFieldErrors({});
-                  setRefusal(null);
-                  setView('create');
-                }}
-                placeholder="Search by name, member ID, phone or email"
-                autoFocus
-              />
+              {tokenRefusal === null && (
+                <ContactPicker
+                  mode={mode}
+                  value={selected}
+                  onChange={setSelected}
+                  term={term}
+                  onTermChange={setTerm}
+                  {...(tokenMode
+                    ? {
+                        search: tokenSearch,
+                        noMatchMessage: tokenNoMatchMessage,
+                      }
+                    : {
+                        onCreateFromTerm: (value: string) => {
+                          setCreateValues({ ...EMPTY_CONTACT_FORM, displayName: value });
+                          setFieldErrors({});
+                          setRefusal(null);
+                          setView('create');
+                        },
+                      })}
+                  placeholder="Search by name, member ID, phone or email"
+                  autoFocus
+                />
+              )}
             </>
           )}
           {isCreate && (
@@ -187,7 +224,7 @@ export function FormContactPickerDialog({
           )}
         </FixedSizeDialogContent>
         <FixedSizeDialogActions>
-          {refusal?.kind === 'reload' ? (
+          {activeRefusal?.kind === 'reload' ? (
             <Button onClick={() => onOpenChange(false)}>Close</Button>
           ) : isCreate ? (
             <>

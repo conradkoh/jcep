@@ -13,6 +13,8 @@ const fake = vi.hoisted(() => ({
   loading: false,
   mutate: vi.fn(),
   toast: vi.fn(),
+  tokenResult: undefined as unknown,
+  tokenQueries: [] as { name: string; args: unknown }[],
 }));
 
 vi.mock('convex-helpers/react/sessions', () => ({
@@ -27,6 +29,14 @@ vi.mock('convex-helpers/react/sessions', () => ({
   useSessionMutation: () => fake.mutate,
   useSessionPaginatedQuery: () => undefined,
   useSessionAction: () => vi.fn(),
+}));
+
+vi.mock('convex/react', () => ({
+  useQuery: (fn: Parameters<typeof getFunctionName>[0], args: unknown) => {
+    if (args === 'skip') return undefined;
+    fake.tokenQueries.push({ name: getFunctionName(fn), args });
+    return fake.tokenResult;
+  },
 }));
 
 vi.mock('sonner', () => ({
@@ -58,7 +68,7 @@ const onCreated = vi.fn();
 
 function renderDialog(
   role: 'buddy' | 'juniorCommander' = 'buddy',
-  options: { currentLinked?: boolean; currentName?: string } = {}
+  options: { currentLinked?: boolean; currentName?: string; accessToken?: string } = {}
 ) {
   return render(
     <FormContactPickerDialog
@@ -67,6 +77,7 @@ function renderDialog(
       role={role}
       currentName={options.currentName ?? 'Alex Tan'}
       currentLinked={options.currentLinked ?? false}
+      accessToken={options.accessToken}
       onLink={onLink}
       onCreateAndLink={onCreateAndLink}
       onCreated={onCreated}
@@ -96,6 +107,8 @@ beforeEach(() => {
   fake.loading = false;
   fake.mutate.mockReset();
   fake.toast.mockReset();
+  fake.tokenResult = undefined;
+  fake.tokenQueries = [];
   onOpenChange.mockReset();
   onLink.mockReset();
   onCreateAndLink.mockReset();
@@ -487,5 +500,250 @@ describe('FormContactPickerDialog', () => {
 
     pending.resolve();
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+});
+
+describe('FormContactPickerDialog token route', () => {
+  const TOKEN = 'buddy-token';
+  const NO_MATCH = (term: string) =>
+    `No contact matches “${term}”. Only a signed-in editor can add a new contact. Check the spelling or ask an administrator to add the contact.`;
+
+  async function typeTokenTerm(value: string) {
+    await userEvent.type(
+      screen.getByPlaceholderText('Search by name, member ID, phone or email'),
+      value
+    );
+  }
+
+  it('shows the token title and description for Buddy and Junior Commander', () => {
+    const { unmount } = renderDialog('buddy', {
+      accessToken: TOKEN,
+      currentLinked: true,
+      currentName: 'Alex Tan',
+    });
+    expect(document.querySelector('[data-slot="fixed-size-dialog-title"]')).toHaveTextContent(
+      'Edit Buddy'
+    );
+    expect(document.querySelector('[data-slot="fixed-size-dialog-description"]')).toHaveTextContent(
+      'Search active commander contacts.'
+    );
+    expect(screen.getByText('Current: Alex Tan')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+    unmount();
+
+    renderDialog('juniorCommander', { accessToken: TOKEN });
+    expect(document.querySelector('[data-slot="fixed-size-dialog-title"]')).toHaveTextContent(
+      'Edit Junior Commander'
+    );
+    expect(document.querySelector('[data-slot="fixed-size-dialog-description"]')).toHaveTextContent(
+      'Search active contacts.'
+    );
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('asks for two characters before querying the token endpoint', async () => {
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('A');
+    expect(screen.getByText('Type at least 2 characters.')).toBeInTheDocument();
+    expect(fake.tokenQueries).toHaveLength(0);
+    expect(fake.queries).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('shows Searching… while the token query is pending', async () => {
+    fake.tokenResult = undefined;
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('Al');
+    expect(await screen.findByText('Searching…')).toBeInTheDocument();
+    expect(fake.tokenQueries[0]).toEqual({
+      name: 'reviewForms:listContactOptionsByToken',
+      args: { accessToken: TOKEN, role: 'buddy', search: 'Al' },
+    });
+    expect(fake.queries).toHaveLength(0);
+  });
+
+  it('shows the no-match message and no create action for zero rows', async () => {
+    fake.tokenResult = { rows: [], refusal: null };
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('Nobody');
+    expect(await screen.findByText(NO_MATCH('Nobody'))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(fake.queries).toHaveLength(0);
+  });
+
+  it('shows partial rows and the no-match message below them with no create action', async () => {
+    fake.tokenResult = { rows: [PARTIAL], refusal: null };
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('Alex');
+    expect(await screen.findByText('Alexa Tan')).toBeInTheDocument();
+    expect(screen.getByText(NO_MATCH('Alex'))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the exact-match line and no no-match message for an exact match', async () => {
+    fake.tokenResult = {
+      rows: [ROW, { ...ROW, contactId: 'c3' as ContactPickerRow['contactId'] }],
+      refusal: null,
+    };
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('  alex   TAN ');
+    expect(
+      await screen.findByText('A contact with this name already exists. Select one below.')
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Alex Tan/ })).toHaveLength(2);
+    expect(screen.queryByText(NO_MATCH('alex   TAN'))).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+  });
+
+  it('selects a token row and saves the link once', async () => {
+    fake.tokenResult = { rows: [ROW], refusal: null };
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('Alex');
+    await userEvent.click(await screen.findByRole('button', { name: /Alex Tan/ }));
+
+    expect(onLink).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Clear selection' })).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeEnabled();
+
+    await userEvent.click(save);
+    expect(onLink).toHaveBeenCalledTimes(1);
+    expect(onLink).toHaveBeenCalledWith('c1');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(fake.toast).toHaveBeenCalledWith('Buddy linked to M00042');
+    expect(onCreateAndLink).not.toHaveBeenCalled();
+  });
+
+  it('closes with no write on Cancel', async () => {
+    renderDialog('buddy', { accessToken: TOKEN });
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    expect(onLink).not.toHaveBeenCalled();
+    expect(onCreateAndLink).not.toHaveBeenCalled();
+  });
+
+  it('disables Cancel and ignores Escape while saving', async () => {
+    fake.tokenResult = { rows: [ROW], refusal: null };
+    const pending = deferred<void>();
+    onLink.mockReturnValueOnce(pending.promise);
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('Alex');
+    await userEvent.click(await screen.findByRole('button', { name: /Alex Tan/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    pending.resolve();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it.each([
+    [
+      'CONFLICT',
+      'Form link changed',
+      'The contact link changed since you opened this field. Close the dialog and open the field again.',
+      'reload',
+    ],
+    [
+      'CONFLICT',
+      'Form was submitted',
+      'This form was submitted. The name cannot change.',
+      'reload',
+    ],
+    [
+      'UNAUTHORIZED',
+      'Access link is invalid or has expired',
+      'This access link is invalid or has expired. Please contact your administrator for a new link.',
+      'reload',
+    ],
+    [
+      'INVALID_INPUT',
+      'Contact is archived',
+      'This contact is archived. Choose another contact.',
+      'retry',
+    ],
+    [
+      'INVALID_INPUT',
+      'Contact was merged',
+      'This contact was merged. Choose another contact.',
+      'retry',
+    ],
+    [
+      'INVALID_INPUT',
+      'Buddy must be a commander contact',
+      'This contact is not a commander. Choose a commander contact.',
+      'retry',
+    ],
+    ['INTERNAL', 'boom', 'The link was not saved. Try again.', 'retry'],
+  ])('maps the token save refusal %s/%s to %s', async (code, message, expected, kind) => {
+    onLink.mockRejectedValueOnce({ data: { code, message } });
+    fake.tokenResult = { rows: [ROW], refusal: null };
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('Alex');
+    await userEvent.click(await screen.findByRole('button', { name: /Alex Tan/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(expected);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    if (kind === 'reload') {
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+      expect(document.querySelector('[data-slot="fixed-size-dialog-close"]')).toBeNull();
+    } else {
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+      expect(document.querySelector('[data-slot="fixed-size-dialog-close"]')).not.toBeNull();
+    }
+  });
+
+  it.each([
+    [
+      'invalid_token',
+      'This access link is invalid or has expired. Please contact your administrator for a new link.',
+    ],
+    ['form_submitted', 'This form was submitted. The name cannot change.'],
+  ])(
+    'shows the search refusal %s Alert, hides the picker, and shows Close',
+    async (refusal, expected) => {
+      fake.tokenResult = { rows: [], refusal };
+      renderDialog('buddy', { accessToken: TOKEN });
+      await typeTokenTerm('Al');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(expected);
+      expect(
+        screen.queryByPlaceholderText('Search by name, member ID, phone or email')
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+      expect(document.querySelector('[data-slot="fixed-size-dialog-close"]')).toBeNull();
+    }
+  );
+
+  it('never renders a create action or ContactForm on the token route', async () => {
+    fake.tokenResult = { rows: [], refusal: null };
+    renderDialog('buddy', { accessToken: TOKEN });
+    await typeTokenTerm('Nobody');
+
+    expect(await screen.findByText(NO_MATCH('Nobody'))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Create/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to search' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Display name')).not.toBeInTheDocument();
+    expect(onCreateAndLink).not.toHaveBeenCalled();
+  });
+
+  it('queries the Junior Commander scope for the token route', async () => {
+    fake.tokenResult = { rows: [ROW], refusal: null };
+    renderDialog('juniorCommander', { accessToken: TOKEN });
+    await typeTokenTerm('Al');
+
+    expect(await screen.findByText('Alex Tan')).toBeInTheDocument();
+    expect(fake.tokenQueries[0]).toEqual({
+      name: 'reviewForms:listContactOptionsByToken',
+      args: { accessToken: TOKEN, role: 'juniorCommander', search: 'Al' },
+    });
+    expect(fake.queries).toHaveLength(0);
   });
 });
