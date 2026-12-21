@@ -42,9 +42,9 @@ for (const viewport of [
   { width: 390, height: 844 },
 ]) {
   test(
-    `edits Buddy and Junior Commander contacts, warns on duplicates, refuses a conflict, and keeps token names read-only at ${viewport.width}x${viewport.height}`,
+    `edits Buddy and Junior Commander contacts, warns on duplicates, refuses a conflict, and lets a token holder select contacts at ${viewport.width}x${viewport.height}`,
     { tag: [TAG_DOWNSTREAM, TAG_ADMIN] },
-    async ({ systemAdminPage: page }) => {
+    async ({ systemAdminPage: page, browser }) => {
       test.setTimeout(120_000);
       await page.setViewportSize(viewport);
       const client = referenceClient();
@@ -280,14 +280,17 @@ for (const viewport of [
         expect(afterConflict?.buddyContactId).toBe(conflictBuddy.contactId);
         expect(afterConflict?.buddyName).toBe(conflictBuddy.displayName);
 
-        // Token route: read-only names, no directory data, rotation still saves.
+        // Token route: a valid token holder selects contacts, sees plain member IDs, and rotation saves.
         const buddyAccessToken = afterConflict?.buddyAccessToken ?? '';
+        const jcAccessToken = afterConflict?.jcAccessToken ?? '';
         await page.goto(`/review/token/${buddyAccessToken}`);
         const particularsCard = page.locator('div.grid.grid-cols-2').first();
         await expect(particularsCard).toBeVisible();
-        await expect(page.getByRole('button', { name: 'Edit Buddy' })).toHaveCount(0);
-        await expect(page.getByRole('button', { name: 'Edit Junior Commander' })).toHaveCount(0);
-        await expect(particularsCard).not.toContainText(/M\d{5}/);
+        await expect(page.getByRole('button', { name: 'Edit Buddy' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Edit Junior Commander' })).toBeVisible();
+        await expect(particularsCard.getByRole('link', { name: /M\d{5}/ })).toHaveCount(0);
+        await expect(particularsCard).toContainText(afterConflict?.buddyMemberId ?? '');
+        await expect(particularsCard).toContainText(afterConflict?.juniorCommanderMemberId ?? '');
         await expect(particularsCard).not.toContainText('Not linked');
         await expect(
           particularsCard.getByText(conflictBuddy.displayName, { exact: true })
@@ -296,8 +299,8 @@ for (const viewport of [
           particularsCard.getByText(jcTarget.displayName, { exact: true })
         ).toBeVisible();
 
-        // Only the three other-field pencils remain in the card; Rotation is first in grid order.
-        await expect(particularsCard.getByRole('button')).toHaveCount(3);
+        // All five field pencils are present; Rotation is first in grid order.
+        await expect(particularsCard.getByRole('button')).toHaveCount(5);
         const nextYear = year + 1;
         await particularsCard.getByRole('button').first().click();
         await particularsCard.locator('input[type="number"]').first().fill(String(nextYear));
@@ -311,7 +314,228 @@ for (const viewport of [
           })
           .toBe(nextYear);
 
-        // Submitted lock: both name pencils disappear after submit.
+        // Token Edit Buddy: title, description, current line, hint, and no create action.
+        await page.getByRole('button', { name: 'Edit Buddy' }).click();
+        const tokenBuddyDialog = page.getByRole('dialog');
+        await expect(tokenBuddyDialog).toBeVisible();
+        await expect(tokenBuddyDialog.locator('[data-slot="fixed-size-dialog-title"]')).toHaveText(
+          'Edit Buddy'
+        );
+        await expect(
+          tokenBuddyDialog.locator('[data-slot="fixed-size-dialog-description"]')
+        ).toHaveText('Search active commander contacts.');
+        await expect(tokenBuddyDialog.getByText(/^Current: /)).toBeVisible();
+        await expect(tokenBuddyDialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+        await expect(tokenBuddyDialog.getByRole('button', { name: /^Create/ })).toHaveCount(0);
+
+        const tokenSearch = tokenBuddyDialog.getByPlaceholder(
+          'Search by name, member ID, phone or email'
+        );
+        await tokenSearch.fill('Z');
+        await expect(tokenBuddyDialog.getByText('Type at least 2 characters.')).toBeVisible();
+        await expect(tokenBuddyDialog.getByRole('button', { name: /^Create/ })).toHaveCount(0);
+
+        if (viewport.width === 390) {
+          await expect
+            .poll(async () => {
+              const box = await tokenBuddyDialog.boundingBox();
+              if (!box) return null;
+              return [
+                Math.round(box.x),
+                Math.round(box.y),
+                Math.round(box.width),
+                Math.round(box.height),
+              ];
+            })
+            .toEqual([0, 0, 390, 844]);
+        }
+
+        // Token zero rows: the no-match message, no create action, and Save disabled.
+        const tokenNoMatch = (term: string) =>
+          `No contact matches “${term}”. Only a signed-in editor can add a new contact. Check the spelling or ask an administrator to add the contact.`;
+        const missingTokenName = `Nobody ${viewport.width} Token`;
+        await tokenSearch.fill(missingTokenName);
+        await expect(tokenBuddyDialog.getByText(tokenNoMatch(missingTokenName))).toBeVisible();
+        await expect(tokenBuddyDialog.getByRole('button', { name: /^Create/ })).toHaveCount(0);
+        await expect(tokenBuddyDialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+        if (viewport.width === 390) {
+          const messageBox = await tokenBuddyDialog
+            .getByText(tokenNoMatch(missingTokenName))
+            .boundingBox();
+          const contentBox = await tokenBuddyDialog
+            .locator('[data-slot="fixed-size-dialog-content"]')
+            .boundingBox();
+          expect(messageBox).not.toBeNull();
+          expect(contentBox).not.toBeNull();
+          expect(messageBox?.x ?? 0).toBeGreaterThanOrEqual(contentBox?.x ?? 0);
+          expect((messageBox?.x ?? 0) + (messageBox?.width ?? 0)).toBeLessThanOrEqual(
+            (contentBox?.x ?? 0) + (contentBox?.width ?? 0)
+          );
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth)
+          ).toBeLessThanOrEqual(390);
+        }
+
+        // Token partial rows: rows plus the no-match message below, no create action.
+        const partialTerm = `Links ${viewport.width}`;
+        await tokenSearch.fill(partialTerm);
+        await expect(
+          tokenBuddyDialog.getByRole('button', { name: new RegExp(buddy.displayName) })
+        ).toBeVisible();
+        await expect(tokenBuddyDialog.getByText(tokenNoMatch(partialTerm))).toBeVisible();
+        await expect(tokenBuddyDialog.getByRole('button', { name: /^Create/ })).toHaveCount(0);
+
+        // Token exact match: exact-match line and no create action, then save.
+        await tokenSearch.fill(conflictBuddy.displayName);
+        await expect(
+          tokenBuddyDialog.getByText('A contact with this name already exists. Select one below.')
+        ).toBeVisible();
+        await expect(tokenBuddyDialog.getByRole('button', { name: /^Create/ })).toHaveCount(0);
+        await tokenBuddyDialog
+          .getByRole('button', { name: new RegExp(conflictBuddy.displayName) })
+          .click();
+        await expect(tokenBuddyDialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+        await tokenBuddyDialog.getByRole('button', { name: 'Save' }).click();
+        await expect(tokenBuddyDialog).toBeHidden();
+        await expect(
+          page.getByText(new RegExp(`^Buddy linked to ${conflictBuddy.memberId}$`))
+        ).toBeVisible();
+
+        const tokenReadAfterBuddy = await client.query(api.reviewForms.getReviewFormByToken, {
+          accessToken: buddyAccessToken,
+        });
+        expect(tokenReadAfterBuddy?.form.buddyContactId).toBe(conflictBuddy.contactId);
+        expect(tokenReadAfterBuddy?.form.buddyMemberId).toBe(conflictBuddy.memberId);
+        expect(tokenReadAfterBuddy?.form.buddyName).toBe(conflictBuddy.displayName);
+        await expect(
+          particularsCard.getByText(conflictBuddy.displayName, { exact: true })
+        ).toBeVisible();
+        await expect(particularsCard).toContainText(conflictBuddy.memberId);
+        await expect(
+          particularsCard.getByRole('link', { name: conflictBuddy.memberId })
+        ).toHaveCount(0);
+        const signedInAfterTokenBuddy = await client.query(api.reviewForms.getReviewForm, {
+          sessionId,
+          formId,
+        });
+        expect(signedInAfterTokenBuddy?.buddyContactId).toBe(conflictBuddy.contactId);
+        expect(signedInAfterTokenBuddy?.buddyName).toBe(conflictBuddy.displayName);
+
+        // Junior Commander through the same buddy token.
+        await page.getByRole('button', { name: 'Edit Junior Commander' }).click();
+        const tokenJcDialog = page.getByRole('dialog');
+        await expect(tokenJcDialog).toBeVisible();
+        await expect(
+          tokenJcDialog.locator('[data-slot="fixed-size-dialog-description"]')
+        ).toHaveText('Search active contacts.');
+        const tokenJcSearch = tokenJcDialog.getByPlaceholder(
+          'Search by name, member ID, phone or email'
+        );
+        await tokenJcSearch.fill(jc.displayName);
+        await expect(
+          tokenJcDialog.getByText('A contact with this name already exists. Select one below.')
+        ).toBeVisible();
+        await tokenJcDialog.getByRole('button', { name: new RegExp(jc.displayName) }).click();
+        await tokenJcDialog.getByRole('button', { name: 'Save' }).click();
+        await expect(tokenJcDialog).toBeHidden();
+        await expect(
+          page.getByText(new RegExp(`^Junior Commander linked to ${jc.memberId}$`))
+        ).toBeVisible();
+        const tokenReadAfterJc = await client.query(api.reviewForms.getReviewFormByToken, {
+          accessToken: buddyAccessToken,
+        });
+        expect(tokenReadAfterJc?.form.juniorCommanderContactId).toBe(jc.contactId);
+        expect(tokenReadAfterJc?.form.juniorCommanderMemberId).toBe(jc.memberId);
+        expect(tokenReadAfterJc?.form.juniorCommanderName).toBe(jc.displayName);
+        await expect(particularsCard).toContainText(jc.memberId);
+        await expect(particularsCard.getByRole('link', { name: jc.memberId })).toHaveCount(0);
+
+        // Cancel writes nothing.
+        await page.getByRole('button', { name: 'Edit Buddy' }).click();
+        const tokenCancelDialog = page.getByRole('dialog');
+        await tokenCancelDialog
+          .getByPlaceholder('Search by name, member ID, phone or email')
+          .fill('Somebody Else');
+        await tokenCancelDialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(tokenCancelDialog).toBeHidden();
+        const tokenReadAfterCancel = await client.query(api.reviewForms.getReviewFormByToken, {
+          accessToken: buddyAccessToken,
+        });
+        expect(tokenReadAfterCancel?.form.buddyContactId).toBe(conflictBuddy.contactId);
+        expect(tokenReadAfterCancel?.form.buddyName).toBe(conflictBuddy.displayName);
+        expect(tokenReadAfterCancel?.form.juniorCommanderContactId).toBe(jc.contactId);
+        expect(tokenReadAfterCancel?.form.juniorCommanderName).toBe(jc.displayName);
+
+        // Link conflict on the token route: change the link after the dialog opens, then Save.
+        await page.getByRole('button', { name: 'Edit Buddy' }).click();
+        const tokenConflictDialog = page.getByRole('dialog');
+        await tokenConflictDialog
+          .getByPlaceholder('Search by name, member ID, phone or email')
+          .fill(conflictBuddy.displayName);
+        await tokenConflictDialog
+          .getByRole('button', { name: new RegExp(conflictBuddy.displayName) })
+          .click();
+        await client.mutation(api.reviewForms.updateParticularsContact, {
+          sessionId,
+          formId,
+          role: 'buddy',
+          expectedContactId: conflictBuddy.contactId,
+          save: { contactId: buddy.contactId },
+        });
+        await tokenConflictDialog.getByRole('button', { name: 'Save' }).click();
+        await expect(tokenConflictDialog.getByRole('alert')).toContainText(
+          'The contact link changed since you opened this field. Close the dialog and open the field again.'
+        );
+        await expect(tokenConflictDialog.getByRole('button', { name: 'Save' })).toHaveCount(0);
+        await expect(
+          tokenConflictDialog.locator('[data-slot="fixed-size-dialog-close"]')
+        ).toHaveCount(0);
+        await expect(tokenConflictDialog.getByRole('button', { name: 'Close' })).toBeVisible();
+        await tokenConflictDialog.getByRole('button', { name: 'Close' }).click();
+        await expect(tokenConflictDialog).toBeHidden();
+        const tokenReadAfterConflict = await client.query(api.reviewForms.getReviewFormByToken, {
+          accessToken: buddyAccessToken,
+        });
+        expect(tokenReadAfterConflict?.form.buddyContactId).toBe(buddy.contactId);
+        expect(tokenReadAfterConflict?.form.buddyName).toBe(buddy.displayName);
+
+        // Signed-out context: the Junior Commander token edits Buddy with no browser session.
+        const signedOutContext = await browser.newContext();
+        try {
+          const signedOutPage = await signedOutContext.newPage();
+          await signedOutPage.setViewportSize(viewport);
+          await signedOutPage.goto(
+            new URL(`/review/token/${jcAccessToken}`, page.url()).toString()
+          );
+          await expect(signedOutPage.getByRole('button', { name: 'Edit Buddy' })).toBeVisible();
+          await expect(
+            signedOutPage.getByRole('button', { name: 'Edit Junior Commander' })
+          ).toBeVisible();
+          const signedOutCard = signedOutPage.locator('div.grid.grid-cols-2').first();
+          await expect(signedOutCard.getByRole('link', { name: /M\d{5}/ })).toHaveCount(0);
+          await signedOutPage.getByRole('button', { name: 'Edit Buddy' }).click();
+          const signedOutDialog = signedOutPage.getByRole('dialog');
+          await signedOutDialog
+            .getByPlaceholder('Search by name, member ID, phone or email')
+            .fill(conflictBuddy.displayName);
+          await signedOutDialog
+            .getByRole('button', { name: new RegExp(conflictBuddy.displayName) })
+            .click();
+          await signedOutDialog.getByRole('button', { name: 'Save' }).click();
+          await expect(signedOutDialog).toBeHidden();
+          await expect(
+            signedOutPage.getByText(new RegExp(`^Buddy linked to ${conflictBuddy.memberId}$`))
+          ).toBeVisible();
+        } finally {
+          await signedOutContext.close();
+        }
+        const tokenReadAfterSignedOut = await client.query(api.reviewForms.getReviewFormByToken, {
+          accessToken: jcAccessToken,
+        });
+        expect(tokenReadAfterSignedOut?.form.buddyContactId).toBe(conflictBuddy.contactId);
+        expect(tokenReadAfterSignedOut?.form.buddyName).toBe(conflictBuddy.displayName);
+
+        // Submitted on the token route: open Edit Buddy, select a row, submit, then Save.
         await client.mutation(api.reviewForms.updateBuddyEvaluation, {
           sessionId,
           formId,
@@ -327,7 +551,56 @@ for (const viewport of [
           formId,
           ...JC_FEEDBACK,
         });
+        await page.getByRole('button', { name: 'Edit Buddy' }).click();
+        const tokenSubmittedDialog = page.getByRole('dialog');
+        await tokenSubmittedDialog
+          .getByPlaceholder('Search by name, member ID, phone or email')
+          .fill(conflictBuddy.displayName);
+        await tokenSubmittedDialog
+          .getByRole('button', { name: new RegExp(conflictBuddy.displayName) })
+          .click();
         await client.mutation(api.reviewForms.submitReviewForm, { sessionId, formId });
+        await tokenSubmittedDialog.getByRole('button', { name: 'Save' }).click();
+        await expect(tokenSubmittedDialog.getByRole('alert')).toContainText(
+          'This form was submitted. The name cannot change.'
+        );
+        await expect(tokenSubmittedDialog.getByRole('button', { name: 'Save' })).toHaveCount(0);
+        await expect(
+          tokenSubmittedDialog.locator('[data-slot="fixed-size-dialog-close"]')
+        ).toHaveCount(0);
+        await expect(tokenSubmittedDialog.getByRole('button', { name: 'Close' })).toBeVisible();
+        await tokenSubmittedDialog.getByRole('button', { name: 'Close' }).click();
+        await expect(tokenSubmittedDialog).toBeHidden();
+
+        // Reloaded submitted token page: no pencils, plain member IDs, no link.
+        await page.goto(`/review/token/${buddyAccessToken}`);
+        await expect(page.getByText('Submitted')).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Edit Buddy' })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Edit Junior Commander' })).toHaveCount(0);
+        await expect(particularsCard.getByRole('button')).toHaveCount(0);
+        await expect(particularsCard).toContainText(conflictBuddy.memberId);
+        await expect(particularsCard).toContainText(jc.memberId);
+        await expect(particularsCard.getByRole('link', { name: /M\d{5}/ })).toHaveCount(0);
+
+        const tokenReadBeforeDirect = await client.query(api.reviewForms.getReviewFormByToken, {
+          accessToken: buddyAccessToken,
+        });
+        await expect(
+          client.mutation(api.reviewForms.updateParticularsContactByToken, {
+            accessToken: buddyAccessToken,
+            formId,
+            role: 'buddy',
+            expectedContactId: tokenReadBeforeDirect?.form.buddyContactId ?? null,
+            contactId: buddy.contactId,
+          })
+        ).rejects.toThrow();
+        const tokenReadAfterDirect = await client.query(api.reviewForms.getReviewFormByToken, {
+          accessToken: buddyAccessToken,
+        });
+        expect(tokenReadAfterDirect?.form.buddyContactId).toBe(
+          tokenReadBeforeDirect?.form.buddyContactId
+        );
+        expect(tokenReadAfterDirect?.form.buddyName).toBe(tokenReadBeforeDirect?.form.buddyName);
 
         await page.goto(`/app/review/${formId}`);
         await expect(page.getByText('Submitted')).toBeVisible();
