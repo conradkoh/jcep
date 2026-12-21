@@ -89,6 +89,54 @@ async function contactsCount() {
   return await t.run((ctx) => ctx.db.query('contacts').collect());
 }
 
+/** Create a form through the admin path and return its two access tokens. */
+async function createFormWithTokens(
+  sessionId: SessionId,
+  input: {
+    year: number;
+    rotationNumber?: number;
+    buddyContactId: Id<'contacts'>;
+    juniorCommanderContactId: Id<'contacts'>;
+  }
+): Promise<{ formId: Id<'reviewForms'>; buddyAccessToken: string; jcAccessToken: string }> {
+  const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
+    sessionId,
+    rotationYear: input.year,
+    rotationNumber: input.rotationNumber ?? 1,
+    buddyUserId: null,
+    buddyContactId: input.buddyContactId,
+    juniorCommanderUserId: null,
+    juniorCommanderContactId: input.juniorCommanderContactId,
+    ageGroup: 'RK',
+    evaluationDate: Date.UTC(input.year, 0, 1),
+  });
+  const stored = await storedForm(formId);
+  if (!stored) throw new Error('Form missing after create');
+  return {
+    formId,
+    buddyAccessToken: stored.buddyAccessToken,
+    jcAccessToken: stored.jcAccessToken,
+  };
+}
+
+/** The six fields a token option row may carry, sorted. */
+const CONTACT_OPTION_ROW_KEYS = [
+  'birthYear',
+  'contactId',
+  'displayName',
+  'memberId',
+  'phoneLast4',
+  'stage',
+];
+
+/** Count every audit row and return the form, to assert a refusal wrote nothing. */
+async function refusalSnapshot(formId: Id<'reviewForms'>) {
+  return await t.run(async (ctx) => ({
+    form: await ctx.db.get('reviewForms', formId),
+    auditCount: (await ctx.db.query('contactAuditEntries').collect()).length,
+  }));
+}
+
 const RESPONSE = { questionText: 'Question', answer: 'Answer' };
 
 const BUDDY_EVALUATION = {
@@ -379,12 +427,12 @@ describe('review form contact links', () => {
     expect(byUser.map((form) => form._id)).not.toContain(formId);
   });
 
-  test('token read keeps its shape', async () => {
+  test('token read returns both contact links and member IDs for a linked form', async () => {
     const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
-    const buddy = await createCommander(sessionId, 'Token Buddy');
+    const buddy = await createCommander(sessionId, 'Token Link Buddy');
     const juniorCommander = await t.mutation(api.directory.contacts.createContact, {
       sessionId,
-      displayName: 'Token Junior',
+      displayName: 'Token Link Junior',
     });
     const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
       sessionId,
@@ -400,57 +448,30 @@ describe('review form contact links', () => {
     const stored = await storedForm(formId);
     if (!stored) throw new Error('Form missing after create');
 
-    const result = await t.query(api.reviewForms.getReviewFormByToken, {
+    const buddyRead = await t.query(api.reviewForms.getReviewFormByToken, {
       accessToken: stored.buddyAccessToken,
     });
-    const expectedForm = { ...stored, jcReflection: null, jcFeedback: null };
-    delete expectedForm.buddyContactId;
-    delete expectedForm.juniorCommanderContactId;
-    expect(result).toEqual({
-      form: expectedForm,
+    expect(buddyRead).toEqual({
+      form: {
+        ...stored,
+        jcReflection: null,
+        jcFeedback: null,
+        buddyMemberId: buddy.memberId,
+        juniorCommanderMemberId: juniorCommander.memberId,
+      },
       accessLevel: 'buddy',
     });
-    expect(Object.keys(result ?? {}).sort()).toEqual(['accessLevel', 'form']);
-    expect(result !== null && 'viewerAccess' in result.form).toBe(false);
-  });
-
-  test('token read drops both contact links and keeps the pre-directory keys', async () => {
-    const evaluationDate = Date.UTC(2093, 0, 1);
-    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
-    const { participantId } = await seedParticipant(sessionId, {
-      year: 2093,
-      slot: 1,
-      name: 'Token Shape Junior',
-      ageGroup: 'RK',
-      evaluationDate,
-    });
-    const buddy = await createCommander(sessionId, 'Token Shape Buddy');
-    const { formId } = await t.mutation(api.reviewForms.createReviewForm, {
-      sessionId,
-      rotationYear: 2093,
-      rotationNumber: 1,
-      buddyUserId: null,
-      buddyContactId: buddy.contactId,
-      juniorCommanderUserId: null,
-      ageGroup: 'RK',
-      evaluationDate,
-      rotationParticipantId: participantId,
-    });
-
-    const stored = await storedForm(formId);
-    expect(stored?.juniorCommanderContactId).toBeDefined();
-    expect(stored?.buddyContactId).toBeDefined();
-
-    const result = await t.query(api.reviewForms.getReviewFormByToken, {
-      accessToken: stored?.buddyAccessToken ?? '',
-    });
-    expect(result?.accessLevel).toBe('buddy');
-    expect(Object.keys(result?.form ?? {}).sort()).toEqual([
+    expect(buddyRead?.form.buddyContactId).toBe(buddy.contactId);
+    expect(buddyRead?.form.juniorCommanderContactId).toBe(juniorCommander.contactId);
+    expect(Object.keys(buddyRead ?? {}).sort()).toEqual(['accessLevel', 'form']);
+    expect(Object.keys(buddyRead?.form ?? {}).sort()).toEqual([
       '_creationTime',
       '_id',
       'ageGroup',
       'buddyAccessToken',
+      'buddyContactId',
       'buddyEvaluation',
+      'buddyMemberId',
       'buddyName',
       'buddyResponsesVisibleToJC',
       'buddyUserId',
@@ -460,13 +481,13 @@ describe('review form contact links', () => {
       'jcFeedback',
       'jcReflection',
       'jcResponsesVisibleToBuddy',
+      'juniorCommanderContactId',
+      'juniorCommanderMemberId',
       'juniorCommanderName',
       'juniorCommanderUserId',
       'nextRotationPreference',
       'questionBankGeneration',
-      'rotationId',
       'rotationNumber',
-      'rotationParticipantId',
       'rotationYear',
       'schemaVersion',
       'status',
@@ -476,8 +497,50 @@ describe('review form contact links', () => {
       'visibilityChangedAt',
       'visibilityChangedBy',
     ]);
-    expect(result?.form).not.toHaveProperty('juniorCommanderContactId');
-    expect(result?.form).not.toHaveProperty('buddyContactId');
+    expect(buddyRead !== null && 'viewerAccess' in buddyRead.form).toBe(false);
+
+    const jcRead = await t.query(api.reviewForms.getReviewFormByToken, {
+      accessToken: stored.jcAccessToken,
+    });
+    expect(jcRead).toEqual({
+      form: {
+        ...stored,
+        buddyEvaluation: null,
+        buddyMemberId: buddy.memberId,
+        juniorCommanderMemberId: juniorCommander.memberId,
+      },
+      accessLevel: 'jc',
+    });
+    expect(jcRead?.form.buddyMemberId).toBe(buddy.memberId);
+    expect(jcRead?.form.juniorCommanderMemberId).toBe(juniorCommander.memberId);
+  });
+
+  test('token read returns four null contact fields for a legacy unlinked form', async () => {
+    const { userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2110,
+      rotationNumber: 1,
+      buddyName: 'Legacy Unlinked Buddy',
+      juniorCommanderName: 'Legacy Unlinked Junior',
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+
+    for (const accessToken of [stored.buddyAccessToken, stored.jcAccessToken]) {
+      const result = await t.query(api.reviewForms.getReviewFormByToken, { accessToken });
+      expect(result?.form.buddyContactId).toBeNull();
+      expect(result?.form.juniorCommanderContactId).toBeNull();
+      expect(result?.form.buddyMemberId).toBeNull();
+      expect(result?.form.juniorCommanderMemberId).toBeNull();
+    }
+
+    await t.run((ctx) =>
+      ctx.db.patch('reviewForms', formId, { tokenExpiresAt: Date.now() - 1000 })
+    );
+    await expect(
+      t.query(api.reviewForms.getReviewFormByToken, { accessToken: stored.buddyAccessToken })
+    ).rejects.toThrow('Access token has expired');
   });
 
   test('queue lists unlinked forms with exact-name suggestions and writes nothing', async () => {
@@ -1657,5 +1720,837 @@ describe('review form contact links', () => {
     expect(updated?.ageGroup).toBe('AR');
     expect(updated?.rotationNumber).toBe(3);
     expect(updated?.rotationYear).toBe(2108);
+  });
+
+  test('listContactOptionsByToken returns only active contacts in the requested role scope for either token', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Optscope Commander',
+      phone: '9123 4567',
+      birthYear: 2001,
+      asCommander: true,
+    });
+    const contactOnly = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Optscope Recruit',
+    });
+    const archived = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Optscope Archived',
+      asCommander: true,
+    });
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: archived.memberId,
+    });
+    const merged = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Optscope Merged',
+      asCommander: true,
+    });
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Partner Survivor',
+    });
+    await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: merged.memberId,
+      survivor: survivor.memberId,
+    });
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Form Partner',
+    });
+    const { buddyAccessToken, jcAccessToken } = await createFormWithTokens(sessionId, {
+      year: 2111,
+      buddyContactId: commander.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+
+    const commanderRow = {
+      contactId: commander.contactId,
+      memberId: commander.memberId,
+      displayName: 'Optscope Commander',
+      stage: 'commander' as const,
+      phoneLast4: '4567',
+      birthYear: 2001,
+    };
+    const contactOnlyRow = {
+      contactId: contactOnly.contactId,
+      memberId: contactOnly.memberId,
+      displayName: 'Optscope Recruit',
+      stage: 'contact_only' as const,
+      phoneLast4: null,
+      birthYear: null,
+    };
+
+    for (const accessToken of [buddyAccessToken, jcAccessToken]) {
+      const buddyResult = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken,
+        role: 'buddy',
+        search: 'Optscope',
+      });
+      expect(buddyResult).toEqual({ rows: [commanderRow], refusal: null });
+      expect(Object.keys(buddyResult).sort()).toEqual(['refusal', 'rows']);
+      expect(Object.keys(buddyResult.rows[0] ?? {}).sort()).toEqual(CONTACT_OPTION_ROW_KEYS);
+
+      const jcResult = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken,
+        role: 'juniorCommander',
+        search: 'Optscope',
+      });
+      expect(jcResult).toEqual({ rows: [commanderRow, contactOnlyRow], refusal: null });
+      expect(Object.keys(jcResult.rows[1] ?? {}).sort()).toEqual(CONTACT_OPTION_ROW_KEYS);
+    }
+  });
+
+  test('listContactOptionsByToken caps rows at 20 in name order with no total count', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const buddy = await createCommander(sessionId, 'Cap Form Commander');
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Cap Form Partner',
+    });
+    for (let index = 1; index <= 25; index += 1) {
+      await createCommander(sessionId, `Optcap ${String(index).padStart(2, '0')}`);
+    }
+    const { buddyAccessToken } = await createFormWithTokens(sessionId, {
+      year: 2112,
+      buddyContactId: buddy.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+
+    const result = await t.query(api.reviewForms.listContactOptionsByToken, {
+      accessToken: buddyAccessToken,
+      role: 'buddy',
+      search: 'Optcap',
+    });
+    expect(result.refusal).toBeNull();
+    expect(result.rows).toHaveLength(20);
+    expect(result.rows.map((row) => row.displayName)).toEqual(
+      Array.from({ length: 20 }, (_, index) => `Optcap ${String(index + 1).padStart(2, '0')}`)
+    );
+    expect(Object.keys(result).sort()).toEqual(['refusal', 'rows']);
+  });
+
+  test('listContactOptionsByToken refuses an unknown token and keeps any valid token read-only', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Otherform Commander',
+      asCommander: true,
+    });
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Otherform Partner',
+    });
+    const formA = await createFormWithTokens(sessionId, {
+      year: 2113,
+      rotationNumber: 1,
+      buddyContactId: commander.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+    const formB = await createFormWithTokens(sessionId, {
+      year: 2113,
+      rotationNumber: 2,
+      buddyContactId: commander.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+
+    const unknown = await t.query(api.reviewForms.listContactOptionsByToken, {
+      accessToken: 'not-a-form-token',
+      role: 'buddy',
+      search: 'Otherform',
+    });
+    expect(unknown).toEqual({ rows: [], refusal: 'invalid_token' });
+
+    // A valid token for another form gets the same role-scoped directory rows and no form data.
+    const fromFormA = await t.query(api.reviewForms.listContactOptionsByToken, {
+      accessToken: formA.buddyAccessToken,
+      role: 'buddy',
+      search: 'Otherform',
+    });
+    const fromFormB = await t.query(api.reviewForms.listContactOptionsByToken, {
+      accessToken: formB.buddyAccessToken,
+      role: 'buddy',
+      search: 'Otherform',
+    });
+    expect(fromFormA.refusal).toBeNull();
+    expect(fromFormA).toEqual(fromFormB);
+    const serialized = JSON.stringify(fromFormB);
+    expect(serialized).not.toContain(String(formA.formId));
+    expect(serialized).not.toContain(String(formB.formId));
+  });
+
+  test('listContactOptionsByToken returns invalid_token for an expired token on either role', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Expiredopt Commander');
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Expiredopt Partner',
+    });
+    const { formId, buddyAccessToken, jcAccessToken } = await createFormWithTokens(sessionId, {
+      year: 2114,
+      buddyContactId: commander.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+    await t.run((ctx) =>
+      ctx.db.patch('reviewForms', formId, { tokenExpiresAt: Date.now() - 1000 })
+    );
+
+    for (const accessToken of [buddyAccessToken, jcAccessToken]) {
+      const result = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken,
+        role: 'buddy',
+        search: 'Expiredopt',
+      });
+      expect(result).toEqual({ rows: [], refusal: 'invalid_token' });
+      const shortTerm = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken,
+        role: 'juniorCommander',
+        search: 'a',
+      });
+      expect(shortTerm).toEqual({ rows: [], refusal: 'invalid_token' });
+    }
+  });
+
+  test('listContactOptionsByToken returns form_submitted for a submitted form before the term check', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Submittedopt Commander');
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Submittedopt Partner',
+    });
+    const { formId, buddyAccessToken, jcAccessToken } = await createFormWithTokens(sessionId, {
+      year: 2115,
+      buddyContactId: commander.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+    await t.run((ctx) => ctx.db.patch('reviewForms', formId, { status: 'submitted' }));
+
+    for (const accessToken of [buddyAccessToken, jcAccessToken]) {
+      const result = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken,
+        role: 'buddy',
+        search: 'Submittedopt',
+      });
+      expect(result).toEqual({ rows: [], refusal: 'form_submitted' });
+      const shortTerm = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken,
+        role: 'juniorCommander',
+        search: 'a',
+      });
+      expect(shortTerm).toEqual({ rows: [], refusal: 'form_submitted' });
+    }
+  });
+
+  test('listContactOptionsByToken returns no rows for short and blank terms and refuses before the term check', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Shortterm Commander');
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Shortterm Partner',
+    });
+    const { buddyAccessToken } = await createFormWithTokens(sessionId, {
+      year: 2116,
+      buddyContactId: commander.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+
+    for (const search of ['a', '', '   ']) {
+      const result = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken: buddyAccessToken,
+        role: 'juniorCommander',
+        search,
+      });
+      expect(result).toEqual({ rows: [], refusal: null });
+    }
+    await expect(
+      t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken: 'not-a-form-token',
+        role: 'juniorCommander',
+        search: 'a',
+      })
+    ).resolves.toEqual({ rows: [], refusal: 'invalid_token' });
+  });
+
+  test('listContactOptionsByToken requires accessToken, role and search arguments', async () => {
+    await expect(
+      t.query(api.reviewForms.listContactOptionsByToken, {
+        role: 'buddy',
+        search: 'ab',
+      } as never)
+    ).rejects.toThrow('Missing required field `accessToken`');
+    await expect(
+      t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken: 'x',
+        search: 'ab',
+      } as never)
+    ).rejects.toThrow('Missing required field `role`');
+    await expect(
+      t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken: 'x',
+        role: 'buddy',
+      } as never)
+    ).rejects.toThrow('Missing required field `search`');
+    await expect(
+      t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken: 'x',
+        role: 'nephew',
+        search: 'ab',
+      } as never)
+    ).rejects.toThrow('Validator error');
+  });
+
+  test('listContactOptionsByToken returns only the six picker fields', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const tagged = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Privatepick Commander',
+      phone: '9876 5432',
+      email: 'private.pick@example.com',
+      birthYear: 2002,
+      asCommander: true,
+    });
+    await t.mutation(api.directory.tags.addContactTag, {
+      sessionId,
+      contact: tagged.memberId,
+      tag: 'jcep_batch:2099',
+    });
+    await t.run((ctx) => ctx.db.patch('contacts', tagged.contactId, { userId }));
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Privatepick Partner',
+    });
+    const { formId } = await createFormWithTokens(sessionId, {
+      year: 2117,
+      buddyContactId: tagged.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing after create');
+
+    const result = await t.query(api.reviewForms.listContactOptionsByToken, {
+      accessToken: stored.buddyAccessToken,
+      role: 'buddy',
+      search: 'Privatepick',
+    });
+    expect(result).toEqual({
+      rows: [
+        {
+          contactId: tagged.contactId,
+          memberId: tagged.memberId,
+          displayName: 'Privatepick Commander',
+          stage: 'commander',
+          phoneLast4: '5432',
+          birthYear: 2002,
+        },
+      ],
+      refusal: null,
+    });
+    expect(Object.keys(result.rows[0] ?? {}).sort()).toEqual(CONTACT_OPTION_ROW_KEYS);
+
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('private.pick@example.com');
+    expect(serialized).not.toContain('98765432');
+    expect(serialized).not.toContain('9876 5432');
+    expect(serialized).not.toContain(String(userId));
+    expect(serialized).not.toContain('userId');
+    expect(serialized).not.toContain('jcep_batch');
+    expect(serialized).not.toContain(String(formId));
+  });
+
+  test('listContactOptionsByToken finds active contacts by member ID, phone and email without exposing them', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Searchkind Commander',
+      phone: '9111 2222',
+      email: 'searchkind@example.com',
+      asCommander: true,
+    });
+    const contactOnly = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Searchkind Recruit',
+      phone: '9111 2222',
+      email: 'searchkind@example.com',
+    });
+    const archived = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Searchkind Archived',
+      phone: '9111 2222',
+      email: 'searchkind@example.com',
+      asCommander: true,
+    });
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: archived.memberId,
+    });
+    const partner = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Searchkind Partner',
+    });
+    const { buddyAccessToken } = await createFormWithTokens(sessionId, {
+      year: 2118,
+      buddyContactId: commander.contactId,
+      juniorCommanderContactId: partner.contactId,
+    });
+
+    const byMemberId = await t.query(api.reviewForms.listContactOptionsByToken, {
+      accessToken: buddyAccessToken,
+      role: 'juniorCommander',
+      search: commander.memberId,
+    });
+    expect(byMemberId.refusal).toBeNull();
+    expect(byMemberId.rows.map((row) => row.memberId)).toEqual([commander.memberId]);
+
+    for (const search of ['2222', '91112222', 'searchkind@example.com']) {
+      const buddyResult = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken: buddyAccessToken,
+        role: 'buddy',
+        search,
+      });
+      expect(buddyResult.refusal).toBeNull();
+      expect(buddyResult.rows.map((row) => row.memberId)).toEqual([commander.memberId]);
+
+      const jcResult = await t.query(api.reviewForms.listContactOptionsByToken, {
+        accessToken: buddyAccessToken,
+        role: 'juniorCommander',
+        search,
+      });
+      expect(jcResult.refusal).toBeNull();
+      expect(jcResult.rows.map((row) => row.memberId)).toEqual([
+        commander.memberId,
+        contactOnly.memberId,
+      ]);
+      const serialized = JSON.stringify(jcResult);
+      expect(serialized).not.toContain('searchkind@example.com');
+      expect(serialized).not.toContain('91112222');
+      expect(serialized).not.toContain('9111 2222');
+    }
+  });
+
+  test('updateParticularsContactByToken links a contact with an access_link audit and no user id', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const contactA = await createCommander(sessionId, 'Token Link Old Commander');
+    const contactB = await createCommander(sessionId, 'Token Link New Commander');
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2119,
+      rotationNumber: 1,
+      buddyName: 'Stale Buddy Name',
+      juniorCommanderName: 'Some Junior',
+      buddyContactId: contactA.contactId,
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2119, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+
+    const result = await t.mutation(api.reviewForms.updateParticularsContactByToken, {
+      accessToken: stored.buddyAccessToken,
+      formId,
+      role: 'buddy',
+      expectedContactId: contactA.contactId,
+      contactId: contactB.contactId,
+    });
+    expect(result).toEqual({ contactId: contactB.contactId, memberId: contactB.memberId });
+
+    const form = await storedForm(formId);
+    expect(form?.buddyContactId).toBe(contactB.contactId);
+    expect(form?.buddyName).toBe('Token Link New Commander');
+    expect(form?.juniorCommanderName).toBe('Some Junior');
+
+    // Linking never renames either contact.
+    const storedA = await t.run((ctx) => ctx.db.get('contacts', contactA.contactId));
+    const storedB = await t.run((ctx) => ctx.db.get('contacts', contactB.contactId));
+    expect(storedA?.displayName).toBe('Token Link Old Commander');
+    expect(storedB?.displayName).toBe('Token Link New Commander');
+
+    const linkAuditsA = (await auditsForContact(contactA.contactId)).filter(
+      (row) => row.action === 'link_review_form'
+    );
+    const linkAuditsB = (await auditsForContact(contactB.contactId)).filter(
+      (row) => row.action === 'link_review_form'
+    );
+    expect(linkAuditsA).toHaveLength(1);
+    expect(linkAuditsB).toHaveLength(1);
+    for (const row of [linkAuditsA[0], linkAuditsB[0]]) {
+      expect(row).toMatchObject({
+        relatedId: String(formId),
+        actorKind: 'access_link',
+        changes: [
+          {
+            field: 'buddyFormLink',
+            before: String(contactA.contactId),
+            after: String(contactB.contactId),
+          },
+        ],
+      });
+      expect(row?.actorUserId).toBeUndefined();
+    }
+    const updates = await t.run(async (ctx) =>
+      (await ctx.db.query('contactAuditEntries').collect()).filter((row) => row.action === 'update')
+    );
+    expect(updates).toEqual([]);
+  });
+
+  test('updateParticularsContactByToken lets either token link either field', async () => {
+    const { sessionId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const oldBuddy = await createCommander(sessionId, 'Either Token Old Buddy');
+    const newBuddy = await createCommander(sessionId, 'Either Token New Buddy');
+    const initialJunior = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Either Token Initial Junior',
+    });
+    const newJunior = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Either Token New Junior',
+    });
+    const { formId, buddyAccessToken, jcAccessToken } = await createFormWithTokens(sessionId, {
+      year: 2120,
+      buddyContactId: oldBuddy.contactId,
+      juniorCommanderContactId: initialJunior.contactId,
+    });
+
+    // The Junior Commander token links the Buddy field.
+    await t.mutation(api.reviewForms.updateParticularsContactByToken, {
+      accessToken: jcAccessToken,
+      formId,
+      role: 'buddy',
+      expectedContactId: oldBuddy.contactId,
+      contactId: newBuddy.contactId,
+    });
+    // The Buddy token links the Junior Commander field to a contact_only contact.
+    await t.mutation(api.reviewForms.updateParticularsContactByToken, {
+      accessToken: buddyAccessToken,
+      formId,
+      role: 'juniorCommander',
+      expectedContactId: initialJunior.contactId,
+      contactId: newJunior.contactId,
+    });
+
+    const form = await storedForm(formId);
+    expect(form?.buddyContactId).toBe(newBuddy.contactId);
+    expect(form?.buddyName).toBe('Either Token New Buddy');
+    expect(form?.juniorCommanderContactId).toBe(newJunior.contactId);
+    expect(form?.juniorCommanderName).toBe('Either Token New Junior');
+  });
+
+  test('updateParticularsContactByToken refreshes a stale name on a same-contact save without an audit', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Current Token Name');
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2121,
+      rotationNumber: 1,
+      buddyName: 'Stale Token Name',
+      juniorCommanderName: 'Some Junior',
+      buddyContactId: commander.contactId,
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2121, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+    const auditsBefore = (await auditsForContact(commander.contactId)).length;
+
+    await t.mutation(api.reviewForms.updateParticularsContactByToken, {
+      accessToken: stored.buddyAccessToken,
+      formId,
+      role: 'buddy',
+      expectedContactId: commander.contactId,
+      contactId: commander.contactId,
+    });
+
+    const form = await storedForm(formId);
+    expect(form?.buddyContactId).toBe(commander.contactId);
+    expect(form?.buddyName).toBe('Current Token Name');
+    expect((await auditsForContact(commander.contactId)).length).toBe(auditsBefore);
+  });
+
+  test('updateParticularsContactByToken refuses a stale expectedContactId and keeps the newer link', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const contactA = await createCommander(sessionId, 'Token Stale Commander A');
+    const contactB = await createCommander(sessionId, 'Token Newer Commander B');
+    const archived = await createCommander(sessionId, 'Token Stale Archived');
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: archived.memberId,
+    });
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2122,
+      rotationNumber: 1,
+      buddyName: 'Token Newer Commander B',
+      juniorCommanderName: 'Some Junior',
+      buddyContactId: contactB.contactId,
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2122, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+    const before = await refusalSnapshot(formId);
+
+    // The stale-link check runs before the contact checks, so a bad contactId is not reported.
+    for (const contactId of [contactA.contactId, archived.contactId]) {
+      await expect(
+        t.mutation(api.reviewForms.updateParticularsContactByToken, {
+          accessToken: stored.buddyAccessToken,
+          formId,
+          role: 'buddy',
+          expectedContactId: contactA.contactId,
+          contactId,
+        })
+      ).rejects.toMatchObject({ data: { code: 'CONFLICT', message: 'Form link changed' } });
+    }
+
+    expect(await refusalSnapshot(formId)).toEqual(before);
+    expect((await storedForm(formId))?.buddyContactId).toBe(contactB.contactId);
+  });
+
+  test('updateParticularsContactByToken refuses a submitted form before the link check', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Token Submitted Commander');
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2123,
+      rotationNumber: 1,
+      buddyName: 'Token Submitted Buddy',
+      juniorCommanderName: 'Some Junior',
+      buddyContactId: commander.contactId,
+      status: 'submitted',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2123, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+    const before = await refusalSnapshot(formId);
+
+    for (const expectedContactId of [commander.contactId, null]) {
+      await expect(
+        t.mutation(api.reviewForms.updateParticularsContactByToken, {
+          accessToken: stored.buddyAccessToken,
+          formId,
+          role: 'buddy',
+          expectedContactId,
+          contactId: commander.contactId,
+        })
+      ).rejects.toMatchObject({ data: { code: 'CONFLICT', message: 'Form was submitted' } });
+    }
+
+    expect(await refusalSnapshot(formId)).toEqual(before);
+  });
+
+  test('updateParticularsContactByToken refuses an invalid, mismatched or expired token before other checks', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Token Guard Commander');
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2124,
+      rotationNumber: 1,
+      buddyName: 'Token Guard Buddy',
+      juniorCommanderName: 'Token Guard Junior',
+      buddyContactId: commander.contactId,
+      status: 'submitted',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2124, 0, 1),
+    });
+    const otherFormId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2125,
+      rotationNumber: 1,
+      buddyName: 'Other Token Buddy',
+      juniorCommanderName: 'Other Token Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2125, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    const otherStored = await storedForm(otherFormId);
+    if (!stored || !otherStored) throw new Error('Form missing');
+    const before = await refusalSnapshot(formId);
+    const unauthorized = {
+      data: { code: 'UNAUTHORIZED', message: 'Access link is invalid or has expired' },
+    };
+
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: 'not-a-form-token',
+        formId,
+        role: 'buddy',
+        expectedContactId: commander.contactId,
+        contactId: commander.contactId,
+      })
+    ).rejects.toMatchObject(unauthorized);
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: otherStored.buddyAccessToken,
+        formId,
+        role: 'buddy',
+        expectedContactId: commander.contactId,
+        contactId: commander.contactId,
+      })
+    ).rejects.toMatchObject(unauthorized);
+
+    await t.run((ctx) =>
+      ctx.db.patch('reviewForms', formId, { tokenExpiresAt: Date.now() - 1000 })
+    );
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: stored.jcAccessToken,
+        formId,
+        role: 'buddy',
+        expectedContactId: commander.contactId,
+        contactId: commander.contactId,
+      })
+    ).rejects.toMatchObject(unauthorized);
+
+    const after = await refusalSnapshot(formId);
+    expect(after.auditCount).toBe(before.auditCount);
+    expect(after.form?.buddyContactId).toBe(commander.contactId);
+    expect(after.form?.buddyName).toBe('Token Guard Buddy');
+    expect(after.form?.status).toBe('submitted');
+  });
+
+  test('updateParticularsContactByToken refuses archived, merged and non-commander contacts', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2126,
+      rotationNumber: 1,
+      buddyName: 'Token Refusal Buddy',
+      juniorCommanderName: 'Token Refusal Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2126, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+    const archived = await createCommander(sessionId, 'Token Refusal Archived');
+    await t.mutation(api.directory.contacts.archiveContact, {
+      sessionId,
+      contact: archived.memberId,
+    });
+    const mergedSource = await createCommander(sessionId, 'Token Refusal Merged');
+    const survivor = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Token Refusal Survivor',
+    });
+    await t.mutation(api.directory.merges.mergeContacts, {
+      sessionId,
+      source: mergedSource.memberId,
+      survivor: survivor.memberId,
+    });
+    const nonCommander = await t.mutation(api.directory.contacts.createContact, {
+      sessionId,
+      displayName: 'Token Refusal Plain',
+    });
+    const removed = await createCommander(sessionId, 'Token Refusal Removed');
+    await t.run((ctx) => ctx.db.delete('contacts', removed.contactId));
+    const before = await refusalSnapshot(formId);
+
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: stored.buddyAccessToken,
+        formId,
+        role: 'buddy',
+        expectedContactId: null,
+        contactId: archived.contactId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT', message: 'Contact is archived' } });
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: stored.buddyAccessToken,
+        formId,
+        role: 'juniorCommander',
+        expectedContactId: null,
+        contactId: mergedSource.contactId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT', message: 'Contact was merged' } });
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: stored.buddyAccessToken,
+        formId,
+        role: 'buddy',
+        expectedContactId: null,
+        contactId: nonCommander.contactId,
+      })
+    ).rejects.toMatchObject({
+      data: { code: 'INVALID_INPUT', message: 'Buddy must be a commander contact' },
+    });
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: stored.buddyAccessToken,
+        formId,
+        role: 'buddy',
+        expectedContactId: null,
+        contactId: removed.contactId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'NOT_FOUND', message: 'Contact not found' } });
+
+    expect(await refusalSnapshot(formId)).toEqual(before);
+  });
+
+  test('updateParticularsContactByToken refuses a missing form with NOT_FOUND', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Token Missing Commander');
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2127,
+      rotationNumber: 1,
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2127, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+    await t.run((ctx) => ctx.db.delete('reviewForms', formId));
+
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        accessToken: stored.buddyAccessToken,
+        formId,
+        role: 'buddy',
+        expectedContactId: null,
+        contactId: commander.contactId,
+      })
+    ).rejects.toMatchObject({ data: { code: 'NOT_FOUND', message: 'Review form not found' } });
+  });
+
+  test('updateParticularsContactByToken refuses plain name arguments at argument validation', async () => {
+    const { sessionId, userId } = await loginAs({ roleNames: ['jcep_admin'] });
+    const commander = await createCommander(sessionId, 'Token Name Arg Commander');
+    const formId = await insertLegacyReviewForm({
+      createdBy: userId,
+      rotationYear: 2128,
+      rotationNumber: 1,
+      buddyName: 'Token Name Arg Buddy',
+      juniorCommanderName: 'Token Name Arg Junior',
+      ageGroup: 'RK',
+      evaluationDate: Date.UTC(2128, 0, 1),
+    });
+    const stored = await storedForm(formId);
+    if (!stored) throw new Error('Form missing');
+    const before = await refusalSnapshot(formId);
+    const base = {
+      accessToken: stored.buddyAccessToken,
+      formId,
+      role: 'buddy' as const,
+      expectedContactId: null,
+      contactId: commander.contactId,
+    };
+
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        ...base,
+        buddyName: 'Typed Buddy',
+      } as never)
+    ).rejects.toThrow('Unexpected field `buddyName`');
+    await expect(
+      t.mutation(api.reviewForms.updateParticularsContactByToken, {
+        ...base,
+        juniorCommanderName: 'Typed Junior',
+      } as never)
+    ).rejects.toThrow('Unexpected field `juniorCommanderName`');
+
+    expect(await refusalSnapshot(formId)).toEqual(before);
   });
 });

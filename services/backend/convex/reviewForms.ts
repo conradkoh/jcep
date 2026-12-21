@@ -12,6 +12,12 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, type QueryCtx, mutation, query } from './_generated/server';
+import {
+  compareContacts,
+  lookupBySearchTerm,
+  toPickerRow,
+  type ContactPickerRow,
+} from './directory/contacts';
 import { resolveReviewViewer } from './directory/reviewAccess';
 import {
   appendAudit,
@@ -275,16 +281,27 @@ export const getReviewForm = query({
 });
 
 /**
- * The bearer-token payload: every stored field except the two contact links.
- * A token page shows no directory data (PRD R20), and this set matches the pre-directory shape.
- * `Omit` keeps the projection exhaustive, so a new schema field must be listed here.
+ * The bearer-token payload: every stored field except the two contact links, which are
+ * projected as explicit nulls. `Omit` keeps the projection exhaustive, so a new schema field
+ * must be listed here.
  */
-type TokenForm = Omit<Doc<'reviewForms'>, 'juniorCommanderContactId' | 'buddyContactId'>;
+type TokenFormBase = Omit<Doc<'reviewForms'>, 'juniorCommanderContactId' | 'buddyContactId'>;
+
+/**
+ * Token payload: the form's own two contact links and their member IDs, and no other directory
+ * data (PRD R13, D18).
+ */
+type TokenForm = TokenFormBase & {
+  buddyContactId: Id<'contacts'> | null;
+  juniorCommanderContactId: Id<'contacts'> | null;
+  buddyMemberId: string | null;
+  juniorCommanderMemberId: string | null;
+};
 
 /** Explicit field copy. Optional fields stay absent instead of holding `undefined`. */
 // The exhaustive field list is intentional; it keeps the token payload stable.
 // fallow-ignore-next-line complexity
-function toTokenForm(form: Doc<'reviewForms'>): TokenForm {
+function toTokenForm(form: Doc<'reviewForms'>): TokenFormBase {
   return {
     _id: form._id,
     _creationTime: form._creationTime,
@@ -325,6 +342,18 @@ function toTokenForm(form: Doc<'reviewForms'>): TokenForm {
   };
 }
 
+/** Add the form's own contact links, null when unlinked, and their member IDs. */
+async function toTokenView(ctx: QueryCtx, form: Doc<'reviewForms'>): Promise<TokenForm> {
+  const identities = await loadMemberIds(ctx, [form.buddyContactId, form.juniorCommanderContactId]);
+  return {
+    ...toTokenForm(form),
+    buddyContactId: form.buddyContactId ?? null,
+    juniorCommanderContactId: form.juniorCommanderContactId ?? null,
+    buddyMemberId: memberIdOf(identities, form.buddyContactId),
+    juniorCommanderMemberId: memberIdOf(identities, form.juniorCommanderContactId),
+  };
+}
+
 /**
  * Get a review form by access token (for anonymous access)
  * Returns the form with appropriate filtering based on token type
@@ -353,7 +382,7 @@ export const getReviewFormByToken = query({
       requireLegacyReadableBank(formByBuddyToken, args.questionBankProtocol);
 
       // V2: Filter JC responses if buddy shouldn't see them
-      const tokenForm = toTokenForm(formByBuddyToken);
+      const tokenForm = await toTokenView(ctx, formByBuddyToken);
       const filteredForm = formByBuddyToken.jcResponsesVisibleToBuddy
         ? tokenForm
         : {
@@ -383,7 +412,7 @@ export const getReviewFormByToken = query({
       requireLegacyReadableBank(formByJCToken, args.questionBankProtocol);
 
       // V2: Filter buddy responses if JC shouldn't see them
-      const tokenForm = toTokenForm(formByJCToken);
+      const tokenForm = await toTokenView(ctx, formByJCToken);
       const filteredForm = formByJCToken.buddyResponsesVisibleToJC
         ? tokenForm
         : {
@@ -1263,6 +1292,112 @@ export const updateParticularsContact = mutation({
     );
     await ctx.db.patch('reviewForms', form._id, linkPatch);
     return { contactId: linked._id, memberId: linked.memberId, possibleDuplicates: [] };
+  },
+});
+
+/** Token options search bounds: a 2-character minimum and 20 rows (PRD R12, D19). */
+const CONTACT_OPTION_MIN_LENGTH = 2;
+const CONTACT_OPTION_LIMIT = 20;
+
+/** Why a token-scoped options request returned no rows. */
+export type ContactOptionRefusal = 'invalid_token' | 'form_submitted';
+
+/** Token-scoped picker options. Client-reachable refusals return as a value, never throw. */
+export type TokenContactOptionsResult =
+  { rows: ContactPickerRow[]; refusal: null } | { rows: []; refusal: ContactOptionRefusal };
+
+/**
+ * Public picker options for the token route (PRD R12). No session. Either valid token may
+ * request either role scope. Never returns a full phone number, an email address, tags,
+ * account data, a user id, audit data or form links.
+ */
+export const listContactOptionsByToken = query({
+  args: {
+    accessToken: v.string(),
+    role: contactFieldRoleValidator,
+    search: v.string(),
+  },
+  handler: async (ctx, args): Promise<TokenContactOptionsResult> => {
+    const formByBuddyToken = await ctx.db
+      .query('reviewForms')
+      .withIndex('by_buddy_access_token', (q) => q.eq('buddyAccessToken', args.accessToken))
+      .first();
+    const form =
+      formByBuddyToken ??
+      (await ctx.db
+        .query('reviewForms')
+        .withIndex('by_jc_access_token', (q) => q.eq('jcAccessToken', args.accessToken))
+        .first());
+    if (!form) return { rows: [], refusal: 'invalid_token' };
+    if (isTokenExpired(form.tokenExpiresAt)) return { rows: [], refusal: 'invalid_token' };
+    if (form.status === 'submitted') return { rows: [], refusal: 'form_submitted' };
+
+    const term = args.search.trim();
+    if (term.length < CONTACT_OPTION_MIN_LENGTH) return { rows: [], refusal: null };
+
+    const stage = args.role === 'buddy' ? 'commander' : undefined;
+    const found = await lookupBySearchTerm(ctx, term, 'active', stage);
+    const rows = found
+      .filter(
+        (contact) => contact.status === 'active' && (stage === undefined || contact.stage === stage)
+      )
+      .sort(compareContacts)
+      .slice(0, CONTACT_OPTION_LIMIT)
+      .map(toPickerRow);
+    return { rows, refusal: null };
+  },
+});
+
+/**
+ * Require a valid, unexpired link token for the form. Either role token passes. The refusal is
+ * the UNAUTHORIZED pair the token save refusal table names (PRD R8, R11).
+ */
+function requireLinkAccessToken(form: Doc<'reviewForms'>, accessToken: string): void {
+  const matchesEitherRole =
+    form.buddyAccessToken === accessToken || form.jcAccessToken === accessToken;
+  if (!matchesEitherRole || isTokenExpired(form.tokenExpiresAt)) {
+    throw new ConvexError({
+      code: 'UNAUTHORIZED',
+      message: 'Access link is invalid or has expired',
+    });
+  }
+}
+
+/**
+ * Link an existing contact to one contact field of a form through its access link (PRD R8).
+ * One transaction owns the token check, the link compare-and-set, the link, the name snapshot
+ * and the audit rows. No session and no create path.
+ */
+export const updateParticularsContactByToken = mutation({
+  args: {
+    accessToken: v.string(),
+    formId: v.id('reviewForms'),
+    role: contactFieldRoleValidator,
+    expectedContactId: v.union(v.id('contacts'), v.null()),
+    contactId: v.id('contacts'),
+  },
+  handler: async (ctx, args): Promise<{ contactId: Id<'contacts'>; memberId: string }> => {
+    const form = await ctx.db.get('reviewForms', args.formId);
+    if (!form) throw referenceRowNotFound('Review form not found');
+    requireLinkAccessToken(form, args.accessToken);
+
+    if (form.status === 'submitted') throw referenceConflict('Form was submitted');
+
+    const current = args.role === 'buddy' ? form.buddyContactId : form.juniorCommanderContactId;
+    if ((current ?? null) !== args.expectedContactId) {
+      throw referenceConflict('Form link changed');
+    }
+
+    const linked = await requireLinkableContact(ctx, args.role, args.contactId);
+    const linkPatch = await applyFormContactLink(
+      ctx,
+      form,
+      args.role,
+      { contactId: linked._id, displayName: linked.displayName },
+      { kind: 'access_link' }
+    );
+    await ctx.db.patch('reviewForms', form._id, linkPatch);
+    return { contactId: linked._id, memberId: linked.memberId };
   },
 });
 

@@ -564,19 +564,15 @@ export const searchContactsForRotation = query({
       if (onRotation) continue;
       available.push(contact);
     }
-    return available.slice(0, 20).map((contact) => ({
-      contactId: contact._id,
-      memberId: contact.memberId,
-      displayName: contact.displayName,
-      stage: contact.stage,
-      phoneLast4: contact.phoneLast4 ?? null,
-      birthYear: contact.birthYear ?? null,
-    }));
+    return available.slice(0, 20).map(toPickerRow);
   },
 });
 
-/** One bounded lookup keyed by the classified search term. Shared by the list and the picker. */
-async function lookupBySearchTerm(
+/**
+ * One bounded lookup keyed by the classified search term. Shared by the list, the rotation
+ * picker and the token options query. Each branch stops at SEARCH_LIMIT.
+ */
+export async function lookupBySearchTerm(
   ctx: DirectoryCtx,
   search: string,
   status: ContactStatus,
@@ -702,9 +698,22 @@ async function loadScope(
   return { scopeSet, scopeTruncated };
 }
 
-function compareContacts(a: Doc<'contacts'>, b: Doc<'contacts'>): number {
+/** Order picker rows and list rows by name key, then member ID. */
+export function compareContacts(a: Doc<'contacts'>, b: Doc<'contacts'>): number {
   const byName = a.nameKey.localeCompare(b.nameKey);
   return byName !== 0 ? byName : a.memberId.localeCompare(b.memberId);
+}
+
+/** The six fields a picker row carries. Never a full phone number or an email address. */
+export function toPickerRow(contact: Doc<'contacts'>): ContactPickerRow {
+  return {
+    contactId: contact._id,
+    memberId: contact.memberId,
+    displayName: contact.displayName,
+    stage: contact.stage,
+    phoneLast4: contact.phoneLast4 ?? null,
+    birthYear: contact.birthYear ?? null,
+  };
 }
 
 export async function toListRow(
