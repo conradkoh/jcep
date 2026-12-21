@@ -96,6 +96,8 @@ jobs:
         run: |
           pnpm --filter @workspace/backend exec convex deploy --typecheck enable --yes
           pnpm --filter @workspace/backend exec convex env set E2E_SEEDING_ENABLED true
+          # JCEP fork: the downstream reference-data spec publishes a revision.
+          pnpm --filter @workspace/backend exec convex env set JCEP_REFERENCE_WRITES_ENABLED true
 
       - name: Install Playwright browsers
         if: steps.discover.outputs.has_tests == 'true'
