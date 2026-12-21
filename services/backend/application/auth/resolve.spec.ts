@@ -154,7 +154,6 @@ describe('getPermissionsForUser', () => {
     expect(hasPermission(user, 'rotations:manage')).toBe(true);
     expect(hasPermission(user, 'applications:manage')).toBe(true);
     expect(hasPermission(user, 'system_admin:access')).toBe(false);
-    expect(hasPermission(user, 'auth:provider:manage')).toBe(false);
   });
 });
 

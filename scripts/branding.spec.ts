@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-
 import { describe, expect, it } from 'bun:test';
 
 import {
@@ -9,9 +7,8 @@ import {
   applyNavigationBranding,
 } from './branding';
 
-const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
-
-// Template strings sourced from BRANDING_CONFIG.templates in scripts/setup.ts.
+// Template defaults as the upstream template ships them. A branded fork rewrites its own
+// files, so these tests use fixtures instead of reading the repository content.
 const TEMPLATE_APP_NAME = 'Next Convex App';
 const TEMPLATE_APP_SHORT_NAME = 'Next Convex';
 const TEMPLATE_APP_DESCRIPTION = 'A Next.js app with Convex backend';
@@ -24,23 +21,46 @@ const values = {
   landingPageTitle: 'Welcome to Acme',
 };
 
+const navigationSource = `const APP_SHORT_NAME = '${TEMPLATE_APP_SHORT_NAME}';
+`;
+
+const manifestSource = `export default function manifest() {
+  return {
+    name: '${TEMPLATE_APP_NAME}',
+    short_name: '${TEMPLATE_APP_SHORT_NAME}',
+    description: '${TEMPLATE_APP_DESCRIPTION}',
+  };
+}
+`;
+
+const layoutSource = `export const metadata: Metadata = {
+  title: '${TEMPLATE_APP_NAME}',
+  description: '${TEMPLATE_APP_DESCRIPTION}',
+  appleWebApp: {
+    capable: true,
+    title: '${TEMPLATE_APP_NAME}',
+  },
+  applicationName: '${TEMPLATE_APP_NAME}',
+};
+`;
+
+const landingPageSource = `<main className="flex">
+  <h1>${TEMPLATE_LANDING_PAGE_TITLE}</h1>
+</main>
+`;
+
 describe('applyNavigationBranding', () => {
   it('rewrites the single brand constant so loading and resolved states agree', () => {
-    const source = read('apps/webapp/src/components/Navigation.tsx');
+    expect(navigationSource).toContain(TEMPLATE_APP_SHORT_NAME);
 
-    // Guard: the transform only works if the template literal is actually present.
-    expect(source).toContain(TEMPLATE_APP_SHORT_NAME);
-
-    const output = applyNavigationBranding(source, values.appShortName);
+    const output = applyNavigationBranding(navigationSource, values.appShortName);
 
     expect(output).toContain(`const APP_SHORT_NAME = '${values.appShortName}';`);
     expect(output).not.toContain(TEMPLATE_APP_SHORT_NAME);
   });
 
   it('is idempotent', () => {
-    const source = read('apps/webapp/src/components/Navigation.tsx');
-
-    const once = applyNavigationBranding(source, values.appShortName);
+    const once = applyNavigationBranding(navigationSource, values.appShortName);
     const twice = applyNavigationBranding(once, values.appShortName);
 
     expect(twice).toBe(once);
@@ -49,12 +69,10 @@ describe('applyNavigationBranding', () => {
 
 describe('applyManifestBranding', () => {
   it('removes template strings and writes the new values', () => {
-    const source = read('apps/webapp/src/app/manifest.ts');
+    expect(manifestSource).toContain(TEMPLATE_APP_NAME);
+    expect(manifestSource).toContain(TEMPLATE_APP_DESCRIPTION);
 
-    expect(source).toContain(TEMPLATE_APP_NAME);
-    expect(source).toContain(TEMPLATE_APP_DESCRIPTION);
-
-    const output = applyManifestBranding(source, values);
+    const output = applyManifestBranding(manifestSource, values);
 
     expect(output).not.toContain(TEMPLATE_APP_NAME);
     expect(output).not.toContain(TEMPLATE_APP_DESCRIPTION);
@@ -66,12 +84,10 @@ describe('applyManifestBranding', () => {
 
 describe('applyLayoutBranding', () => {
   it('removes template strings and writes the new values', () => {
-    const source = read('apps/webapp/src/app/layout.tsx');
+    expect(layoutSource).toContain(TEMPLATE_APP_NAME);
+    expect(layoutSource).toContain(TEMPLATE_APP_DESCRIPTION);
 
-    expect(source).toContain(TEMPLATE_APP_NAME);
-    expect(source).toContain(TEMPLATE_APP_DESCRIPTION);
-
-    const output = applyLayoutBranding(source, values);
+    const output = applyLayoutBranding(layoutSource, values);
 
     expect(output).not.toContain(TEMPLATE_APP_NAME);
     expect(output).not.toContain(TEMPLATE_APP_DESCRIPTION);
@@ -83,11 +99,9 @@ describe('applyLayoutBranding', () => {
 
 describe('applyLandingPageBranding', () => {
   it('removes the template title and writes the new value', () => {
-    const source = read('apps/webapp/src/app/page.tsx');
+    expect(landingPageSource).toContain(TEMPLATE_LANDING_PAGE_TITLE);
 
-    expect(source).toContain(TEMPLATE_LANDING_PAGE_TITLE);
-
-    const output = applyLandingPageBranding(source, values.landingPageTitle);
+    const output = applyLandingPageBranding(landingPageSource, values.landingPageTitle);
 
     expect(output).not.toContain(TEMPLATE_LANDING_PAGE_TITLE);
     expect(output).toContain(values.landingPageTitle);

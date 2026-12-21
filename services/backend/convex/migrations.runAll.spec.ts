@@ -15,7 +15,7 @@ afterEach(() => {
 type TestConvex = ReturnType<typeof createReferenceTestConvex>;
 
 /**
- * The deploy order: the twelve older steps, then the seven backfill steps and the two tag steps.
+ * The deploy order: the thirteen older steps, then the seven backfill steps and the two tag steps.
  * The directory and candidate steps run in the order the design fixes, not the runner order.
  */
 const EXPECTED_STEP_NAMES = [
@@ -23,6 +23,7 @@ const EXPECTED_STEP_NAMES = [
   'migrations:setUserAccessLevelDefault',
   'migrations:backfillUserRoleNames',
   'migrations:stripManagerRoleNames',
+  'migrations:backfillSessionActivity',
   'migrations:backfillReviewFormRotationNumber',
   'migrations:verifyReviewFormRotationNumber',
   'migrations:clearMisassignedBuddyOnReviewForms',

@@ -194,3 +194,33 @@ test('system admin listUsers includes system_admin users and can assign system_a
   const promoted = await t.run((ctx) => ctx.db.get('users', target.userId));
   expect(promoted?.accessLevel).toBe('system_admin');
 });
+
+test('updateUserRoles assigns jcep_admin preset', async () => {
+  const { sessionId } = await loginAsSystemAdmin();
+  const target = await createStandardUser();
+
+  await t.mutation(api.admin.users.updateUserRoles, {
+    sessionId,
+    userId: target.userId,
+    effectiveRole: 'jcep_admin',
+  });
+
+  const user = await t.run((ctx) => ctx.db.get('users', target.userId));
+  expect(user?.accessLevel).toBe('user');
+  expect(user?.roleNames).toEqual(['jcep_admin']);
+});
+
+test('listUsers maps jcep_admin roleNames to jcep_admin effectiveRole', async () => {
+  const { sessionId } = await loginAsSystemAdmin();
+  const target = await createStandardUser();
+  await t.run(async (ctx) => {
+    await ctx.db.patch('users', target.userId, {
+      accessLevel: 'user',
+      roleNames: ['jcep_admin'],
+    });
+  });
+
+  const users = await t.query(api.admin.users.listUsers, { sessionId });
+  const row = users.find((u) => u._id === target.userId);
+  expect(row?.effectiveRole).toBe('jcep_admin');
+});

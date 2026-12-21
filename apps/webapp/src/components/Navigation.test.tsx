@@ -113,8 +113,8 @@ describe('Navigation', () => {
 
     render(<Navigation />);
 
-    expect(screen.getByText('Next Convex')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /next convex/i })).not.toBeInTheDocument();
+    expect(screen.getByText('JCEP')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /jcep/i })).not.toBeInTheDocument();
   });
 
   it('links brand to / when user is unauthenticated', () => {
@@ -126,7 +126,7 @@ describe('Navigation', () => {
 
     render(<Navigation />);
 
-    const brandLink = screen.getByRole('link', { name: /next convex/i });
+    const brandLink = screen.getByRole('link', { name: /jcep/i });
     expect(brandLink).toHaveAttribute('href', '/');
   });
 
@@ -146,7 +146,7 @@ describe('Navigation', () => {
 
     render(<Navigation />);
 
-    const brandLink = screen.getByRole('link', { name: /next convex/i });
+    const brandLink = screen.getByRole('link', { name: /jcep/i });
     expect(brandLink).toHaveAttribute('href', '/app');
   });
 });
