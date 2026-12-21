@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveContactLinkAccess } from './contactLinkAccess';
+import { resolveContactLinkAccess, resolveTokenContactLinkAccess } from './contactLinkAccess';
 
 const base = {
   isTokenAccess: false,
@@ -63,5 +63,22 @@ describe('resolveContactLinkAccess', () => {
 
   it('is false for a signed-in viewer without form edit authority', () => {
     expect(resolveContactLinkAccess({ ...base, hasDirectoryManage: true })).toBe(false);
+  });
+});
+
+describe('resolveTokenContactLinkAccess', () => {
+  it.each(['not_started', 'in_progress', 'complete'] as const)(
+    'is true for an unsubmitted form status %s',
+    (status) => {
+      expect(resolveTokenContactLinkAccess(status)).toBe(true);
+    }
+  );
+
+  it('is false when the form is submitted', () => {
+    expect(resolveTokenContactLinkAccess('submitted')).toBe(false);
+  });
+
+  it('is false when the form status is unknown', () => {
+    expect(resolveTokenContactLinkAccess(null)).toBe(false);
   });
 });

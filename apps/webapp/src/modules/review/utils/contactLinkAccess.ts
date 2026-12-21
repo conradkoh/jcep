@@ -24,6 +24,11 @@ export function resolveContactLinkAccess(input: ContactLinkAccessInput): boolean
   return hasFormEditAuthority(input);
 }
 
+/** R8: a valid, unexpired token on an unsubmitted form edits both contact fields. */
+export function resolveTokenContactLinkAccess(status: ReviewFormStatus | null): boolean {
+  return isEditableStatus(status);
+}
+
 /** True when the signed-in user created the form. A missing form or user is false. */
 export function isFormCreator(
   form: { createdBy: Id<'users'> } | null | undefined,

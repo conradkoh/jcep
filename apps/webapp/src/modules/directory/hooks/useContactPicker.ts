@@ -25,6 +25,15 @@ function toPickerRow(row: ContactListRow): ContactPickerRow {
   };
 }
 
+/** The fields the picker view needs from one search source (session or token). */
+export interface ContactPickerSearch {
+  rows: ContactPickerRow[];
+  isLoading: boolean;
+  isTooShort: boolean;
+  settledTerm: string;
+  hasExactMatch: boolean;
+}
+
 /**
  * Picker search. `rotation` mode searches the directory minus the contacts already on that
  * rotation; `commander` mode returns active commander contacts only; `directory` mode returns
@@ -34,7 +43,7 @@ export function useContactPicker(
   mode: ContactPickerMode,
   term: string,
   rotationId?: Id<'rotations'> | null
-) {
+): ContactPickerSearch {
   const trimmed = useDebouncedValue(term, 250).trim();
   const isTooShort = trimmed.length < PICKER_MIN_LENGTH;
   const filters = useMemo<ContactFilters>(

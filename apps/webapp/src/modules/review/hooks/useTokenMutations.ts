@@ -7,7 +7,12 @@ import type { Id } from '@workspace/backend/convex/_generated/dataModel';
 import { useMutation } from 'convex/react';
 import { useCallback } from 'react';
 
-import type { AgeGroup, QuestionResponse } from '../types';
+import type {
+  AgeGroup,
+  ContactFieldRole,
+  ContactFieldSaveResult,
+  QuestionResponse,
+} from '../types';
 
 /**
  * Hook to update buddy evaluation via token
@@ -107,6 +112,30 @@ export function useUpdateParticularsByToken(accessToken: string | null | undefin
         accessToken,
         ...args,
       });
+    },
+    [mutation, accessToken]
+  );
+}
+
+/**
+ * Hook to link an existing contact to one contact field via token (PRD R8).
+ * The token route has no create path.
+ */
+export function useUpdateParticularsContactByToken(accessToken: string | null | undefined) {
+  const mutation = useMutation(api.reviewForms.updateParticularsContactByToken);
+
+  return useCallback(
+    async (args: {
+      formId: Id<'reviewForms'>;
+      role: ContactFieldRole;
+      expectedContactId: Id<'contacts'> | null;
+      contactId: Id<'contacts'>;
+    }): Promise<ContactFieldSaveResult> => {
+      if (!accessToken) {
+        throw new Error('No access token provided');
+      }
+      const result = await mutation({ accessToken, ...args });
+      return { contactId: result.contactId, memberId: result.memberId, duplicateMemberIds: [] };
     },
     [mutation, accessToken]
   );

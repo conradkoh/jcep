@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { contactSaveErrorMessage } from './contactSaveError';
+import {
+  ACCESS_LINK_INVALID_MESSAGE,
+  FORM_SUBMITTED_MESSAGE,
+  contactSaveErrorMessage,
+} from './contactSaveError';
 
 function refusal(code: string, message: string) {
   return { data: { code, message } };
@@ -18,8 +22,24 @@ describe('contactSaveErrorMessage', () => {
   it('maps a submitted refusal to a reload refusal', () => {
     expect(contactSaveErrorMessage(refusal('CONFLICT', 'Form was submitted'), 'link')).toEqual({
       kind: 'reload',
-      message: 'This form was submitted. The name cannot change.',
+      message: FORM_SUBMITTED_MESSAGE,
     });
+    expect(FORM_SUBMITTED_MESSAGE).toBe('This form was submitted. The name cannot change.');
+  });
+
+  it('maps an invalid or expired token refusal to a reload refusal', () => {
+    expect(
+      contactSaveErrorMessage(
+        refusal('UNAUTHORIZED', 'Access link is invalid or has expired'),
+        'link'
+      )
+    ).toEqual({
+      kind: 'reload',
+      message: ACCESS_LINK_INVALID_MESSAGE,
+    });
+    expect(ACCESS_LINK_INVALID_MESSAGE).toBe(
+      'This access link is invalid or has expired. Please contact your administrator for a new link.'
+    );
   });
 
   it('maps an archived contact to a retry refusal', () => {

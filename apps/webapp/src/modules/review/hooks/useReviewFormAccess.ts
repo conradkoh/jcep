@@ -17,6 +17,7 @@ import type {
   ContactFieldSaveResult,
   QuestionResponse,
   ReviewForm,
+  ReviewFormStatus,
   SectionCompletion,
 } from '../types';
 import {
@@ -34,8 +35,13 @@ import {
   useUpdateJCFeedbackByToken,
   useUpdateJCReflectionByToken,
   useUpdateParticularsByToken,
+  useUpdateParticularsContactByToken,
 } from './useTokenMutations';
-import { isFormCreator, resolveContactLinkAccess } from '../utils/contactLinkAccess';
+import {
+  isFormCreator,
+  resolveContactLinkAccess,
+  resolveTokenContactLinkAccess,
+} from '../utils/contactLinkAccess';
 
 import { DIRECTORY_MANAGE_PERMISSION, useHasPermission } from '@/application/auth';
 import { useCurrentUser } from '@/modules/auth/AuthProvider';
@@ -97,6 +103,30 @@ export interface ReviewFormAccessReturn {
   submitForm: ((formId: Id<'reviewForms'>) => Promise<void>) | null;
 }
 
+/** A missing form has no status. */
+function formStatusOf(form: ReviewForm | null | undefined): ReviewFormStatus | null {
+  return form === null || form === undefined ? null : form.status;
+}
+
+/** Token access uses the token rule; signed-in access uses the permission rule. */
+function resolveFormContactLinkAccess(input: {
+  isTokenAccess: boolean;
+  form: ReviewForm | null | undefined;
+  isAdmin: boolean;
+  currentUserId: Id<'users'> | undefined;
+  hasDirectoryManage: boolean;
+}): boolean {
+  const status = formStatusOf(input.form);
+  if (input.isTokenAccess) return resolveTokenContactLinkAccess(status);
+  return resolveContactLinkAccess({
+    isTokenAccess: false,
+    status,
+    isAdmin: input.isAdmin,
+    isCreator: isFormCreator(input.form, input.currentUserId),
+    hasDirectoryManage: input.hasDirectoryManage,
+  });
+}
+
 /**
  * Unified hook for accessing review forms
  * Automatically handles session-based or token-based access
@@ -126,6 +156,7 @@ export function useReviewFormAccess(
 
   // Token-based mutations
   const updateParticularsToken = useUpdateParticularsByToken(accessToken);
+  const updateParticularsContactToken = useUpdateParticularsContactByToken(accessToken);
   const updateBuddyEvaluationToken = useUpdateBuddyEvaluationByToken(accessToken);
   const updateJCReflectionToken = useUpdateJCReflectionByToken(accessToken);
   const updateJCFeedbackToken = useUpdateJCFeedbackByToken(accessToken);
@@ -170,11 +201,11 @@ export function useReviewFormAccess(
 
   const canEditContactLinks = useMemo(
     () =>
-      resolveContactLinkAccess({
+      resolveFormContactLinkAccess({
         isTokenAccess,
-        status: data.form?.status ?? null,
+        form: data.form,
         isAdmin,
-        isCreator: isFormCreator(data.form, currentUser?._id),
+        currentUserId: currentUser?._id,
         hasDirectoryManage,
       }),
     [isTokenAccess, data.form, isAdmin, currentUser, hasDirectoryManage]
@@ -206,11 +237,19 @@ export function useReviewFormAccess(
       save: ContactFieldSave;
     }) => {
       if (isTokenAccess) {
-        throw new Error('Token access cannot change contact links');
+        if ('create' in args.save) {
+          throw new Error('Token access cannot create contacts');
+        }
+        return await updateParticularsContactToken({
+          formId: args.formId,
+          role: args.role,
+          expectedContactId: args.expectedContactId,
+          contactId: args.save.contactId,
+        });
       }
       return await updateParticularsContactSession(args);
     },
-    [isTokenAccess, updateParticularsContactSession]
+    [isTokenAccess, updateParticularsContactToken, updateParticularsContactSession]
   );
 
   const updateBuddyEvaluation = useCallback(

@@ -3,6 +3,10 @@ export interface ContactRefusal {
   message: string;
 }
 
+export const FORM_SUBMITTED_MESSAGE = 'This form was submitted. The name cannot change.';
+export const ACCESS_LINK_INVALID_MESSAGE =
+  'This access link is invalid or has expired. Please contact your administrator for a new link.';
+
 /** Gate an unknown thrown value into a keyed record; a non-object is null. */
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -32,7 +36,10 @@ export function contactSaveErrorMessage(cause: unknown, phase: 'link' | 'create'
     };
   }
   if (code === 'CONFLICT' && message.includes('Form was submitted')) {
-    return { kind: 'reload', message: 'This form was submitted. The name cannot change.' };
+    return { kind: 'reload', message: FORM_SUBMITTED_MESSAGE };
+  }
+  if (message.includes('Access link is invalid or has expired')) {
+    return { kind: 'reload', message: ACCESS_LINK_INVALID_MESSAGE };
   }
   if (message.includes('Contact is archived')) {
     return { kind: 'retry', message: 'This contact is archived. Choose another contact.' };
