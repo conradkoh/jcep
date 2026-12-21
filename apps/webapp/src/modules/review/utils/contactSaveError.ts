@@ -1,11 +1,25 @@
+import type { ContactOptionRefusal } from '@workspace/backend/convex/reviewForms';
+
 export interface ContactRefusal {
   kind: 'retry' | 'reload';
   message: string;
 }
 
-export const FORM_SUBMITTED_MESSAGE = 'This form was submitted. The name cannot change.';
-export const ACCESS_LINK_INVALID_MESSAGE =
+const FORM_SUBMITTED_MESSAGE = 'This form was submitted. The name cannot change.';
+const ACCESS_LINK_INVALID_MESSAGE =
   'This access link is invalid or has expired. Please contact your administrator for a new link.';
+
+/** One copy per token search refusal. A new backend refusal fails to compile until mapped. */
+const TOKEN_SEARCH_REFUSAL_MESSAGES: Record<ContactOptionRefusal, string> = {
+  invalid_token: ACCESS_LINK_INVALID_MESSAGE,
+  form_submitted: FORM_SUBMITTED_MESSAGE,
+};
+
+/** Map a token search refusal to the reload refusal copy. No refusal is null. */
+export function tokenSearchRefusal(refusal: ContactOptionRefusal | null): ContactRefusal | null {
+  if (refusal === null) return null;
+  return { kind: 'reload', message: TOKEN_SEARCH_REFUSAL_MESSAGES[refusal] };
+}
 
 /** Gate an unknown thrown value into a keyed record; a non-object is null. */
 function asRecord(value: unknown): Record<string, unknown> | null {

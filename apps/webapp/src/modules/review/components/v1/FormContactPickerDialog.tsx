@@ -7,9 +7,8 @@ import { toast } from 'sonner';
 import { useTokenContactPicker } from '../../hooks/useTokenContactPicker';
 import type { ContactFieldCreate, ContactFieldRole, ContactFieldSaveResult } from '../../types';
 import {
-  ACCESS_LINK_INVALID_MESSAGE,
-  FORM_SUBMITTED_MESSAGE,
   contactSaveErrorMessage,
+  tokenSearchRefusal,
   type ContactRefusal,
 } from '../../utils/contactSaveError';
 
@@ -88,12 +87,7 @@ export function FormContactPickerDialog({
   const isCreate = !tokenMode && view === 'create';
 
   const tokenSearch = useTokenContactPicker(tokenMode ? (accessToken ?? null) : null, role, term);
-  const tokenRefusal: ContactRefusal | null =
-    tokenMode && tokenSearch.refusal === 'invalid_token'
-      ? { kind: 'reload', message: ACCESS_LINK_INVALID_MESSAGE }
-      : tokenMode && tokenSearch.refusal === 'form_submitted'
-        ? { kind: 'reload', message: FORM_SUBMITTED_MESSAGE }
-        : null;
+  const tokenRefusal = tokenMode ? tokenSearchRefusal(tokenSearch.refusal) : null;
   const activeRefusal = tokenRefusal ?? refusal;
 
   useEffect(() => {

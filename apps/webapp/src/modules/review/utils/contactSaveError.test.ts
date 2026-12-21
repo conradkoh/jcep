@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  ACCESS_LINK_INVALID_MESSAGE,
-  FORM_SUBMITTED_MESSAGE,
-  contactSaveErrorMessage,
-} from './contactSaveError';
+import { contactSaveErrorMessage, tokenSearchRefusal } from './contactSaveError';
 
 function refusal(code: string, message: string) {
   return { data: { code, message } };
@@ -22,9 +18,8 @@ describe('contactSaveErrorMessage', () => {
   it('maps a submitted refusal to a reload refusal', () => {
     expect(contactSaveErrorMessage(refusal('CONFLICT', 'Form was submitted'), 'link')).toEqual({
       kind: 'reload',
-      message: FORM_SUBMITTED_MESSAGE,
+      message: 'This form was submitted. The name cannot change.',
     });
-    expect(FORM_SUBMITTED_MESSAGE).toBe('This form was submitted. The name cannot change.');
   });
 
   it('maps an invalid or expired token refusal to a reload refusal', () => {
@@ -35,11 +30,9 @@ describe('contactSaveErrorMessage', () => {
       )
     ).toEqual({
       kind: 'reload',
-      message: ACCESS_LINK_INVALID_MESSAGE,
+      message:
+        'This access link is invalid or has expired. Please contact your administrator for a new link.',
     });
-    expect(ACCESS_LINK_INVALID_MESSAGE).toBe(
-      'This access link is invalid or has expired. Please contact your administrator for a new link.'
-    );
   });
 
   it('maps an archived contact to a retry refusal', () => {
@@ -116,5 +109,26 @@ describe('contactSaveErrorMessage', () => {
       kind: 'retry',
       message: 'The link was not saved. Try again.',
     });
+  });
+});
+
+describe('tokenSearchRefusal', () => {
+  it('maps invalid_token to a reload refusal', () => {
+    expect(tokenSearchRefusal('invalid_token')).toEqual({
+      kind: 'reload',
+      message:
+        'This access link is invalid or has expired. Please contact your administrator for a new link.',
+    });
+  });
+
+  it('maps form_submitted to a reload refusal', () => {
+    expect(tokenSearchRefusal('form_submitted')).toEqual({
+      kind: 'reload',
+      message: 'This form was submitted. The name cannot change.',
+    });
+  });
+
+  it('returns null when there is no refusal', () => {
+    expect(tokenSearchRefusal(null)).toBeNull();
   });
 });
