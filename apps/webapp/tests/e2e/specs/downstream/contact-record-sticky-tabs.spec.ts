@@ -9,6 +9,15 @@ import { TAG_DOWNSTREAM } from '../../support/tags';
 /** Phone width. The tab strip renders inside `lg:hidden`, so the viewport must stay below `lg`. */
 const PHONE = { width: 390, height: 844 };
 
+/** The tabs primitive sets this slot on its list. The contact record renders one list. */
+const STRIP_SELECTOR = '[data-slot="tabs-list"]';
+
+/** The largest gap, in CSS pixels, the stuck strip may leave below the header. */
+const GAP_TOLERANCE_PX = 0.5;
+
+/** Scroll distance that proves the strip left its natural position and is stuck. */
+const MIN_STUCK_SCROLL = 200;
+
 interface StickyTabGap {
   /** Bottom edge of the navigation header, in CSS pixels. */
   headerBottom: number;
@@ -28,13 +37,12 @@ interface StickyTabGap {
  * against that box, so the header bottom and the scrollport top are the same edge.
  */
 async function measureStickyTabGap(page: Page): Promise<StickyTabGap> {
-  return page.evaluate(() => {
+  return page.evaluate((stripSelector) => {
     const main = document.querySelector('main');
     const header = document.querySelector('header');
-    const strip = document.querySelector('[data-slot="tabs-list"]');
+    const strip = document.querySelector(stripSelector);
     if (!main || !header || !strip) throw new Error('Missing main, header, or tabs-list');
 
-    main.scrollTop = 0;
     main.scrollTop = main.scrollHeight;
 
     const headerRect = header.getBoundingClientRect();
@@ -45,7 +53,7 @@ async function measureStickyTabGap(page: Page): Promise<StickyTabGap> {
       gap: Number((stripRect.top - headerRect.bottom).toFixed(1)),
       scrolled: main.scrollTop,
     };
-  });
+  }, STRIP_SELECTOR);
 }
 
 test.describe('contact record sticky tab strip', { tag: TAG_DOWNSTREAM }, () => {
@@ -53,6 +61,7 @@ test.describe('contact record sticky tab strip', { tag: TAG_DOWNSTREAM }, () => 
     systemAdminPage: page,
   }) => {
     test.setTimeout(120_000);
+    // The session hook stores the convex-helpers session ID as a plain string.
     const sessionId = (await page.evaluate(() =>
       localStorage.getItem('sessionId')
     )) as SessionId | null;
@@ -64,15 +73,19 @@ test.describe('contact record sticky tab strip', { tag: TAG_DOWNSTREAM }, () => 
     await page.setViewportSize(PHONE);
     await page.goto(`/app/contacts/${subject.memberId}`);
 
-    await expect(page.locator('[data-slot="tabs-list"]')).toBeVisible();
+    await expect(page.locator(STRIP_SELECTOR)).toBeVisible();
 
     const measured = await measureStickyTabGap(page);
     const detail = `headerBottom=${measured.headerBottom} stripTop=${measured.stripTop} scrolled=${measured.scrolled}`;
 
-    expect(measured.scrolled, `the scroll container must scroll; ${detail}`).toBeGreaterThan(200);
-    expect(measured.gap, `strip must not sit below the header; ${detail}`).toBeLessThanOrEqual(0.5);
+    expect(measured.scrolled, `the scroll container must scroll; ${detail}`).toBeGreaterThan(
+      MIN_STUCK_SCROLL
+    );
+    expect(measured.gap, `strip must not sit below the header; ${detail}`).toBeLessThanOrEqual(
+      GAP_TOLERANCE_PX
+    );
     expect(measured.gap, `strip must not slide under the header; ${detail}`).toBeGreaterThanOrEqual(
-      -0.5
+      -GAP_TOLERANCE_PX
     );
   });
 });
