@@ -242,7 +242,7 @@ export function ContactRecordPage({ memberId, mergeMemberId = null }: ContactRec
 
       <div className="lg:hidden">
         <Tabs defaultValue="details">
-          <TabsList className="sticky top-16 z-10 grid w-full grid-cols-4 bg-background">
+          <TabsList className="sticky top-0 z-10 grid w-full grid-cols-4 bg-background">
             <TabsTrigger value="details">Details</TabsTrigger>
             <TabsTrigger value="rotations">Rotations</TabsTrigger>
             <TabsTrigger value="reviews">Reviews</TabsTrigger>
