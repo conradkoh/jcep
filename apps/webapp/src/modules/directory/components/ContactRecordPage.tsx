@@ -242,6 +242,7 @@ export function ContactRecordPage({ memberId, mergeMemberId = null }: ContactRec
 
       <div className="lg:hidden">
         <Tabs defaultValue="details">
+          {/* <main> is the scroll container, so sticky top-0 is the header bottom. */}
           <TabsList className="sticky top-0 z-10 grid w-full grid-cols-4 bg-background">
             <TabsTrigger value="details">Details</TabsTrigger>
             <TabsTrigger value="rotations">Rotations</TabsTrigger>
